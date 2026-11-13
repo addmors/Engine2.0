@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cmath>
 #include <exception>
 #include <filesystem>
 #include <optional>
@@ -71,6 +72,7 @@ void drawStatsWindow(const engine::FrameClock& clock, int frameIndex, bool& show
     ImGui::Text("fps: %.1f (%.2f ms)", clock.fps(), 1000.0F * clock.smoothedDelta());
     ImGui::Text("frame: %d", frameIndex);
     ImGui::TextDisabled("F1: toggle UI");
+    ImGui::TextDisabled("RMB orbit / MMB pan / wheel zoom / F recenter");
     ImGui::Checkbox("ImGui demo window", &showDemo);
     ImGui::End();
 }
@@ -431,7 +433,9 @@ bool testSceneGraph()
 
 // Ragdoll check: seed the Bullet ragdoll from the animated avatar pose, let
 // it fall for 2 s of simulation and verify the bodies actually drop onto the
-// terrain while the palette round-trip (bodies -> node TRS -> skinning
+// static props (a box platform + a cylinder pillar under the drop; a fast
+// spawned box then falls onto the pile — no tunneling through the thin
+// limbs) while the palette round-trip (bodies -> node TRS -> skinning
 // matrices) keeps producing finite transforms. Runs twice — classic (linked
 // pairs filtered) and with self-collision — logging joint stretch / body
 // speed so the experiment is quantitative. Only non-finite blowups (or a
@@ -461,6 +465,12 @@ bool testRagdoll()
     const engine::Terrain terrain = engine::Terrain::makePlainWithRamp();
     physics.addStaticTerrain(terrain);
 
+    // Static props under the drop: a box platform and a cylinder pillar, both
+    // 1.0 m tall (the avatar seeds with its feet at ~2.5 m, so no seed
+    // interpenetration). The corpse must land ON them, not slip inside.
+    physics.spawnBody({engine::PhysicsBodyDesc::Shape::Box, {0.0F, 0.5F, 0.0F}, {1.5F, 0.5F, 1.5F}, 0.0F});
+    physics.spawnBody({engine::PhysicsBodyDesc::Shape::Cylinder, {0.0F, 0.5F, 0.0F}, {0.75F, 0.5F, 0.0F}, 0.0F});
+
     bool ok = true;
     for (const bool selfCollide : {false, true}) {
         // Fresh animator per phase so the previous phase's override pose does
@@ -476,6 +486,12 @@ bool testRagdoll()
             return false;
         }
 
+        // A 2 m dynamic box spawned 15 m up: it reaches the settled pile at
+        // ~15 m/s (0.26 m per step) — without CCD on spawned props it
+        // tunnels through the thin limb capsules instead of landing on it.
+        btRigidBody* fastBox = physics.spawnBody(
+            {engine::PhysicsBodyDesc::Shape::Box, {0.0F, 15.0F, 0.0F}, {1.0F, 1.0F, 1.0F}, 1.0F});
+
         const float hipsStart = ragdoll.hipsPosition().y;
         float worstStretch = 0.0F;
         bool finite = true;
@@ -487,22 +503,26 @@ bool testRagdoll()
             finite = finite && std::isfinite(hips.x) && std::isfinite(hips.y) && std::isfinite(hips.z);
         }
         const float hipsEnd = ragdoll.hipsPosition().y;
+        const float boxEndY = fastBox->getWorldTransform().getOrigin().y();
 
-        engine::Log::info("testRagdoll: self={} hips {:.2f} -> {:.2f}, jointStretch end={:.4f} "
-            "worst={:.4f}, maxSpeed={:.2f}, finite={}",
-            selfCollide, hipsStart, hipsEnd, ragdoll.maxJointStretch(), worstStretch,
+        engine::Log::info("testRagdoll: self={} hips {:.2f} -> {:.2f}, boxEndY {:.2f}, "
+            "jointStretch end={:.4f} worst={:.4f}, maxSpeed={:.2f}, finite={}",
+            selfCollide, hipsStart, hipsEnd, boxEndY, ragdoll.maxJointStretch(), worstStretch,
             ragdoll.maxBodySpeed(), finite);
         const std::vector<float> hinges = ragdoll.hingeAngles();
         if (hinges.size() >= 4) {
-            // Knee flexion is positive (heel backwards), elbow flexion
-            // negative (hand forwards): an inverted sign here would mean the
+            // Knee flexion is negative (heel backwards), elbow flexion
+            // positive (hand forwards): an inverted sign here would mean the
             // hinge axes point the wrong anatomical way.
             engine::Log::info("testRagdoll: self={} knees {:+.2f}/{:+.2f} rad, "
                 "elbows {:+.2f}/{:+.2f} rad",
                 selfCollide, hinges[0], hinges[1], hinges[2], hinges[3]);
         }
 
-        ok = ok && finite && (selfCollide || hipsStart - hipsEnd > 0.2F);
+        // Landed ON the props (not through) and the fast box rested on the
+        // pile/platform instead of tunneling through to the terrain.
+        ok = ok && finite && hipsEnd > 0.8F && boxEndY > 0.9F
+            && (selfCollide || hipsStart - hipsEnd > 0.2F);
         // The ragdoll destructs here: constraints then bodies detach cleanly
         // (the second phase reuses the same world over the same terrain).
     }
@@ -688,7 +708,149 @@ bool continueRendererTest(engine::Window& window, engine::GlRenderer& renderer,
         }
     }
 
-    return engine::saveGlScreenshot("build/selftest_scene.png");
+    // CORPSE-vs-props check: drop a ragdoll onto a static box platform +
+    // cylinder pillar, drop a fast dynamic box onto the settled pile, then
+    // render the skinned corpse WITH its real capsule colliders overlaid in
+    // bright green. The screenshot must show green capsule surfaces resting
+    // exactly on the prop tops; the (fatter) skinned mesh may poke a few
+    // centimeters into them — that is the visual-vs-collider gap, not physics.
+    {
+        // The renderer-test avatar stands at terrain.findScenicSpot() (~180 m
+        // from the origin). Anchor everything to the SEED POSE: probe the seed
+        // at lift 0, then rebuild the ragdoll lifted so the platform (top =
+        // local terrain + 1.2 m, so it visibly pokes out of the hill) stays
+        // 0.6+ m below the lowest seeded capsule.
+        const auto makeRagdoll = [&](float lift) {
+            return std::make_unique<engine::Ragdoll>(physics, animator,
+                glm::translate(glm::mat4{1.0F}, glm::vec3{0.0F, lift, 0.0F}) * dragonWorld, false);
+        };
+        std::unique_ptr<engine::Ragdoll> ragdoll = makeRagdoll(0.0F);
+        if (!ragdoll->valid()) {
+            engine::Log::error("continueRendererTest: ragdoll build failed");
+            return false;
+        }
+        float seedLowest = 1e9F;
+        glm::vec3 seedCenter{0.0F};
+        {
+            const auto snaps = ragdoll->colliderSnapshots();
+            for (const auto& c : snaps) {
+                const glm::vec3 axis = c.rotation * glm::vec3{0.0F, 1.0F, 0.0F};
+                seedLowest = glm::min(seedLowest, (c.center - (glm::abs(axis) * c.halfCylinder + c.radius)).y);
+                seedCenter += c.center;
+            }
+            seedCenter /= static_cast<float>(snaps.size());
+        }
+        const float terrainUnderPile = terrain.heightAt(seedCenter.x, seedCenter.z);
+        const float platformTop = terrainUnderPile + 1.2F;
+        const float seedLift = glm::max(0.0F, platformTop + 0.6F - seedLowest);
+        if (seedLift > 0.01F) {
+            ragdoll = makeRagdoll(seedLift); // rebuild: same animator pose, lifted seed
+            seedLowest += seedLift;
+        }
+        physics.spawnBody({engine::PhysicsBodyDesc::Shape::Box,
+            {seedCenter.x, platformTop - 0.5F, seedCenter.z}, {1.5F, 0.5F, 1.5F}, 0.0F});
+        physics.spawnBody({engine::PhysicsBodyDesc::Shape::Cylinder,
+            {seedCenter.x + 2.4F, platformTop - 0.5F, seedCenter.z}, {0.5F, 0.5F, 0.0F}, 0.0F});
+        btRigidBody* fastBox = physics.spawnBody(
+            {engine::PhysicsBodyDesc::Shape::Box, {seedCenter.x + 1.8F, seedLowest + 15.0F, seedCenter.z},
+                {1.0F, 1.0F, 1.0F}, 1.0F}); // offset: lands beside the corpse so it stays visible
+
+        for (int step = 0; step < 120; ++step) {
+            physics.step(1.0F / 60.0F);
+            ragdoll->update();
+        }
+
+        // Numeric read-back: capsule clearance against the platform top
+        // (0 = resting ON it; negative = collider itself inside it).
+        float clearanceOnPlatform = 1e9F;
+        float clearanceAny = 1e9F;
+        for (const auto& collider : ragdoll->colliderSnapshots()) {
+            const glm::vec3 axis = collider.rotation * glm::vec3{0.0F, 1.0F, 0.0F};
+            const glm::vec3 halfExtent = glm::abs(axis) * collider.halfCylinder + collider.radius;
+            const float clearance = (collider.center - halfExtent).y - platformTop;
+            clearanceAny = glm::min(clearanceAny, clearance);
+            if (glm::abs(collider.center.x - seedCenter.x) < 1.4F
+                && glm::abs(collider.center.z - seedCenter.z) < 1.4F) {
+                clearanceOnPlatform = glm::min(clearanceOnPlatform, clearance);
+            }
+        }
+        engine::Log::info("continueRendererTest: capsule clearance vs platform top: on-platform "
+            "{:+.3f} m, any part {:+.3f} m; fast box rests at y {:.2f} (top {:.2f})",
+            clearanceOnPlatform, clearanceAny, fastBox->getWorldTransform().getOrigin().y(), platformTop);
+
+        // Static spawned bodies are intentionally excluded from snapshots()
+        // ("static geometry is drawn by dedicated renderers"), and these test
+        // platforms have no dedicated renderer — draw them explicitly here.
+        const glm::mat4 platformInstance
+            = glm::translate(glm::mat4{1.0F}, glm::vec3{seedCenter.x, platformTop - 0.5F, seedCenter.z})
+            * glm::scale(glm::mat4{1.0F}, glm::vec3{3.0F, 1.0F, 3.0F}); // box platform: 3x1x3
+        const glm::mat4 pillarInstance
+            = glm::translate(glm::mat4{1.0F}, glm::vec3{seedCenter.x + 2.4F, platformTop - 0.5F, seedCenter.z})
+            * glm::scale(glm::mat4{1.0F}, glm::vec3{1.0F, 0.5F, 1.0F}); // pillar: 1 m tall, r 0.5
+
+        camera.target = ragdoll->hipsPosition(); // aim at the pile
+        camera.distance = 9.0F;
+        camera.pitch = 32.0F;
+        camera.yaw = 200.0F;
+        const engine::GlRenderer::Environment ragdollEnvironment{
+            .view = camera.viewMatrix(),
+            .projection = camera.projectionMatrix(
+                static_cast<float>(framebufferWidth) / static_cast<float>(framebufferHeight)),
+            .cameraPosition = camera.position(),
+            .sunDirection = glm::normalize(glm::vec3{0.4F, -1.0F, 0.2F}),
+        };
+        const glm::mat4 ragdollLightView = glm::lookAt(
+            camera.target - ragdollEnvironment.sunDirection * 100.0F, camera.target,
+            glm::vec3{0.0F, 1.0F, 0.0F});
+        const glm::mat4 ragdollLightProjection
+            = glm::ortho(-20.0F, 20.0F, -20.0F, 20.0F, 1.0F, 300.0F) * ragdollLightView;
+
+        // The REAL colliders: cylinder template for each capsule's axis
+        // segment + sphere caps at both ends, bright green.
+        std::vector<glm::mat4> colliderSegments;
+        std::vector<glm::mat4> colliderCaps;
+        for (const auto& collider : ragdoll->colliderSnapshots()) {
+            const glm::mat4 world = glm::translate(glm::mat4{1.0F}, collider.center)
+                * glm::mat4_cast(collider.rotation);
+            colliderSegments.push_back(world * glm::scale(glm::mat4{1.0F},
+                glm::vec3{2.0F * collider.radius, collider.halfCylinder, 2.0F * collider.radius}));
+            const glm::vec3 capOffset{0.0F, collider.halfCylinder, 0.0F};
+            const glm::mat4 capScale = glm::scale(glm::mat4{1.0F}, glm::vec3{2.0F * collider.radius});
+            colliderCaps.push_back(glm::translate(glm::mat4{1.0F}, collider.center + collider.rotation * capOffset) * capScale);
+            colliderCaps.push_back(glm::translate(glm::mat4{1.0F}, collider.center - collider.rotation * capOffset) * capScale);
+        }
+
+        renderer.setBonePalette(animator.bonePalette()); // the ragdoll pose
+        for (const bool shadow : {true, false}) {
+            if (shadow) {
+                renderer.beginShadowPass(ragdollLightProjection);
+            } else {
+                renderer.beginFrame(ragdollEnvironment);
+                renderer.drawSky();
+            }
+            renderer.drawTerrain(terrainMesh, terrainTextures);
+            for (const uint32_t meshHandle : dragonMeshHandles) {
+                renderer.drawSkinned(meshHandle, dragonWorld, dragonTextures.data());
+            }
+            for (const auto [shape, mesh] : {
+                     std::pair{engine::PhysicsBodyDesc::Shape::Box, boxMesh},
+                     std::pair{engine::PhysicsBodyDesc::Shape::Sphere, sphereMesh},
+                     std::pair{engine::PhysicsBodyDesc::Shape::Cylinder, cylinderMesh}}) {
+                renderer.drawInstanced(mesh, buildInstances(shape), {0.6F, 0.4F, 0.3F});
+            }
+            renderer.drawInstanced(boxMesh, std::span{&platformInstance, 1}, {0.45F, 0.42F, 0.4F});
+            renderer.drawInstanced(cylinderMesh, std::span{&pillarInstance, 1}, {0.45F, 0.42F, 0.4F});
+            renderer.drawInstanced(cylinderMesh, colliderSegments, {0.1F, 1.0F, 0.2F});
+            renderer.drawInstanced(sphereMesh, colliderCaps, {0.1F, 1.0F, 0.2F});
+            if (shadow) {
+                renderer.endShadowPass();
+            } else {
+                renderer.finishFrame();
+            }
+        }
+
+        return engine::saveGlScreenshot("build/selftest_ragdoll_colliders.png");
+    }
 }
 
 int main(int argc, char* argv[]) try
@@ -914,18 +1076,28 @@ int main(int argc, char* argv[]) try
             }
         }
 
-        // Camera: mouse orbit + wheel zoom (2017-style free orbit).
-        {
-            // WantCaptureMouse here lags one frame (read before ImGui's
-            // NewFrame), which is fine: while the pointer hovers an ImGui
-            // window the camera ignores it, so dragging/scrolling the UI
-            // doesn't spin or zoom the camera at the same time.
-            if (!ImGui::GetIO().WantCaptureMouse) {
-                const auto [mouseX, mouseY] = input.mouseDelta();
-                camera.orbit(static_cast<float>(mouseX), static_cast<float>(mouseY));
-                const auto [scrollX, scrollY] = input.scrollDelta();
-                camera.zoom(static_cast<float>(scrollY));
+        // Camera: editor-style controls — RMB drag orbits around the focus,
+        // MMB drag pans the focus point in the view plane, wheel dollies.
+        // Nothing responds to plain mouse movement, so reaching toward a
+        // panel can no longer swing the scene (the old always-on mouse-look
+        // did). WantCaptureMouse here lags one frame (read before ImGui's
+        // NewFrame); that only matters while a drag is already held — moving
+        // the pointer across a panel mid-drag freezes the camera instead of
+        // fighting the UI underneath.
+        if (!ImGui::GetIO().WantCaptureMouse) {
+            const auto [mouseX, mouseY] = input.mouseDelta();
+            if (input.mouseDown(GLFW_MOUSE_BUTTON_RIGHT)) {
+                camera.orbitDrag(static_cast<float>(mouseX), static_cast<float>(mouseY));
+            } else if (input.mouseDown(GLFW_MOUSE_BUTTON_MIDDLE)) {
+                // Pan speed follows the zoom level: view-plane world units
+                // covered by one screen pixel at the focus distance.
+                const float framebufferHeight = static_cast<float>(window.framebufferSize().second);
+                const float worldPerPixel = 2.0F * camera.distance
+                    * std::tan(glm::radians(camera.fov) * 0.5F) / glm::max(framebufferHeight, 1.0F);
+                camera.panDrag(static_cast<float>(mouseX), static_cast<float>(mouseY), worldPerPixel);
             }
+            const auto [scrollX, scrollY] = input.scrollDelta();
+            camera.zoomStep(static_cast<float>(scrollY));
         }
 
         bool playerMoving = false;
@@ -961,6 +1133,10 @@ int main(int argc, char* argv[]) try
         } else if (player) {
             camera.target = player->position(); // capsule center ≈ chest height
         }
+        if (input.pressed(GLFW_KEY_F)) {
+            camera.recenter(); // drop the pan offset, frame the target again
+        }
+        camera.update(deltaSeconds); // damp the rendered rig toward the desired state
 
         if (dragonRagdoll) {
             // Ragdoll owns the pose: read the simulated bodies back into the
@@ -989,7 +1165,7 @@ int main(int argc, char* argv[]) try
         const glm::mat4 dragonFitFrame = glm::scale(glm::mat4{1.0F}, glm::vec3{dragonScale})
             * glm::translate(glm::mat4{1.0F}, glm::vec3{-dragonCenter.x, -dragonAnchorY, -dragonCenter.z});
         dragonTransform = glm::translate(glm::mat4{1.0F}, dragonPosition)
-            * glm::rotate(glm::mat4{1.0F}, glm::radians(camera.yaw + 180.0F), glm::vec3{0.0F, 1.0F, 0.0F})
+            * glm::rotate(glm::mat4{1.0F}, glm::radians(camera.renderedYaw() + 180.0F), glm::vec3{0.0F, 1.0F, 0.0F})
             * dragonFitFrame;
         if (dragonRagdoll) {
             // Frozen at activation (persistent, declared above): the ragdoll

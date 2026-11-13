@@ -82,7 +82,7 @@ glm::quat yRotationTo(const glm::vec3& dir)
 // zero deviation.
 btTransform worldTwistFrame(const glm::vec3& dir, const glm::vec3& pivot)
 {
-    const glm::vec3 x = dir;
+    const glm::vec3& x = dir;
     glm::vec3 helper{0.0F, 1.0F, 0.0F};
     if (std::abs(glm::dot(x, helper)) > 0.95F) {
         helper = {0.0F, 0.0F, 1.0F};
@@ -247,16 +247,22 @@ bool Ragdoll::buildPart(Part& part, const glm::mat4& modelToWorld)
         btScalar(part.mass), part.motionState.get(), part.shape.get(), localInertia);
     part.body = std::make_unique<btRigidBody>(info);
 
-    // The canonical Bullet ragdoll feel: heavy angular damping (capsules
-    // otherwise roll forever) and soft sleep thresholds so the pile settles
-    // instead of jittering.
+    // Damping keeps capsules from rolling forever. The sleep thresholds are
+    // the default-ish Bullet values (0.3, NOT 0.1): in Bullet a body sleeps
+    // when |v|^2 < threshold^2, so a threshold BELOW the default makes it
+    // HARDER to fall asleep — a slightly jittering pile would then never
+    // settle. 0.3 lets the pile sleep while still requiring it to actually
+    // come to rest.
     part.body->setDamping(btScalar(0.05F), btScalar(0.85F));
-    part.body->setSleepingThresholds(btScalar(0.1F), btScalar(0.1F));
+    part.body->setSleepingThresholds(btScalar(0.3F), btScalar(0.3F));
     part.body->setFriction(btScalar(0.8F));
     part.body->setRestitution(btScalar(0.05F));
     // CCD for thin fast limbs vs. the heightfield's large flat triangles.
-    part.body->setCcdMotionThreshold(btScalar(0.2F));
-    part.body->setCcdSweptSphereRadius(btScalar(part.radius * 0.5F));
+    // TEMPORARILY DISABLED while chasing jitter: on tiny parts (hands, feet)
+    // the swept sphere is 1.5–2 cm, CCD fires on micro-motion and can feed
+    // the oscillation. Re-enable once the ragdoll settles cleanly.
+    // part.body->setCcdMotionThreshold(btScalar(0.2F));
+    // part.body->setCcdSweptSphereRadius(btScalar(part.radius * 0.5F));
 
     // DebrisFilter group keeps the ragdoll OFF the player capsule's ghost
     // (CharacterFilter): the bodies are seeded exactly on that capsule, and
@@ -269,6 +275,26 @@ bool Ragdoll::buildPart(Part& part, const glm::mat4& modelToWorld)
         btBroadphaseProxy::DefaultFilter | btBroadphaseProxy::StaticFilter
             | btBroadphaseProxy::DebrisFilter);
     return true;
+}
+
+// Live capsule geometry for debug rendering: read straight from the bodies
+// and shapes, so the visualization can never drift from the simulation.
+std::vector<Ragdoll::ColliderSnapshot> Ragdoll::colliderSnapshots() const
+{
+    std::vector<ColliderSnapshot> result;
+    result.reserve(m_parts.size());
+    for (const Part& part : m_parts) {
+        const btTransform& transform = part.body->getWorldTransform();
+        const btQuaternion rotation = transform.getRotation();
+        const btVector3& origin = transform.getOrigin();
+        ColliderSnapshot snapshot;
+        snapshot.center = glm::vec3{origin.x(), origin.y(), origin.z()};
+        snapshot.rotation = glm::quat{rotation.w(), rotation.x(), rotation.y(), rotation.z()};
+        snapshot.radius = part.shape->getRadius();
+        snapshot.halfCylinder = part.shape->getHalfHeight();
+        result.push_back(snapshot);
+    }
+    return result;
 }
 
 void Ragdoll::resolveParent(Part& part)
@@ -317,11 +343,19 @@ void Ragdoll::buildJoints()
     //   shoulder line) — the shin only folds heel-to-butt, the forearm only
     //   folds hand-to-shoulder; no hyperextension, no backwards bending, no
     //   forearm spin.
-    // Hinge angle sign (Bullet: atan2 of the frames' Y axes, referenceSign=+1
-    // for useReferenceFrameA=false): positive hinge angle = the child segment
-    // rotates left-handed around the axis. With the axis pointing toward the
-    // character's right, knee flexion (heel backwards) is positive and elbow
-    // flexion (hand forwards) is negative.
+    // Hinge angle sign, verified against btHingeConstraint::getHingeAngle in
+    // the vendored Bullet source (angle = atan2(frameB_Y·frameA_X,
+    // frameB_Y·frameA_Y), referenceSign=+1 for useReferenceFrameA=false): a
+    // POSITIVE angle = left-handed rotation around the frame's Z. Our hinge
+    // frames have Z = the character's right and X along the parent bone (down
+    // for a hanging limb), so:
+    //   knee flexion  (heel to butt  = +90° right-handed around the right
+    //                 axis)            -> getHingeAngle NEGATIVE;
+    //   elbow flexion (hand to shoulder = -90° right-handed)
+    //                                  -> getHingeAngle POSITIVE.
+    // Do NOT "fix" these to look symmetric: swapping them hyperextends the
+    // elbow ~143° backwards (hands end up behind the back — the "broken arm"
+    // look) and lets the knee bend forwards instead of folding.
     enum class Kind {
         Ball,  // cone-twist: swing cone + twist roll around the bone
         Hinge, // one axis with a signed range (knees, elbows)
@@ -345,11 +379,11 @@ void Ragdoll::buildJoints()
         {0, 6, Kind::Ball, 0.90F, 0.90F, 0.35F, 0.0F, 0.0F},    // right hip
         {6, 7, Kind::Hinge, 0.0F, 0.0F, 0.0F, -0.10F, 2.40F},   // right knee
         {7, 8, Kind::Ball, 0.45F, 0.45F, 0.25F, 0.0F, 0.0F},    // right ankle
-        {1, 9, Kind::Ball, 1.80F, 1.80F, 0.70F, 0.0F, 0.0F},    // left shoulder
-        {9, 10, Kind::Hinge, 0.0F, 0.0F, 0.0F, -2.50F, 0.10F},  // left elbow
+        {1, 9, Kind::Ball, 0.90F, 0.90F, 0.50F, 0.0F, 0.0F},    // left shoulder
+        {9, 10, Kind::Hinge, 0.0F, 0.0F, 0.0F, 0.10F, 2.50F},  // left elbow
         {10, 11, Kind::Ball, 0.50F, 0.50F, 0.25F, 0.0F, 0.0F},  // left wrist
-        {1, 12, Kind::Ball, 1.80F, 1.80F, 0.70F, 0.0F, 0.0F},   // right shoulder
-        {12, 13, Kind::Hinge, 0.0F, 0.0F, 0.0F, -2.50F, 0.10F}, // right elbow
+        {1, 12, Kind::Ball, 0.90F, 0.90F, 0.50F, 0.0F, 0.0F},   // right shoulder
+        {12, 13, Kind::Hinge, 0.0F, 0.0F, 0.0F, 0.10F, 2.50F}, // right elbow
         {13, 14, Kind::Ball, 0.50F, 0.50F, 0.25F, 0.0F, 0.0F},  // right wrist
     }};
 
@@ -378,9 +412,11 @@ void Ragdoll::buildJoints()
         } else {
             // Hinge around the body's medio-lateral axis, orthogonalized
             // against the parent's bone direction; the shared world frame
-            // puts the seed pose at exactly 0 rad. Flexion ranges (rad): the
-            // knee folds up to +2.4, the elbow to -2.5; ±0.1 rad of
-            // straightening margin so the seed pose is not a hard stop.
+            // puts the seed pose at exactly 0 rad. Sign convention: see the
+            // big comment above kSpecs. Knee: [-2.40, +0.10] folds the shin
+            // backwards; elbow: [+0.10, +2.50] folds the forearm forwards.
+            // The ±0.10 rad of straightening margin keeps the seed pose off
+            // the hard stop.
             const glm::vec3 axis = orthogonalized(m_characterRight, parent.dirSeed);
             const btTransform frameA
                 = parent.bodySeed.inverse() * worldHingeFrame(child.startJoint, axis, parent.dirSeed);

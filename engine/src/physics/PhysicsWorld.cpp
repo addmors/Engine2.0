@@ -136,6 +136,17 @@ btRigidBody* PhysicsWorld::spawnBody(const PhysicsBodyDesc& desc)
         break;
     }
 
+    // CCD for the props too: they spawn high (up to 15 m) and hit ~15-17 m/s
+    // — 0.26-0.29 m per step, which tunnels straight through the ragdoll's
+    // thin limb capsules (4-11 cm radius). The corpse bodies carry CCD
+    // themselves; without it here the props sail inside the corpse instead
+    // of landing on it (and through each other when stacked).
+    const float minHalfExtent = desc.shape == PhysicsBodyDesc::Shape::Sphere
+        ? desc.extents.x
+        : glm::min(desc.extents.x, glm::min(desc.extents.y, desc.extents.z));
+    body->setCcdMotionThreshold(btScalar(0.2F)); // engage past ~12 m/s at 60 Hz
+    body->setCcdSweptSphereRadius(btScalar(0.5F * minHalfExtent));
+
     btRigidBody* raw = body.get();
     m_world->addRigidBody(raw);
 

@@ -22,7 +22,8 @@ class PhysicsWorld;
 // with human-like joints: cone-twist "ball" joints for the spine, shoulders,
 // hips, wrists and ankles, plus true hinge joints for the knees and elbows,
 // so limbs only flex the human way (the knee never hyperextends, the elbow
-// never bends backwards, the spine barely folds or twists). update() then
+// never bends backwards, the shoulders never swing behind the back, the spine
+// barely folds or twists). update() then
 // reads the simulated transforms back into the animator's pose, so the very
 // same GPU skinning that played the clips now plays the physics. Dropping
 // the object detaches everything again and clip animation takes over.
@@ -79,6 +80,18 @@ public:
     // backwards) is positive, elbow flexion (hand forwards) is negative.
     // Non-const because Bullet's btHingeConstraint::getHingeAngle() is.
     [[nodiscard]] std::vector<float> hingeAngles();
+
+    // Debug visualization: world transform + live dimensions of every part
+    // capsule (axis = local Y, cylinder segment = 2*halfCylinder, cap spheres
+    // = radius). Lets the renderer draw the REAL colliders over the skinned
+    // corpse to compare visuals against physics.
+    struct ColliderSnapshot {
+        glm::vec3 center{};
+        glm::quat rotation{1.0F, 0.0F, 0.0F, 0.0F};
+        float radius = 0.0F;
+        float halfCylinder = 0.0F;
+    };
+    [[nodiscard]] std::vector<ColliderSnapshot> colliderSnapshots() const;
 
     // False when the rig was missing a required bone (nothing was attached).
     [[nodiscard]] bool valid() const { return m_valid; }
@@ -139,8 +152,9 @@ private:
         float swing2 = 0.4F;
         float twist = 0.3F;
         // Hinge: allowed angle range around the axis (rad, 0 = seed pose).
-        // Axis = the body's right; knee flexion (heel backwards) is positive,
-        // elbow flexion (hand forwards) is negative.
+        // Axis = the body's right; knee flexion (heel backwards) is NEGATIVE,
+        // elbow flexion (hand forwards) is POSITIVE — the derivation lives in
+        // Ragdoll.cpp buildJoints() above kSpecs.
         float low = 0.0F;
         float high = 0.0F;
     };
