@@ -8,12 +8,13 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
 
+#include <engine/scene/Terrain.hpp>
+
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace engine {
-
-class Terrain;
 
 struct PhysicsBodyDesc {
     enum class Shape {
@@ -74,6 +75,28 @@ public:
     [[nodiscard]] size_t bodyCount() const { return m_bodies.size(); }
     [[nodiscard]] btDynamicsWorld* world() { return m_world.get(); }
 
+    // Collision-aware target clamp for the IK reach ("Bullet as a sensor,
+    // never a solver"): sweeps a virtual sphere of `radius` (the hand) from
+    // `from` toward `to` through every registered collider — terrain
+    // heightfield and all spawned bodies — and clamps the point to the first
+    // surface crossed. Sweeps cannot tunnel, so fast swings are caught too;
+    // the terrain additionally gets an exact analytic clamp through
+    // Terrain::heightAt() (convex casts stay unreliable over large flat
+    // heightfield polygons). Kinematic objects (the player's own capsule
+    // ghost) are transparent — a reach must not be blocked by its owner. A
+    // target that already sits inside a solid holds at `from` (the hand's
+    // previous, outside position) instead of diving deeper.
+    struct TargetClamp {
+        glm::vec3 position{};        // safe hand-center position (world)
+        glm::vec3 hitPoint{};        // scene surface point that blocked it
+        glm::vec3 hitNormal{};       // surface normal at the hit, outward
+        btRigidBody* body = nullptr; // dynamic body hit (for impulses); null for statics/terrain/none
+        bool clamped = false;        // position != the requested target
+    };
+
+    // Non-const because Bullet's contactTest is (the already-inside probe).
+    [[nodiscard]] TargetClamp clampSphereTarget(glm::vec3 from, glm::vec3 to, float radius);
+
 private:
     // Declared first so it is destroyed last: the broadphase's pair cache
     // keeps a raw pointer to it as long as it lives. It is what tells
@@ -93,6 +116,12 @@ private:
     std::vector<std::unique_ptr<btDefaultMotionState>> m_motionStates;
     std::vector<std::unique_ptr<btRigidBody>> m_bodies;
     std::vector<std::vector<float>> m_heightfieldBuffers; // keeps raw height data for heightfield shapes
+    // Owned copy: addStaticTerrain's argument is frequently a caller-local
+    // (the game builds its level inline) — a borrowed pointer dangled the
+    // moment that scope ended and the IK sensor's heightAt() crashed on the
+    // dead vector. A height grid copy is ~256 KB, same as the heightfield
+    // buffer above.
+    std::optional<Terrain> m_terrain; // set by addStaticTerrain; the IK sensor's analytic clamp
 };
 
 } // namespace engine

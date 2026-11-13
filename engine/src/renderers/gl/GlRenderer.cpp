@@ -128,11 +128,21 @@ std::expected<void, AssetError> GlRenderer::initFramebuffersAndPrograms()
     if (!sky) {
         return std::unexpected(std::move(sky).error());
     }
+    auto debugSolid = GlProgram::createFromFile(CANDY_SHADERS_DIR "/skinned.vert", CANDY_SHADERS_DIR "/debug.frag");
+    if (!debugSolid) {
+        return std::unexpected(std::move(debugSolid).error());
+    }
+    auto debugWire = GlProgram::createFromFile(CANDY_SHADERS_DIR "/terrain.vert", CANDY_SHADERS_DIR "/debug.frag");
+    if (!debugWire) {
+        return std::unexpected(std::move(debugWire).error());
+    }
     m_programs.shadow = std::move(*shadow);
     m_programs.terrain = std::move(*terrain);
     m_programs.skinned = std::move(*skinned);
     m_programs.simple = std::move(*simple);
     m_programs.sky = std::move(*sky);
+    m_programs.debugSolid = std::move(*debugSolid);
+    m_programs.debugWire = std::move(*debugWire);
 
     glEnable(GL_DEPTH_TEST);
     glEnable(GL_CULL_FACE);
@@ -333,6 +343,53 @@ void GlRenderer::drawInstanced(uint32_t mesh, std::span<const glm::mat4> instanc
         glBindTextureUnit(8, m_shadowDepthTexture);
     }
     m_meshes[mesh - 1].drawInstanced(static_cast<unsigned int>(count));
+}
+
+// Debug overlays: x-ray collider solids over the lit scene. Same instancing
+// path as drawInstanced, but unlit, alpha-blended and depth-test OFF — the
+// overlay must stay visible exactly where it differs from the visuals.
+void GlRenderer::drawColliders(uint32_t mesh, std::span<const glm::mat4> instances,
+    const glm::vec3& color, float alpha)
+{
+    if (mesh == 0 || instances.empty() || m_inShadowPass) {
+        return;
+    }
+    const size_t count = std::min(instances.size(), static_cast<size_t>(maxInstances));
+    glNamedBufferSubData(m_instancesUbo, 0, static_cast<GLsizeiptr>(count * sizeof(glm::mat4)),
+        instances.data());
+    uploadModelMatrix(glm::mat4{1.0F});
+
+    m_programs.debugSolid.use();
+    m_programs.debugSolid.setVec3("uColor", color);
+    m_programs.debugSolid.setFloat("uAlpha", alpha);
+
+    glDisable(GL_DEPTH_TEST); // x-ray: visible through the visuals
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    m_meshes[mesh - 1].drawInstanced(static_cast<unsigned int>(count));
+    glDisable(GL_BLEND);
+    glEnable(GL_DEPTH_TEST);
+}
+
+// Debug overlay: the heightfield collider as a wireframe over the lit
+// terrain — the direct view of the mesh-vs-collider agreement.
+void GlRenderer::drawTerrainWireframe(uint32_t mesh, const glm::vec3& color, float alpha)
+{
+    if (mesh == 0 || m_inShadowPass) {
+        return;
+    }
+    m_programs.debugWire.use();
+    m_programs.debugWire.setVec3("uColor", color);
+    m_programs.debugWire.setFloat("uAlpha", alpha);
+
+    glDepthMask(GL_FALSE); // lines only, scene underneath stays untouched
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
+    m_meshes[mesh - 1].draw();
+    glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
+    glDisable(GL_BLEND);
+    glDepthMask(GL_TRUE);
 }
 
 void GlRenderer::drawSky()

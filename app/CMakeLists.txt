@@ -2,6 +2,11 @@
 
 add_executable(candy
     src/main.cpp
+    src/ArmReach.cpp
+    src/FootGrounding.cpp
+    src/Game.cpp
+    src/SelfTest.cpp
+    src/UiPanels.cpp
 )
 
 target_link_libraries(candy PRIVATE

@@ -1,0 +1,1298 @@
+// SelfTest.cpp -- the --selftest suites, extracted from main.cpp verbatim:
+// assets (M1a), animation (M1b), the IK solver + its physics sensor, foot
+// grounding, physics simulation, the player grounding probe, scene graph /
+// frustum culling, the ragdoll and the full GL renderer (screenshots land
+// under build/). Every test returns false on failure so runHeadless()/
+// runRenderer() exit code 1.
+#include <array>
+#include <cmath>
+#include <filesystem>
+#include <span>
+#include <vector>
+
+#include <glm/glm.hpp>
+
+#include <engine/animation/IkSolver.hpp>
+#include <engine/assets/Animator.hpp>
+#include <engine/assets/Model.hpp>
+#include <engine/core/Input.hpp>
+#include <engine/core/Log.hpp>
+#include <engine/core/Time.hpp>
+#include <engine/platform/Window.hpp>
+#include <engine/physics/PhysicsWorld.hpp>
+#include <engine/physics/PlayerController.hpp>
+#include <engine/physics/Ragdoll.hpp>
+#include <engine/renderers/gl/GlRenderer.hpp>
+#include <engine/scene/Camera.hpp>
+#include <engine/scene/Entity.hpp> // Aabb + generateAabb
+#include <engine/scene/Frustum.hpp>
+#include <engine/scene/Primitives.hpp>
+#include <engine/scene/Terrain.hpp>
+#include <engine/scene/TerrainMesh.hpp>
+
+#include "FootGrounding.hpp"
+#include "SelfTest.hpp"
+#include "ShapeVisuals.hpp"
+
+namespace selftest {
+
+bool testAssets();
+bool testAnimation();
+bool testIk();
+bool testFootIk();
+bool testPhysics();
+bool testPlayer();
+bool testSceneGraph();
+bool testRagdoll();
+
+// Headless suites: everything but the GL renderer. True = all passed.
+bool runHeadless()
+{
+    return testAssets() && testAnimation() && testIk() && testFootIk() && testPhysics()
+        && testPlayer() && testSceneGraph() && testRagdoll();
+}
+// M1a asset-layer check: parse the models from the 2017 project and log stats.
+// Returns false on failure so the selftest exits with code 1.
+bool testAssets()
+{
+    namespace fs = std::filesystem;
+    const fs::path assetsDir{CANDY_ASSETS_DIR};
+
+    bool ok = true;
+
+    auto dragon = engine::Model::loadFromFile((assetsDir / "objects/dragon/ganfaul_m_aure.dae").generic_string());
+    if (!dragon) {
+        engine::Log::error("dragon load failed: {}", dragon.error().message);
+        ok = false;
+    } else {
+        auto& model = *dragon;
+        for (const char* clip : {"Idle.dae", "Walking.dae", "Walking Backwards.dae"}) {
+            if (auto r = model.loadAnimations((assetsDir / "objects/dragon" / clip).generic_string()); !r) {
+                engine::Log::error("{} failed: {}", clip, r.error().message);
+                ok = false;
+            }
+        }
+        for (const auto& a : model.animations()) {
+            engine::Log::info("anim '{}': {:.1f} ticks, {:.1f} tps, {} channels",
+                a.name, a.duration, a.ticksPerSecond, a.channels.size());
+        }
+    }
+
+    auto tree = engine::Model::loadFromFile((assetsDir / "objects/tree/conifer_macedonian_pine.fbx").generic_string());
+    if (!tree) {
+        engine::Log::error("tree load failed: {}", tree.error().message);
+        ok = false;
+    } else {
+        const auto& firstMesh = tree->meshes().front();
+        engine::Log::info("tree mesh '{}': {} vertices, {} indices, aabb x[{:.2f}..{:.2f}] y[{:.2f}..{:.2f}] z[{:.2f}..{:.2f}]",
+            firstMesh.name, firstMesh.vertices.size(), firstMesh.indices.size(),
+            firstMesh.aabb.min.x, firstMesh.aabb.max.x,
+            firstMesh.aabb.min.y, firstMesh.aabb.max.y,
+            firstMesh.aabb.min.z, firstMesh.aabb.max.z);
+    }
+
+    return ok;
+}
+
+// M1b checks: animation evaluation and physics simulation.
+// Each returns false on failure so the selftest exits with 1.
+bool testAnimation()
+{
+    namespace fs = std::filesystem;
+    const fs::path assetsDir{CANDY_ASSETS_DIR};
+
+    auto dragon = engine::Model::loadFromFile((assetsDir / "objects/dragon/ganfaul_m_aure.dae").generic_string());
+    if (!dragon) {
+        engine::Log::error("testAnimation: dragon load failed: {}", dragon.error().message);
+        return false;
+    }
+    for (const char* clip : {"Idle.dae", "Walking.dae", "Walking Backwards.dae"}) {
+        if (auto r = dragon->loadAnimations((assetsDir / "objects/dragon" / clip).generic_string()); !r) {
+            engine::Log::error("testAnimation: {} failed: {}", clip, r.error().message);
+            return false;
+        }
+    }
+
+    engine::Animator animator{*dragon};
+    if (animator.clipCount() != 4) {
+        engine::Log::error("testAnimation: expected 4 clips, got {}", animator.clipCount());
+        return false;
+    }
+
+    const int boneCount = dragon->boneCount();
+    const auto countAnimated = [&animator]() {
+        int nonIdentity = 0;
+        for (const auto& m : animator.bonePalette()) {
+            if (glm::length(glm::vec3{m[3]}) > 1e-3F || glm::abs(m[0].x - 1.0F) > 1e-4F) {
+                ++nonIdentity;
+            }
+        }
+        return nonIdentity;
+    };
+
+    animator.play(1); // Idle
+    for (int i = 0; i < 30; ++i) {
+        animator.update(1.0F / 60.0F);
+    }
+    const int animatedIdle = countAnimated();
+
+    animator.crossFadeTo(2); // Walking
+    for (int i = 0; i < 30; ++i) {
+        animator.update(1.0F / 60.0F);
+    }
+    const int animatedWalk = countAnimated();
+
+    // Skeleton-based capsule fit (height = Head.y - Foot.y, radius = half the
+    // hips->foot leg length) must produce a sane capsule from THIS rig — it
+    // feeds the game's player collider. The model's units are large (bind
+    // height ~170), so also verify the world-scale fit (~1.8 m total) that
+    // the game derives alongside its mesh-AABB scale.
+    const engine::CapsuleFit rigFit = engine::capsuleFitFromRig(*dragon, 1.0F, 0.4F);
+    const float rigTotal = rigFit.height + 2.0F * rigFit.radius;
+    const engine::CapsuleFit worldFit = engine::capsuleFitFromRig(*dragon, 1.8F / rigTotal, 0.4F);
+    const float worldTotal = worldFit.height + 2.0F * worldFit.radius;
+    engine::Log::info("testAnimation: rig capsule fit: radius {:.3f}, cylinder {:.3f} (total {:.3f}); world fit: radius {:.3f}, cylinder {:.3f} (total {:.3f})",
+        rigFit.radius, rigFit.height, rigTotal, worldFit.radius, worldFit.height, worldTotal);
+
+    engine::Log::info("testAnimation: {} bones, animated in idle {} / walk {}",
+        boneCount, animatedIdle, animatedWalk);
+    return animator.bonePalette().size() == static_cast<size_t>(boneCount) && animatedIdle >= boneCount / 2
+        && animatedWalk >= boneCount / 2 && rigFit.radius > 0.02F && rigFit.radius <= 0.4F + 1e-3F
+        && rigFit.height > 4.0F * rigFit.radius && worldTotal > 1.6F && worldTotal < 2.0F
+        && worldFit.radius > 0.1F;
+}
+
+// IK reach: the analytic two-bone solver (landing the wrist ON reachable
+// targets, staying rigid under unreachable ones, weight 0 = strict no-op) and
+// the physics sensor's collision clamping (prop box, dynamic body
+// identification, terrain heightfield, already-inside fallback). Pure CPU.
+bool testIk()
+{
+    namespace fs = std::filesystem;
+    const fs::path assetsDir{CANDY_ASSETS_DIR};
+
+    auto dragon = engine::Model::loadFromFile((assetsDir / "objects/dragon/ganfaul_m_aure.dae").generic_string());
+    if (!dragon) {
+        engine::Log::error("testIk: dragon load failed: {}", dragon.error().message);
+        return false;
+    }
+    if (auto r = dragon->loadAnimations((assetsDir / "objects/dragon/Walking.dae").generic_string()); !r) {
+        engine::Log::error("testIk: Walking.dae failed: {}", r.error().message);
+        return false;
+    }
+
+    engine::Animator animator{*dragon};
+    animator.play(1); // Walking — visibly bent arms give the solver real pole data
+    for (int i = 0; i < 30; ++i) {
+        animator.update(1.0F / 60.0F);
+    }
+
+    engine::TwoBoneIk ik;
+    if (!ik.attach(animator, "RightArm", "RightForeArm", "RightHand")) {
+        engine::Log::error("testIk: arm chain bones not found");
+        return false;
+    }
+
+    // Game-like avatar transform (translation + rigid): all targets derive
+    // from the pose through the same g_m -> world conversion, so the units
+    // cancel out of the assertions.
+    const glm::mat4 modelToWorld = glm::translate(glm::mat4{1.0F}, glm::vec3{2.0F, 0.5F, -3.0F});
+    const glm::mat4 g2w = engine::TwoBoneIk::gMToWorldMatrix(modelToWorld);
+    const auto worldOf = [&](int node) {
+        return glm::vec3{g2w * animator.nodeGlobalTransform(node)[3]};
+    };
+
+    const glm::vec3 shoulder = worldOf(ik.chain().root);
+    const glm::vec3 elbow = worldOf(ik.chain().mid);
+    const glm::vec3 wrist = worldOf(ik.chain().end);
+    const float upper = glm::length(elbow - shoulder);
+    const float fore = glm::length(wrist - elbow);
+    const float span = upper + fore;
+    const float tol = 0.02F * span;
+
+    const auto trsEqual = [](const engine::Animator::Trs& a, const engine::Animator::Trs& b) {
+        constexpr float eps = 1e-5F;
+        return glm::all(glm::lessThanEqual(glm::abs(a.translation - b.translation), glm::vec3{eps}))
+            && glm::abs(glm::dot(a.rotation, b.rotation)) > 1.0F - eps
+            && glm::all(glm::lessThanEqual(glm::abs(a.scaling - b.scaling), glm::vec3{eps}));
+    };
+
+    // 1) Reachable target: wrist lands ON it, both segments stay rigid.
+    {
+        const glm::vec3 target = shoulder + glm::normalize(glm::vec3{0.3F, -0.4F, 0.8F}) * (0.75F * span);
+        std::vector<engine::Animator::Trs> pose = animator.snapshotPose();
+        const int leftArm = animator.nodeIndexForBone("LeftArm");
+        const engine::Animator::Trs untouched = pose[static_cast<size_t>(leftArm)];
+        ik.solve(animator, modelToWorld, target, 1.0F, pose);
+        animator.commitPose(pose);
+
+        const glm::vec3 wristNow = worldOf(ik.chain().end);
+        const glm::vec3 elbowNow = worldOf(ik.chain().mid);
+        const float miss = glm::length(wristNow - target);
+        const float upperNow = glm::length(elbowNow - shoulder);
+        const float foreNow = glm::length(wristNow - elbowNow);
+        engine::Log::info("testIk: reachable miss {:.5f} (tol {:.5f}), segments {:.4f}/{:.4f} -> {:.4f}/{:.4f}",
+            miss, tol, upper, fore, upperNow, foreNow);
+        if (miss > tol || glm::abs(upperNow - upper) > tol || glm::abs(foreNow - fore) > tol
+            || !trsEqual(pose[static_cast<size_t>(leftArm)], untouched)) {
+            engine::Log::error("testIk: reachable solve failed");
+            return false;
+        }
+    }
+
+    // 2) Unreachable target: full extension pointing at it, never stretched.
+    {
+        const glm::vec3 dir = glm::normalize(glm::vec3{0.5F, 0.6F, -0.4F});
+        const glm::vec3 target = shoulder + dir * (10.0F * span);
+        std::vector<engine::Animator::Trs> pose = animator.snapshotPose();
+        ik.solve(animator, modelToWorld, target, 1.0F, pose);
+        animator.commitPose(pose);
+
+        const glm::vec3 wristNow = worldOf(ik.chain().end);
+        const float reach = glm::length(wristNow - shoulder);
+        const float aim = glm::dot(glm::normalize(wristNow - shoulder), dir);
+        engine::Log::info("testIk: unreachable reach {:.4f} of span {:.4f}, aim {:.5f}", reach, span, aim);
+        if (glm::abs(reach - span) > tol || aim < 0.999F) {
+            engine::Log::error("testIk: unreachable solve failed");
+            return false;
+        }
+    }
+
+    // 3) Weight 0 is a strict no-op (the fade-in starts from the clip pose).
+    {
+        std::vector<engine::Animator::Trs> pose = animator.snapshotPose();
+        const auto copy = pose;
+        ik.solve(animator, modelToWorld, shoulder, 0.0F, pose);
+        for (size_t node = 0; node < pose.size(); ++node) {
+            if (!trsEqual(pose[node], copy[node])) {
+                engine::Log::error("testIk: weight-0 solve modified node {}", node);
+                return false;
+            }
+        }
+    }
+
+    // 4) Physics sensor: a prop box blocks the reach at its surface (+ hand
+    // radius); dynamic hits identify their body for the impulse path; the
+    // terrain clamps analytically; an already-inside target holds at `from`.
+    {
+        engine::PhysicsWorld physics;
+        const engine::Terrain terrain = engine::Terrain::makePlainWithRamp(); // flat y = 0 plain
+        physics.addStaticTerrain(terrain);
+        physics.spawnBody({engine::PhysicsBodyDesc::Shape::Box, {0.0F, 1.0F, 0.0F}, {0.5F, 0.5F, 0.5F}, 0.0F});
+
+        const auto front
+            = physics.clampSphereTarget(glm::vec3{0.0F, 1.0F, 3.0F}, glm::vec3{0.0F, 1.0F, 0.0F}, 0.05F);
+        const auto side
+            = physics.clampSphereTarget(glm::vec3{3.0F, 1.0F, 0.0F}, glm::vec3{0.0F, 1.0F, 0.0F}, 0.05F);
+        engine::Log::info("testIk: box clamp front z {:.3f} (want 0.550), side x {:.3f}, body {:p}",
+            front.position.z, side.position.x, static_cast<void*>(front.body));
+        if (!front.clamped || glm::abs(front.position.z - 0.55F) > 0.01F || front.body != nullptr
+            || !side.clamped || glm::abs(side.position.x - 0.55F) > 0.01F) {
+            engine::Log::error("testIk: static box clamp failed");
+            return false;
+        }
+
+        physics.spawnBody({engine::PhysicsBodyDesc::Shape::Box, {10.0F, 1.0F, 10.0F}, {0.5F, 0.5F, 0.5F}, 1.0F});
+        const auto punch = physics.clampSphereTarget(
+            glm::vec3{10.0F, 1.0F, 13.0F}, glm::vec3{10.0F, 1.0F, 10.0F}, 0.05F);
+        if (punch.body == nullptr || punch.body->getMass() <= 0.0F) {
+            engine::Log::error("testIk: dynamic clamp did not identify its body");
+            return false;
+        }
+
+        const auto ground = physics.clampSphereTarget(
+            glm::vec3{5.0F, 3.0F, 5.0F}, glm::vec3{5.0F, -5.0F, 5.0F}, 0.05F);
+        // Radius-aware rest on the surface: the sweep contacts at center =
+        // radius above ground (0.05), the analytic clamp at skin (0.01) +
+        // radius (0.06). The old skin-only analytic lift (0.02) buried the
+        // hand ball radius - skin into the terrain and must fail this bound.
+        engine::Log::info("testIk: terrain clamp y {:.3f} (want 0.045..0.075)", ground.position.y);
+        if (!ground.clamped || ground.position.y < 0.045F || ground.position.y > 0.075F) {
+            engine::Log::error("testIk: terrain clamp failed (y {:.3f})", ground.position.y);
+            return false;
+        }
+
+        const auto inside = physics.clampSphereTarget(
+            glm::vec3{0.0F, 1.0F, 0.0F}, glm::vec3{0.0F, 1.0F, 0.1F}, 0.05F);
+        if (!inside.clamped || glm::length(inside.position - glm::vec3{0.0F, 1.0F, 0.0F}) > 0.01F) {
+            engine::Log::error("testIk: inside-target fallback failed");
+            return false;
+        }
+    }
+
+    engine::Log::info("testIk passed");
+    return true;
+}
+
+// Foot grounding: the legs' share of the IK pass (see FootGrounding). A
+// reference animator runs the same Walking clip with no pass, so every frame
+// compares the grounded ankles against the walk cycle's own answer. Per-foot
+// contract, on every frame of both scenarios:
+//   - one-way: never pulled down (dy >= -5 mm) and no XZ drift (<= 5 mm);
+//   - bounded: the lift stays small (<= 25 cm) — no snapping to the target;
+//   - planted feet keep the sensor's skin clearance above the LOCAL terrain
+//     height (heightAt), which is the whole point on a slope.
+// Scenario 1 is the flat plain (the pass must stay near a no-op — the walk
+// cycle owns the pose); scenario 2 straddles the mound flank's gradient, so
+// the capsule anchor buries the up-slope foot and the pass MUST engage.
+bool testFootIk()
+{
+    namespace fs = std::filesystem;
+    const fs::path assetsDir{CANDY_ASSETS_DIR};
+
+    auto dragon = engine::Model::loadFromFile((assetsDir / "objects/dragon/ganfaul_m_aure.dae").generic_string());
+    if (!dragon) {
+        engine::Log::error("testFootIk: dragon load failed: {}", dragon.error().message);
+        return false;
+    }
+    if (auto r = dragon->loadAnimations((assetsDir / "objects/dragon/Walking.dae").generic_string()); !r) {
+        engine::Log::error("testFootIk: Walking.dae failed: {}", r.error().message);
+        return false;
+    }
+
+    // Same fit as the game loop: 1.8 m tall, XZ-centered, walking sole anchored.
+    const engine::Aabb bind = engine::generateAabb(*dragon);
+    const float scale = 1.8F / glm::max(2.0F * bind.halfExtents.y, 1e-3F);
+    const float bindBottom = bind.center.y - bind.halfExtents.y;
+
+    engine::Animator animator{*dragon};  // grounded by the foot pass
+    engine::Animator reference{*dragon}; // the clips alone — the yardstick
+    animator.play(1);
+    reference.play(1);
+    for (int i = 0; i < 30; ++i) { // into the stride
+        animator.update(1.0F / 60.0F);
+        reference.update(1.0F / 60.0F);
+    }
+
+    game::FootGrounding feet;
+    engine::TwoBoneIk leftChain, rightChain;
+    if (!feet.attach(animator, *dragon, scale, bindBottom)
+        || !leftChain.attach(animator, "LeftUpLeg", "LeftLeg", "LeftFoot")
+        || !rightChain.attach(animator, "RightUpLeg", "RightLeg", "RightFoot")) {
+        engine::Log::error("testFootIk: leg chains did not resolve");
+        return false;
+    }
+
+    const auto ankleOf = [](const engine::Animator& of, const glm::mat4& m2w,
+                            const engine::TwoBoneIk& chain) {
+        return glm::vec3{
+            engine::TwoBoneIk::gMToWorldMatrix(m2w) * of.nodeGlobalTransform(chain.chain().end)[3]};
+    };
+
+    const float anchorY = animator.clipLowestPoint(1); // the game loop's walking anchor
+    const glm::mat4 fit = glm::scale(glm::mat4{1.0F}, glm::vec3{scale})
+        * glm::translate(glm::mat4{1.0F}, glm::vec3{-bind.center.x, -anchorY, -bind.center.z});
+
+    int plantFrames = 0;
+    float maxLift = 0.0F;
+    const auto runStride = [&](engine::PhysicsWorld& world, const engine::Terrain& terrain,
+                             const glm::vec3& feetPos, float yawDeg, int frames) {
+        const glm::mat4 m2w = glm::translate(glm::mat4{1.0F}, feetPos)
+            * glm::rotate(glm::mat4{1.0F}, glm::radians(yawDeg), glm::vec3{0.0F, 1.0F, 0.0F}) * fit;
+        plantFrames = 0;
+        maxLift = 0.0F;
+        for (int i = 0; i < frames; ++i) {
+            animator.update(1.0F / 60.0F);
+            reference.update(1.0F / 60.0F);
+            const glm::vec3 ref[2] = {ankleOf(reference, m2w, leftChain),
+                ankleOf(reference, m2w, rightChain)};
+            feet.update(animator, m2w, &world, 1.0F / 60.0F);
+            const glm::vec3 got[2] = {ankleOf(animator, m2w, leftChain),
+                ankleOf(animator, m2w, rightChain)};
+            const bool planted[2] = {feet.tuning().leftPlanted, feet.tuning().rightPlanted};
+            for (int foot = 0; foot < 2; ++foot) {
+                const float lift = got[foot].y - ref[foot].y;
+                maxLift = glm::max(maxLift, lift);
+                plantFrames += planted[foot] ? 1 : 0;
+                const bool bounded = lift >= -0.005F && lift <= 0.25F
+                    && glm::length(glm::vec2{got[foot].x - ref[foot].x, got[foot].z - ref[foot].z})
+                        <= 0.005F;
+                const bool soleAbove = !planted[foot]
+                    || got[foot].y >= terrain.heightAt(got[foot].x, got[foot].z) + 0.02F;
+                if (!bounded || !soleAbove) {
+                    engine::Log::error(
+                        "testFootIk: ankle contract violated (frame {}, foot {}, lift {:.3f})",
+                        i, foot, lift);
+                    return false;
+                }
+            }
+        }
+        return true;
+    };
+
+    // 1) Flat plain: the walk cycle keeps its pose (at most a sub-centimeter
+    //    sole trim when the clip's planted ankle sits below the sensor skin).
+    {
+        const engine::Terrain terrain = engine::Terrain::makePlainWithRamp();
+        engine::PhysicsWorld world;
+        world.addStaticTerrain(terrain);
+        if (!runStride(world, terrain, {0.0F, 0.0F, 30.0F}, 0.0F, 120)) {
+            return false;
+        }
+        engine::Log::info("testFootIk: plain — {} plant frames, max lift {:.3f} m",
+            plantFrames, maxLift);
+    }
+
+    // 2) Mound flank NE of spawn (r ~ 27 from the mound center, ~16 deg of
+    //    grade), feet straddling the gradient: the anchor buries the
+    //    up-slope foot — the pass must engage and plant it.
+    {
+        const engine::Terrain terrain = engine::Terrain::makeHills();
+        engine::PhysicsWorld world;
+        world.addStaticTerrain(terrain);
+        const glm::vec3 feetPos{87.0F, terrain.heightAt(87.0F, -70.0F), -70.0F};
+        if (!runStride(world, terrain, feetPos, 0.0F, 120)) {
+            return false;
+        }
+        engine::Log::info("testFootIk: mound flank — {} plant frames, max lift {:.3f} m",
+            plantFrames, maxLift);
+        if (plantFrames == 0) {
+            engine::Log::error("testFootIk: no plant engaged on the slope — burial unfixed");
+            return false;
+        }
+    }
+
+    engine::Log::info("testFootIk passed");
+    return true;
+}
+
+namespace {
+
+// Surface height of the RENDERED terrain mesh at (x, z): replicates the quad
+// triangulation of generateTerrainMesh (quads cut along the b-c anti-diagonal
+// to match btHeightfieldTerrainShape's flipQuadEdges = false layout) so the
+// collider-vs-mesh regression below compares like with like. Keep in sync
+// with TerrainMesh.cpp.
+[[nodiscard]] float meshSurfaceHeight(const engine::Terrain& terrain, float x, float z)
+{
+    const size_t res = terrain.resolution();
+    const float half = terrain.worldSize() * 0.5F;
+    const float step = terrain.worldSize() / static_cast<float>(res - 1);
+    const float gx = glm::clamp((x + half) / step, 0.0F, static_cast<float>(res - 1) - 1e-4F);
+    const float gz = glm::clamp((z + half) / step, 0.0F, static_cast<float>(res - 1) - 1e-4F);
+    const size_t ix = std::min(static_cast<size_t>(gx), res - 2);
+    const size_t iz = std::min(static_cast<size_t>(gz), res - 2);
+    const float fx = gx - static_cast<float>(ix);
+    const float fz = gz - static_cast<float>(iz);
+
+    const auto grid = terrain.heights2d();
+    const float ha = grid[ix, iz];         // (x,   z)
+    const float hb = grid[ix + 1, iz];     // (x+1, z)
+    const float hc = grid[ix, iz + 1];     // (x,   z+1)
+    const float hd = grid[ix + 1, iz + 1]; // (x+1, z+1)
+
+    // Triangles (a,c,b) + (b,c,d): the b-c anti-diagonal, exactly like the
+    // heightfield Bullet builds with flipQuadEdges = false.
+    if (fx + fz <= 1.0F) {
+        return ha + (hb - ha) * fx + (hc - ha) * fz; // plane of (a, c, b)
+    }
+    return hd + (hb - hd) * (1.0F - fz) + (hc - hd) * (1.0F - fx); // plane of (b, c, d)
+}
+
+} // namespace
+
+bool testPhysics()
+{
+    // Procedural plain + ramp: exact heights (no heightmap quantization), so
+    // "resting" means ON the ground at heightAt().
+    const engine::Terrain terrain = engine::Terrain::makePlainWithRamp();
+
+    const auto grid = terrain.heights2d();
+    engine::Log::info("testPhysics: terrain {}x{}, world size {}, heights [{:.2f}, {:.2f}], heights2d[128,128] = {:.2f}",
+        terrain.resolution(), terrain.resolution(), terrain.worldSize(), terrain.minHeight(),
+        terrain.maxHeight(), grid[128, 128]);
+
+    engine::PhysicsWorld world;
+    world.addStaticTerrain(terrain);
+
+    world.spawnBody({engine::PhysicsBodyDesc::Shape::Box, {0.0F, 20.0F, 0.0F}, {1.0F, 1.0F, 1.0F}, 1.0F});
+    world.spawnBody({engine::PhysicsBodyDesc::Shape::Box, {6.0F, 26.0F, 0.0F}, {1.0F, 1.0F, 1.0F}, 1.0F});
+    world.spawnBody({engine::PhysicsBodyDesc::Shape::Box, {12.0F, 32.0F, 0.0F}, {1.0F, 1.0F, 1.0F}, 1.0F});
+    world.spawnBody({engine::PhysicsBodyDesc::Shape::Sphere, {-6.0F, 32.0F, 0.0F}, {1.0F, 0.0F, 0.0F}, 1.0F});
+
+    for (int i = 0; i < 480; ++i) {
+        world.step(1.0F / 120.0F); // 4 seconds: enough for everything to land
+    }
+
+    // The snapshot must report the collider's TRUE size — the renderer scales
+    // its unit-template meshes by these extents, and the box visual used to be
+    // exactly half its collider (btBoxShape takes half-extents, so a {1,1,1}
+    // spawn is a 2x2x2 collider). Sizes round-trip through Bullet's embedded
+    // collision margin (half - margin + margin in float), so compare with a
+    // small tolerance instead of exact equality.
+    const auto nearEq = [](float a, float b) { return (a < b ? b - a : a - b) <= 1e-4F; };
+    const auto all = world.snapshots();
+    bool extentsOk = all.size() == 4;
+    for (size_t i = 0; extentsOk && i < 3; ++i) {
+        extentsOk = all[i].shape == engine::PhysicsBodyDesc::Shape::Box
+            && nearEq(all[i].extents.x, 1.0F) && nearEq(all[i].extents.y, 1.0F)
+            && nearEq(all[i].extents.z, 1.0F);
+    }
+    if (extentsOk) {
+        extentsOk = all[3].shape == engine::PhysicsBodyDesc::Shape::Sphere
+            && nearEq(all[3].extents.x, 1.0F) && all[3].extents.y == 0.0F;
+    }
+    engine::Log::info("testPhysics: snapshot extents {} (3x box half-extents 1, sphere radius 1)",
+        extentsOk ? "match colliders" : "MISMATCH");
+
+    bool ok = extentsOk;
+    for (const auto& snapshot : world.snapshots()) {
+        const float ground = terrain.heightAt(snapshot.position.x, snapshot.position.z);
+        // Bodies may stack on each other, so only check they did not fall through.
+        const bool resting = snapshot.position.y > ground - 2.0F && snapshot.position.y < ground + 20.0F;
+        engine::Log::info("testPhysics: body at ({:.2f}, {:.2f}, {:.2f}), ground {:.2f} [{}]",
+            snapshot.position.x, snapshot.position.y, snapshot.position.z, ground, resting ? "resting" : "FAIL");
+        ok = ok && resting;
+    }
+
+    // SHAPE FIDELITY: the x-ray overlay and the prop visuals are built from the
+    // SAME snapshot chain, so the overlay cannot expose a snapshot-vs-collider
+    // lie — a broken size renders green and glued no matter what. That is the
+    // machine check for "cylinder looks wrong / sphere can't be verified":
+    // drop one of each prop shape with the in-game spawn constants (Game.cpp)
+    // and probe the LIVE collider with sweeps, comparing its contact surface
+    // against what the snapshot — and therefore the rendered instance — claims.
+    {
+        btRigidBody* const flatBox = world.spawnBody({engine::PhysicsBodyDesc::Shape::Box, {-30.0F, 9.0F, 40.0F}, {0.5F, 0.5F, 0.5F}, 1.0F});
+        btRigidBody* const flatSphere = world.spawnBody({engine::PhysicsBodyDesc::Shape::Sphere, {-36.0F, 9.0F, 40.0F}, {0.5F, 0.0F, 0.0F}, 1.0F});
+        btRigidBody* const flatCylinder = world.spawnBody({engine::PhysicsBodyDesc::Shape::Cylinder, {-42.0F, 9.0F, 40.0F}, {0.5F, 1.0F, 0.0F}, 1.0F});
+        // ... and a box + cylinder ON THE RAMP (z = -120, ~10 deg, mid-band
+        // far from its kinks): the rotation-sensitive placement the flat
+        // drops cannot cover.
+        constexpr float rampZ = -120.0F;
+        btRigidBody* const rampBox = world.spawnBody({engine::PhysicsBodyDesc::Shape::Box,
+            {-30.0F, terrain.heightAt(-30.0F, rampZ) + 5.0F, rampZ}, {0.5F, 0.5F, 0.5F}, 1.0F});
+        btRigidBody* const rampCylinder = world.spawnBody({engine::PhysicsBodyDesc::Shape::Cylinder,
+            {-42.0F, terrain.heightAt(-42.0F, rampZ) + 5.0F, rampZ}, {0.5F, 1.0F, 0.0F}, 1.0F});
+        for (int i = 0; i < 300; ++i) {
+            world.step(1.0F / 120.0F); // 2.5 s: gentle 5 m drops settle upright
+        }
+
+        struct Claim {
+            engine::PhysicsBodyDesc::Shape shape;
+            const char* name;
+            float vertical; // claimed half-extent the visual template is scaled by
+            float radial;
+        };
+        static constexpr Claim claims[] = {
+            {engine::PhysicsBodyDesc::Shape::Box, "box", 0.5F, 0.5F},
+            {engine::PhysicsBodyDesc::Shape::Sphere, "sphere", 0.5F, 0.5F},
+            {engine::PhysicsBodyDesc::Shape::Cylinder, "cylinder", 1.0F, 0.5F},
+        };
+        const auto settled = world.snapshots();
+        bool shapeOk = settled.size() == 9; // bodies 0-3 are the original drop set
+        for (size_t i = 0; shapeOk && i < 3; ++i) {
+            const auto& snapshot = settled[4 + i];
+            const Claim& claim = claims[i];
+            shapeOk = snapshot.shape == claim.shape;
+            // True vertical half-extent: sweep a tiny probe down onto the body
+            // and read the live collider's top; the resting bottom is its
+            // mirror (2*center - top). The snapshot extents are exactly what
+            // shapeInstanceScale scales the visual by, so collider == snapshot
+            // == visual in both axes, and bottom-on-ground pins the contact to
+            // the surface the terrain mesh renders.
+            const auto top = world.clampSphereTarget(
+                {snapshot.position.x, snapshot.position.y + 5.0F, snapshot.position.z},
+                snapshot.position, 0.02F);
+            const auto side = world.clampSphereTarget(
+                {snapshot.position.x - 5.0F, snapshot.position.y, snapshot.position.z},
+                snapshot.position, 0.02F);
+            const float colliderHalfHeight = top.hitPoint.y - snapshot.position.y;
+            const float colliderRadius = snapshot.position.x - side.hitPoint.x;
+            const float ground = terrain.heightAt(snapshot.position.x, snapshot.position.z);
+            const float bottomToGround = 2.0F * snapshot.position.y - top.hitPoint.y - ground;
+            engine::Log::info(
+                "testPhysics: shape {}: collider half-height {:.3f} (claimed {:.3f}), radius {:.3f} (claimed {:.3f}), bottom-ground {:+.3f}",
+                claim.name, colliderHalfHeight, claim.vertical, colliderRadius, claim.radial, bottomToGround);
+            shapeOk = shapeOk && top.clamped && top.body != nullptr && side.clamped && side.body != nullptr
+                && glm::abs(colliderHalfHeight - claim.vertical) < 0.02F
+                && glm::abs(colliderRadius - claim.radial) < 0.02F
+                && glm::abs(bottomToGround) < 0.05F;
+        }
+
+        // QUATERNION ROUND-TRIP: the snapshot rotation must BE the live
+        // body's rotation. btQuaternion's ctor/accessors are (x, y, z, w)
+        // while glm::quat's four-scalar ctor is (w, x, y, z) — one slip
+        // scrambles it into an unrelated orientation that flat drops cannot
+        // expose (identity scrambles into a 180-degree Z turn and every prop
+        // shape is symmetric under it; on a slope the visual is garbage).
+        const auto rotationMatches = [](const glm::quat& snapshotRotation, const btRigidBody* body) {
+            const btQuaternion live = body->getOrientation();
+            return glm::abs(glm::dot(snapshotRotation, glm::quat{live.w(), live.x(), live.y(), live.z()})) > 0.999F;
+        };
+        const std::array<const btRigidBody*, 5> fidelityBodies
+            = {flatBox, flatSphere, flatCylinder, rampBox, rampCylinder};
+        for (size_t i = 0; i < fidelityBodies.size(); ++i) {
+            if (!rotationMatches(settled[4 + i].rotation, fidelityBodies[i])) {
+                engine::Log::error(
+                    "testPhysics: shape fidelity: snapshot rotation of body {} does not match the live collider", 4 + i);
+                shapeOk = false;
+            }
+        }
+
+        // VISUAL SILHOUETTE ON THE SLOPE ("cube on the hillside"): rebuild the
+        // instance matrices exactly like the renderer (translate * rotation *
+        // shapeInstanceScale) and check the ORIENTED silhouette against the
+        // terrain: the lowest point must touch the surface (resting) and no
+        // point may sink below it beyond contact slop. Extents + center alone
+        // cannot catch a wrong rotation.
+        constexpr float kTwoPi = 6.28318530718F;
+        const auto lowestVisualGap = [&terrain](const engine::PhysicsWorld::BodySnapshot& s) {
+            const glm::mat4 instance = glm::translate(glm::mat4{1.0F}, s.position)
+                * glm::mat4_cast(s.rotation)
+                * game::shapeInstanceScale(s.shape, s.extents);
+            float lowest = 1e9F;
+            if (s.shape == engine::PhysicsBodyDesc::Shape::Box) {
+                for (int c = 0; c < 8; ++c) { // template cube corners (±0.5)
+                    const glm::vec4 corner = instance * glm::vec4{
+                        (c & 1) != 0 ? 0.5F : -0.5F, (c & 2) != 0 ? 0.5F : -0.5F,
+                        (c & 4) != 0 ? 0.5F : -0.5F, 1.0F};
+                    lowest = glm::min(lowest, corner.y - terrain.heightAt(corner.x, corner.z));
+                }
+            } else if (s.shape == engine::PhysicsBodyDesc::Shape::Cylinder) {
+                for (int i = 0; i < 16; ++i) { // template rim: radius 0.5, caps at ±1
+                    const float a = kTwoPi * static_cast<float>(i) / 16.0F;
+                    for (const float capY : {-1.0F, 1.0F}) {
+                        const glm::vec4 rim = instance
+                            * glm::vec4{0.5F * glm::cos(a), capY, 0.5F * glm::sin(a), 1.0F};
+                        lowest = glm::min(lowest, rim.y - terrain.heightAt(rim.x, rim.z));
+                    }
+                }
+            } else {
+                const glm::vec4 bottom = instance * glm::vec4{0.0F, -0.5F, 0.0F, 1.0F};
+                lowest = bottom.y - terrain.heightAt(bottom.x, bottom.z);
+            }
+            return lowest;
+        };
+        {
+            const float boxGap = lowestVisualGap(settled[7]);
+            const float cylinderGap = lowestVisualGap(settled[8]);
+            engine::Log::info(
+                "testPhysics: slope rest (ramp z=-120): box lowest-corner gap {:+.3f}, cylinder lowest-rim gap {:+.3f}",
+                boxGap, cylinderGap);
+            // Touching within contact slop, never sunk into the surface.
+            shapeOk = shapeOk && boxGap > -0.05F && boxGap < 0.06F
+                && cylinderGap > -0.05F && cylinderGap < 0.06F;
+        }
+        engine::Log::info("testPhysics: shape fidelity {}", shapeOk ? "colliders match visuals" : "MISMATCH");
+        ok = ok && shapeOk;
+    }
+
+    engine::Log::info("testPhysics: simulation finished, destroying world...");
+
+    // HILLS REGRESSION: the collider surface must sit ON the rendered mesh.
+    // The mesh and the Bullet heightfield used to cut each quad along
+    // DIFFERENT diagonals — numerically invisible on the flat plain (both
+    // cuts degenerate to the same plane) and on the axis-aligned ramp, but on
+    // hills props rested on planes slightly BELOW the rendered surface.
+    {
+        const engine::Terrain hills = engine::Terrain::makeHills(192, 192.0F);
+        engine::PhysicsWorld hillWorld;
+        hillWorld.addStaticTerrain(hills);
+
+        // SURFACE CONTRACT, probed directly (no dynamic bodies in the world
+        // yet, so every sweep can only hit the heightfield): sweep a tiny
+        // sphere straight down on a 23x23 grid over the hills and compare the
+        // live Bullet heightfield's surface with the rendered mesh's surface
+        // (meshSurfaceHeight replicates the mesh's b-c quad diagonal). Asserts
+        // the agreement in BOTH directions — a collider below the mesh sinks
+        // props into the ground, a collider above it makes them hover.
+        float worstGap = 0.0F;
+        glm::vec2 worstGapAt{};
+        for (int gx = -11; gx <= 11; ++gx) {
+            for (int gz = -11; gz <= 11; ++gz) {
+                const float px = static_cast<float>(gx) * 8.0F + 1.3F;
+                const float pz = static_cast<float>(gz) * 8.0F - 2.9F;
+                const auto down = hillWorld.clampSphereTarget(
+                    {px, 60.0F, pz}, {px, -60.0F, pz}, 0.02F);
+                const float gap = down.hitPoint.y - meshSurfaceHeight(hills, px, pz);
+                if (glm::abs(gap) > glm::abs(worstGap)) {
+                    worstGap = gap;
+                    worstGapAt = {px, pz};
+                }
+            }
+        }
+        engine::Log::info("testPhysics: hills surface contract, 23x23 sweeps, worst |heightfield-mesh| {:+.4f} m at ({:.1f}, {:.1f})",
+            worstGap, worstGapAt.x, worstGapAt.y);
+        ok = ok && glm::abs(worstGap) < 0.02F;
+
+        // PROP REST: drop a grid of boxes over the hillside; after settling,
+        // none may rest BELOW the rendered surface beyond contact-margin
+        // depth. Floating ABOVE it is allowed (boxes legitimately stack on
+        // each other after sliding); it is logged for inspection.
+        int spawned = 0;
+        for (int gx = -6; gx <= 6; ++gx) {
+            for (int gz = -6; gz <= 6; ++gz) {
+                // Off-grid offsets so boxes land across triangle interiors,
+                // not on the shared edges of both triangulations.
+                const float x = static_cast<float>(gx) * 12.0F + 3.7F;
+                const float z = static_cast<float>(gz) * 12.0F - 5.3F;
+                hillWorld.spawnBody({engine::PhysicsBodyDesc::Shape::Box,
+                    {x, hills.heightAt(x, z) + 6.0F, z}, {0.5F, 0.5F, 0.5F}, 1.0F});
+                ++spawned;
+            }
+        }
+        for (int i = 0; i < 300; ++i) {
+            hillWorld.step(1.0F / 60.0F); // 5 s: everything settles
+        }
+
+        // Corner-level rest: rebuild each box's instance matrix like the
+        // renderer and check the ORIENTED silhouette against the mesh. The
+        // old center-only check (p.y - 0.5) is blind to rotation: a scrambled
+        // snapshot quaternion kept every center perfect while the rendered
+        // boxes were tilted through the hillside.
+        float worstSink = 0.0F;  // corner BELOW the rendered surface
+        float worstFloat = 0.0F; // lowest corner ABOVE the rendered surface (stacking)
+        for (const auto& snapshot : hillWorld.snapshots()) {
+            const glm::mat4 instance = glm::translate(glm::mat4{1.0F}, snapshot.position)
+                * glm::mat4_cast(snapshot.rotation)
+                * game::shapeInstanceScale(engine::PhysicsBodyDesc::Shape::Box, snapshot.extents);
+            float lowest = 1e9F;
+            for (int c = 0; c < 8; ++c) {
+                const glm::vec4 corner = instance * glm::vec4{
+                    (c & 1) != 0 ? 0.5F : -0.5F, (c & 2) != 0 ? 0.5F : -0.5F,
+                    (c & 4) != 0 ? 0.5F : -0.5F, 1.0F};
+                worstSink = glm::max(worstSink,
+                    meshSurfaceHeight(hills, corner.x, corner.z) - corner.y);
+                lowest = glm::min(lowest, corner.y - meshSurfaceHeight(hills, corner.x, corner.z));
+            }
+            worstFloat = glm::max(worstFloat, lowest);
+        }
+        engine::Log::info("testPhysics: hills rest, {} boxes settled (corner-level), worst sink {:.3f} m, worst float {:.3f} m",
+            spawned, worstSink, worstFloat);
+        ok = ok && worstSink < 0.05F;
+    }
+
+    return ok;
+}
+
+// M1b checks: player controller and frustum culling.
+//
+// testPlayer doubles as the GROUNDING PROBE: on the procedural plain+ramp
+// terrain the ground under any point is known exactly (heightAt), so the
+// capsule bottom must hug it at every checkpoint — standing AND walking, on
+// the flat plain and on the ramp. This is the regression net for
+// "feet always on the ground" (no levitation, no sinking into the floor).
+bool testPlayer()
+{
+    engine::Log::info("testPlayer: begin (grounding probe on plain+ramp terrain)");
+
+    const engine::Terrain terrain = engine::Terrain::makePlainWithRamp();
+    engine::Log::info("testPlayer: terrain {}x{}, world {}, heights [{:.2f}, {:.2f}]",
+        terrain.resolution(), terrain.resolution(), terrain.worldSize(),
+        terrain.minHeight(), terrain.maxHeight());
+
+    engine::PhysicsWorld world;
+    world.addStaticTerrain(terrain);
+
+    const glm::vec3 spawn{0.0F, terrain.heightAt(0.0F, 0.0F) + 2.0F, 0.0F};
+    // Synthetic humanoid capsule (0.4 radius + 1.0 cylinder = 1.8 m tall) —
+    // the shape capsuleFitFromRig derives from the avatar's skeleton in the
+    // game. spawn is the FEET point (see PlayerController).
+    const engine::CapsuleFit fit{0.4F, 1.0F};
+    engine::PlayerController player(world, spawn, fit);
+    engine::Log::info("testPlayer: controller spawned at ({:.2f}, {:.2f}, {:.2f})", spawn.x, spawn.y, spawn.z);
+
+    engine::Input input;
+    const glm::vec3 forward{0.0F, 0.0F, -1.0F};
+    const glm::vec3 right{1.0F, 0.0F, 0.0F};
+
+    bool ok = true;
+    float worstGap = 0.0F;
+    const auto run = [&](int steps) {
+        for (int i = 0; i < steps; ++i) {
+            player.update(input, 1.0F / 120.0F, forward, right);
+            world.step(1.0F / 120.0F);
+        }
+    };
+    const auto checkpoint = [&](const char* label, float tolerance) {
+        const glm::vec3 p = player.position();
+        const float bottom = p.y - player.halfHeight();
+        const float ground = terrain.heightAt(p.x, p.z);
+        const float gap = bottom - ground;
+        worstGap = glm::max(worstGap, glm::abs(gap));
+        const bool pass = glm::abs(gap) < tolerance;
+        ok = ok && pass;
+        engine::Log::info("testPlayer: {}: at ({:.2f}, {:.2f}, {:.2f}) bottom {:.3f} ground {:.3f} gap {:+.3f} [{}]",
+            label, p.x, p.y, p.z, bottom, ground, gap, pass ? "grounded" : "FAIL");
+    };
+
+    // 1) Drop in and settle on the flat plain (idle).
+    run(120);
+    checkpoint("idle on plain", 0.05F);
+
+    // 2) Walk along the plain — the reported "sinks into the floor" case.
+    input.onKey(GLFW_KEY_W, 1);
+    run(240); // 2 s ≈ 16 units, still on the plain
+    checkpoint("walk on plain", 0.05F);
+
+    // 3) Keep walking up the ramp onto higher ground.
+    run(960); // 8 s ≈ 64 units more → ~20 units up the ramp
+    checkpoint("walk up ramp", 0.35F); // support point sits beside the center on a slope
+
+    // 4) Release the key and settle standing on the ramp.
+    input.onKey(GLFW_KEY_W, 0);
+    run(120);
+    checkpoint("idle on ramp", 0.35F);
+
+    engine::Log::info("testPlayer: walked {:.2f} units, worst |gap| {:.3f}",
+        glm::length(player.position() - spawn), worstGap);
+    return ok;
+}
+
+bool testSceneGraph()
+{
+    namespace fs = std::filesystem;
+    const fs::path assetsDir{CANDY_ASSETS_DIR};
+
+    auto dragon = engine::Model::loadFromFile((assetsDir / "objects/dragon/ganfaul_m_aure.dae").generic_string());
+    if (!dragon) {
+        engine::Log::error("testSceneGraph: dragon load failed: {}", dragon.error().message);
+        return false;
+    }
+
+    engine::Entity root;
+    auto& character = root.addChild(*dragon);
+    character.transform.setPosition({0.0F, 0.0F, 0.0F});
+    character.transform.setScale({0.1F, 0.1F, 0.1F});
+    root.updateSelfAndChild();
+
+    const glm::mat4 view
+        = glm::lookAt(glm::vec3{0.0F, 0.0F, 5.0F}, glm::vec3{0.0F}, glm::vec3{0.0F, 1.0F, 0.0F});
+    const glm::mat4 projection = glm::perspective(glm::radians(60.0F), 16.0F / 9.0F, 0.1F, 100.0F);
+    const engine::Frustum frustum = engine::Frustum::fromViewProjection(projection * view);
+
+    const bool visibleInFront = character.isOnFrustum(frustum);
+
+    character.transform.setPosition({0.0F, 0.0F, 50.0F}); // behind the camera
+    root.updateSelfAndChild();
+    const bool visibleBehind = character.isOnFrustum(frustum);
+
+    engine::Log::info("testSceneGraph: visible={} culledBehind={}", visibleInFront, !visibleBehind);
+    return visibleInFront && !visibleBehind;
+}
+
+// Ragdoll check: seed the Bullet ragdoll from the animated avatar pose, let
+// it fall for 2 s of simulation and verify the bodies actually drop onto the
+// static props (a box platform + a cylinder pillar under the drop; a fast
+// spawned box then falls onto the pile — no tunneling through the thin
+// limbs) while the palette round-trip (bodies -> node TRS -> skinning
+// matrices) keeps producing finite transforms. Runs twice — classic (linked
+// pairs filtered) and with self-collision — logging joint stretch / body
+// speed so the experiment is quantitative. Only non-finite blowups (or a
+// failed classic fall) fail the test. Headless: no GL needed.
+bool testRagdoll()
+{
+    namespace fs = std::filesystem;
+    const fs::path assetsDir{CANDY_ASSETS_DIR};
+
+    auto dragon = engine::Model::loadFromFile((assetsDir / "objects/dragon/ganfaul_m_aure.dae").generic_string());
+    if (!dragon) {
+        engine::Log::error("testRagdoll: dragon failed: {}", dragon.error().message);
+        return false;
+    }
+    if (auto loaded = dragon->loadAnimations((assetsDir / "objects/dragon/Idle.dae").generic_string()); !loaded) {
+        engine::Log::error("testRagdoll: Idle failed: {}", loaded.error().message);
+        return false;
+    }
+
+    // Same 1.8 m avatar fit as the game loop, spawned mid-air over the plain.
+    const engine::Aabb dragonAabb = engine::generateAabb(*dragon);
+    const float dragonScale = 1.8F / glm::max(2.0F * dragonAabb.halfExtents.y, 1e-3F);
+    const glm::mat4 modelToWorld = glm::translate(glm::mat4{1.0F}, glm::vec3{0.0F, 2.5F, 0.0F})
+        * glm::scale(glm::mat4{1.0F}, glm::vec3{dragonScale});
+
+    engine::PhysicsWorld physics;
+    const engine::Terrain terrain = engine::Terrain::makePlainWithRamp();
+    physics.addStaticTerrain(terrain);
+
+    // Static props under the drop: a box platform and a cylinder pillar, both
+    // 1.0 m tall (the avatar seeds with its feet at ~2.5 m, so no seed
+    // interpenetration). The corpse must land ON them, not slip inside.
+    physics.spawnBody({engine::PhysicsBodyDesc::Shape::Box, {0.0F, 0.5F, 0.0F}, {1.5F, 0.5F, 1.5F}, 0.0F});
+    physics.spawnBody({engine::PhysicsBodyDesc::Shape::Cylinder, {0.0F, 0.5F, 0.0F}, {0.75F, 0.5F, 0.0F}, 0.0F});
+
+    bool ok = true;
+    for (const bool selfCollide : {false, true}) {
+        // Fresh animator per phase so the previous phase's override pose does
+        // not leak into the next seed; the seed pose is the same Idle frame.
+        engine::Animator animator{*dragon};
+        animator.play(0);
+        animator.update(1.0F / 60.0F); // seed pose for the ragdoll
+
+        engine::Ragdoll ragdoll(physics, animator, modelToWorld, selfCollide);
+        if (!ragdoll.valid() || ragdoll.bodyCount() != 15) {
+            engine::Log::error("testRagdoll: build failed (self={}, valid={}, bodies={})",
+                selfCollide, ragdoll.valid(), ragdoll.bodyCount());
+            return false;
+        }
+
+        // A 2 m dynamic box spawned 15 m up: it reaches the settled pile at
+        // ~15 m/s (0.26 m per step) — without CCD on spawned props it
+        // tunnels through the thin limb capsules instead of landing on it.
+        btRigidBody* fastBox = physics.spawnBody(
+            {engine::PhysicsBodyDesc::Shape::Box, {0.0F, 15.0F, 0.0F}, {1.0F, 1.0F, 1.0F}, 1.0F});
+
+        const float hipsStart = ragdoll.hipsPosition().y;
+        float worstStretch = 0.0F;
+        bool finite = true;
+        for (int step = 0; step < 120; ++step) {
+            physics.step(1.0F / 60.0F);
+            ragdoll.update();
+            worstStretch = glm::max(worstStretch, ragdoll.maxJointStretch());
+            const glm::vec3 hips = ragdoll.hipsPosition();
+            finite = finite && std::isfinite(hips.x) && std::isfinite(hips.y) && std::isfinite(hips.z);
+        }
+        const float hipsEnd = ragdoll.hipsPosition().y;
+        const float boxEndY = fastBox->getWorldTransform().getOrigin().y();
+
+        engine::Log::info("testRagdoll: self={} hips {:.2f} -> {:.2f}, boxEndY {:.2f}, "
+            "jointStretch end={:.4f} worst={:.4f}, maxSpeed={:.2f}, finite={}",
+            selfCollide, hipsStart, hipsEnd, boxEndY, ragdoll.maxJointStretch(), worstStretch,
+            ragdoll.maxBodySpeed(), finite);
+        const std::vector<float> hinges = ragdoll.hingeAngles();
+        if (hinges.size() >= 4) {
+            // Knee flexion is negative (heel backwards), elbow flexion
+            // positive (hand forwards): an inverted sign here would mean the
+            // hinge axes point the wrong anatomical way.
+            engine::Log::info("testRagdoll: self={} knees {:+.2f}/{:+.2f} rad, "
+                "elbows {:+.2f}/{:+.2f} rad",
+                selfCollide, hinges[0], hinges[1], hinges[2], hinges[3]);
+        }
+
+        // Landed ON the props (not through) and the fast box rested on the
+        // pile/platform instead of tunneling through to the terrain.
+        ok = ok && finite && hipsEnd > 0.8F && boxEndY > 0.9F
+            && (selfCollide || hipsStart - hipsEnd > 0.2F);
+        // The ragdoll destructs here: constraints then bodies detach cleanly
+        // (the second phase reuses the same world over the same terrain).
+    }
+    return ok;
+}
+
+// M2 check: full GL pipeline render + screenshot dump for manual verification.
+bool runRenderer(engine::Window& window);
+bool continueRendererTest(engine::Window& window, engine::GlRenderer& renderer,
+    const engine::Terrain& terrain, uint32_t terrainMesh, const std::array<uint32_t, 5>& terrainTextures,
+    engine::Animator&& animator, const std::vector<uint32_t>& dragonMeshHandles,
+    const std::array<uint32_t, 3>& dragonTextures, const glm::mat4& dragonFit);
+
+bool runRenderer(engine::Window& window)
+{
+    namespace fs = std::filesystem;
+    const fs::path assetsDir{CANDY_ASSETS_DIR};
+
+    engine::GlRenderer renderer;
+    if (auto initialized = renderer.init(); !initialized) {
+        engine::Log::error("runRenderer: init failed: {}", initialized.error().message);
+        return false;
+    }
+    const auto [framebufferWidth, framebufferHeight] = window.framebufferSize();
+    renderer.resize(framebufferWidth, framebufferHeight);
+
+    // Terrain: procedural hills — the SAME level the game runs on. This
+    // screenshot is where mesh-vs-collider agreement (the quad diagonal), the
+    // regenerated blend map and the avatar grounding are verified visually.
+    const engine::Terrain terrain = engine::Terrain::makeHills();
+    const uint32_t terrainMesh = renderer.uploadMesh(engine::generateTerrainMesh(terrain));
+    const std::array<uint32_t, 5> terrainTextures = {
+        renderer.createTextureFromFile((assetsDir / "terrain/blendMap.png").string(), true),
+        renderer.createTextureFromFile((assetsDir / "terrain/grass.png").string(), true),
+        renderer.createTextureFromFile((assetsDir / "terrain/rTexture.png").string(), true),
+        renderer.createTextureFromFile((assetsDir / "terrain/gTexture.png").string(), true),
+        renderer.createTextureFromFile((assetsDir / "terrain/bTexture.png").string(), true),
+    };
+
+    // CONTROL RIG: back to the 2017 hero (ganfaul) with the Walking clip.
+    auto dragon = engine::Model::loadFromFile((assetsDir / "objects/dragon/ganfaul_m_aure.dae").generic_string());
+    if (!dragon) {
+        engine::Log::error("runRenderer: dragon failed: {}", dragon.error().message);
+        return false;
+    }
+    dragon->loadAnimations((assetsDir / "objects/dragon/Idle.dae").generic_string());
+    dragon->loadAnimations((assetsDir / "objects/dragon/Walking.dae").generic_string());
+
+    engine::Animator animator{*dragon};
+    animator.play(2); // Walking: compare limbs against the bind pose
+
+    const engine::Aabb dragonAabb = engine::generateAabb(*dragon);
+    const float dragonMaxExtent = glm::max(dragonAabb.halfExtents.x,
+        glm::max(dragonAabb.halfExtents.y, dragonAabb.halfExtents.z));
+    const float dragonScale = 1.8F / (2.0F * dragonMaxExtent);
+    const glm::vec3 spot = terrain.findScenicSpot();
+    const glm::mat4 dragonFit = glm::translate(glm::mat4{1.0F}, spot + glm::vec3{0.0F, 3.0F, 0.0F})
+        * glm::scale(glm::mat4{1.0F}, glm::vec3{dragonScale})
+        * glm::translate(glm::mat4{1.0F}, -dragonAabb.center);
+
+    const auto& material = dragon->materials().empty() ? engine::Model::Material{} : dragon->materials().front();
+    std::string diffuseFile = material.diffuse;
+    if (diffuseFile.empty() || !fs::exists(fs::path{dragon->sourceDirectory()} / diffuseFile)) {
+        diffuseFile = (assetsDir / "objects/dragon/textures/Ganfaul_diffuse.png").generic_string();
+    }
+    std::string normalFile = material.normal;
+    if (normalFile.empty() || !fs::exists(fs::path{dragon->sourceDirectory()} / normalFile)) {
+        normalFile = (assetsDir / "objects/dragon/textures/Ganfaul_normal.png").generic_string();
+    }
+    std::string specularFile = material.specular;
+    if (specularFile.empty() || !fs::exists(fs::path{dragon->sourceDirectory()} / specularFile)) {
+        specularFile = (assetsDir / "objects/dragon/textures/Ganfaul_specular.png").generic_string();
+    }
+    const std::array<uint32_t, 3> dragonTextures = {
+        renderer.createTextureFromFile(diffuseFile, true),
+        renderer.createTextureFromFile(normalFile),
+        renderer.createTextureFromFile(specularFile),
+    };
+    // GPU skinning (the palette formula handles the unit compensation).
+    std::vector<uint32_t> dragonMeshHandles;
+    for (const auto& mesh : dragon->meshes()) {
+        dragonMeshHandles.push_back(renderer.uploadMesh(mesh));
+    }
+
+    return continueRendererTest(window, renderer, terrain, terrainMesh, terrainTextures,
+        std::move(animator), dragonMeshHandles, dragonTextures, dragonFit);
+}
+
+// Second half of the renderer selftest: physics bodies, camera, render passes.
+bool continueRendererTest(engine::Window& window, engine::GlRenderer& renderer,
+    const engine::Terrain& terrain, uint32_t terrainMesh, const std::array<uint32_t, 5>& terrainTextures,
+    engine::Animator&& animator, const std::vector<uint32_t>& dragonMeshHandles,
+    const std::array<uint32_t, 3>& dragonTextures, const glm::mat4& dragonFit)
+{
+    const uint32_t boxMesh = renderer.uploadMesh(engine::makeBoxMesh({0.5F, 0.5F, 0.5F}));
+    const uint32_t sphereMesh = renderer.uploadMesh(engine::makeSphereMesh(0.5F)); // same template as the interactive path
+    const uint32_t cylinderMesh = renderer.uploadMesh(engine::makeCylinderMesh(0.5F, 1.0F));
+
+    engine::PhysicsWorld physics;
+    physics.addStaticTerrain(terrain);
+    physics.spawnBody({engine::PhysicsBodyDesc::Shape::Box, {2.0F, 4.0F, 0.0F}, {0.5F, 0.5F, 0.5F}, 1.0F});
+    physics.spawnBody({engine::PhysicsBodyDesc::Shape::Sphere, {-2.0F, 6.0F, 1.0F}, {1.0F, 0.0F, 0.0F}, 1.0F});
+    physics.spawnBody({engine::PhysicsBodyDesc::Shape::Cylinder, {0.0F, 8.0F, 2.0F}, {0.5F, 1.0F, 0.0F}, 1.0F});
+
+    const auto [framebufferWidth, framebufferHeight] = window.framebufferSize();
+    // The avatar is feet-anchored (see dragonFit in main): stand it on the
+    // terrain at capsule-center height so the selftest scene stays sensible.
+    const glm::mat4 dragonWorld = glm::translate(glm::mat4{1.0F},
+        glm::vec3{0.0F, terrain.heightAt(0.0F, 0.0F) + 0.9F, 0.0F}) * dragonFit;
+
+    engine::Camera camera;
+    camera.target = glm::vec3{dragonWorld[3]} + glm::vec3{0.0F, 0.8F, 0.0F}; // the standing avatar
+    camera.distance = 16.0F;
+    camera.pitch = 25.0F;
+    camera.yaw = 210.0F;
+
+    engine::GlRenderer::Environment environment{
+        .view = camera.viewMatrix(),
+        .projection = camera.projectionMatrix(
+            static_cast<float>(framebufferWidth) / static_cast<float>(framebufferHeight)),
+        .cameraPosition = camera.position(),
+        .sunDirection = glm::normalize(glm::vec3{0.4F, -1.0F, 0.2F}),
+    };
+    const glm::mat4 lightView = glm::lookAt(
+        camera.target - environment.sunDirection * 100.0F, camera.target, glm::vec3{0.0F, 1.0F, 0.0F});
+    const glm::mat4 lightViewProjection
+        = glm::ortho(-60.0F, 60.0F, -60.0F, 60.0F, 1.0F, 300.0F) * lightView;
+
+    const auto buildInstances = [&physics](engine::PhysicsBodyDesc::Shape shape) {
+        std::vector<glm::mat4> matrices;
+        for (const auto& snapshot : physics.snapshots()) {
+            if (snapshot.shape != shape) {
+                continue;
+            }
+            matrices.push_back(glm::translate(glm::mat4{1.0F}, snapshot.position)
+                * glm::mat4_cast(snapshot.rotation)
+                * game::shapeInstanceScale(shape, snapshot.extents));
+        }
+        return matrices;
+    };
+
+    // Warm up into a clear mid-stride pose before the captured frames.
+    for (int warmup = 0; warmup < 15; ++warmup) {
+        animator.update(1.0F / 30.0F);
+    }
+
+    for (int frame = 0; frame < 3; ++frame) {
+        animator.update(1.0F / 30.0F); // advance deeper into the walk cycle
+        if (frame >= 1) {
+            renderer.setBonePalette(animator.bonePalette());
+        }
+        physics.step(1.0F / 60.0F);
+
+        renderer.beginShadowPass(lightViewProjection);
+        renderer.drawTerrain(terrainMesh, terrainTextures);
+        for (const uint32_t meshHandle : dragonMeshHandles) {
+            renderer.drawSkinned(meshHandle, dragonWorld, dragonTextures.data());
+        }
+        renderer.drawInstanced(
+            boxMesh, buildInstances(engine::PhysicsBodyDesc::Shape::Box), {0.6F, 0.4F, 0.3F});
+        renderer.drawInstanced(
+            sphereMesh, buildInstances(engine::PhysicsBodyDesc::Shape::Sphere), {0.3F, 0.5F, 0.7F});
+        renderer.drawInstanced(
+            cylinderMesh, buildInstances(engine::PhysicsBodyDesc::Shape::Cylinder), {0.4F, 0.6F, 0.4F});
+        renderer.endShadowPass();
+
+        renderer.beginFrame(environment);
+        renderer.drawSky();
+        renderer.drawTerrain(terrainMesh, terrainTextures);
+        for (const uint32_t meshHandle : dragonMeshHandles) {
+            renderer.drawSkinned(meshHandle, dragonWorld, dragonTextures.data());
+        }
+        renderer.drawInstanced(
+            boxMesh, buildInstances(engine::PhysicsBodyDesc::Shape::Box), {0.6F, 0.4F, 0.3F});
+        renderer.drawInstanced(
+            sphereMesh, buildInstances(engine::PhysicsBodyDesc::Shape::Sphere), {0.3F, 0.5F, 0.7F});
+        renderer.drawInstanced(
+            cylinderMesh, buildInstances(engine::PhysicsBodyDesc::Shape::Cylinder), {0.4F, 0.6F, 0.4F});
+        renderer.finishFrame();
+
+        if (frame == 0) {
+            engine::saveGlScreenshot("build/selftest_bind.png");
+        } else if (frame == 1) {
+            engine::saveGlScreenshot("build/selftest_probe.png");
+        }
+    }
+
+    // CORPSE-vs-props check: drop a ragdoll onto a static box platform +
+    // cylinder pillar, drop a fast dynamic box onto the settled pile, then
+    // render the skinned corpse WITH its real capsule colliders overlaid in
+    // bright green. The screenshot must show green capsule surfaces resting
+    // exactly on the prop tops; the (fatter) skinned mesh may poke a few
+    // centimeters into them — that is the visual-vs-collider gap, not physics.
+    {
+        // The renderer-test avatar stands at terrain.findScenicSpot() (~180 m
+        // from the origin). Anchor everything to the SEED POSE: probe the seed
+        // at lift 0, then rebuild the ragdoll lifted so the platform (top =
+        // local terrain + 1.2 m, so it visibly pokes out of the hill) stays
+        // 0.6+ m below the lowest seeded capsule.
+        const auto makeRagdoll = [&](float lift) {
+            return std::make_unique<engine::Ragdoll>(physics, animator,
+                glm::translate(glm::mat4{1.0F}, glm::vec3{0.0F, lift, 0.0F}) * dragonWorld, false);
+        };
+        std::unique_ptr<engine::Ragdoll> ragdoll = makeRagdoll(0.0F);
+        if (!ragdoll->valid()) {
+            engine::Log::error("continueRendererTest: ragdoll build failed");
+            return false;
+        }
+        float seedLowest = 1e9F;
+        glm::vec3 seedCenter{0.0F};
+        {
+            const auto snaps = ragdoll->colliderSnapshots();
+            for (const auto& c : snaps) {
+                const glm::vec3 axis = c.rotation * glm::vec3{0.0F, 1.0F, 0.0F};
+                seedLowest = glm::min(seedLowest, (c.center - (glm::abs(axis) * c.halfCylinder + c.radius)).y);
+                seedCenter += c.center;
+            }
+            seedCenter /= static_cast<float>(snaps.size());
+        }
+        const float terrainUnderPile = terrain.heightAt(seedCenter.x, seedCenter.z);
+        const float platformTop = terrainUnderPile + 1.2F;
+        const float seedLift = glm::max(0.0F, platformTop + 0.6F - seedLowest);
+        if (seedLift > 0.01F) {
+            ragdoll = makeRagdoll(seedLift); // rebuild: same animator pose, lifted seed
+            seedLowest += seedLift;
+        }
+        physics.spawnBody({engine::PhysicsBodyDesc::Shape::Box,
+            {seedCenter.x, platformTop - 0.5F, seedCenter.z}, {1.5F, 0.5F, 1.5F}, 0.0F});
+        physics.spawnBody({engine::PhysicsBodyDesc::Shape::Cylinder,
+            {seedCenter.x + 2.4F, platformTop - 0.5F, seedCenter.z}, {0.5F, 0.5F, 0.0F}, 0.0F});
+        btRigidBody* fastBox = physics.spawnBody(
+            {engine::PhysicsBodyDesc::Shape::Box, {seedCenter.x + 1.8F, seedLowest + 15.0F, seedCenter.z},
+                {1.0F, 1.0F, 1.0F}, 1.0F}); // offset: lands beside the corpse so it stays visible
+
+        for (int step = 0; step < 120; ++step) {
+            physics.step(1.0F / 60.0F);
+            ragdoll->update();
+        }
+
+        // Numeric read-back: capsule clearance against the platform top
+        // (0 = resting ON it; negative = collider itself inside it).
+        float clearanceOnPlatform = 1e9F;
+        float clearanceAny = 1e9F;
+        for (const auto& collider : ragdoll->colliderSnapshots()) {
+            const glm::vec3 axis = collider.rotation * glm::vec3{0.0F, 1.0F, 0.0F};
+            const glm::vec3 halfExtent = glm::abs(axis) * collider.halfCylinder + collider.radius;
+            const float clearance = (collider.center - halfExtent).y - platformTop;
+            clearanceAny = glm::min(clearanceAny, clearance);
+            if (glm::abs(collider.center.x - seedCenter.x) < 1.4F
+                && glm::abs(collider.center.z - seedCenter.z) < 1.4F) {
+                clearanceOnPlatform = glm::min(clearanceOnPlatform, clearance);
+            }
+        }
+        engine::Log::info("continueRendererTest: capsule clearance vs platform top: on-platform "
+            "{:+.3f} m, any part {:+.3f} m; fast box rests at y {:.2f} (top {:.2f})",
+            clearanceOnPlatform, clearanceAny, fastBox->getWorldTransform().getOrigin().y(), platformTop);
+
+        // Static spawned bodies are intentionally excluded from snapshots()
+        // ("static geometry is drawn by dedicated renderers"), and these test
+        // platforms have no dedicated renderer — draw them explicitly here.
+        const glm::mat4 platformInstance
+            = glm::translate(glm::mat4{1.0F}, glm::vec3{seedCenter.x, platformTop - 0.5F, seedCenter.z})
+            * glm::scale(glm::mat4{1.0F}, glm::vec3{3.0F, 1.0F, 3.0F}); // box platform: 3x1x3
+        const glm::mat4 pillarInstance
+            = glm::translate(glm::mat4{1.0F}, glm::vec3{seedCenter.x + 2.4F, platformTop - 0.5F, seedCenter.z})
+            * glm::scale(glm::mat4{1.0F}, glm::vec3{1.0F, 0.5F, 1.0F}); // pillar: 1 m tall, r 0.5
+
+        camera.target = ragdoll->hipsPosition(); // aim at the pile
+        camera.distance = 9.0F;
+        camera.pitch = 32.0F;
+        camera.yaw = 200.0F;
+        const engine::GlRenderer::Environment ragdollEnvironment{
+            .view = camera.viewMatrix(),
+            .projection = camera.projectionMatrix(
+                static_cast<float>(framebufferWidth) / static_cast<float>(framebufferHeight)),
+            .cameraPosition = camera.position(),
+            .sunDirection = glm::normalize(glm::vec3{0.4F, -1.0F, 0.2F}),
+        };
+        const glm::mat4 ragdollLightView = glm::lookAt(
+            camera.target - ragdollEnvironment.sunDirection * 100.0F, camera.target,
+            glm::vec3{0.0F, 1.0F, 0.0F});
+        const glm::mat4 ragdollLightProjection
+            = glm::ortho(-20.0F, 20.0F, -20.0F, 20.0F, 1.0F, 300.0F) * ragdollLightView;
+
+        // The REAL colliders: cylinder template for each capsule's axis
+        // segment + sphere caps at both ends, bright green.
+        std::vector<glm::mat4> colliderSegments;
+        std::vector<glm::mat4> colliderCaps;
+        for (const auto& collider : ragdoll->colliderSnapshots()) {
+            const glm::mat4 world = glm::translate(glm::mat4{1.0F}, collider.center)
+                * glm::mat4_cast(collider.rotation);
+            colliderSegments.push_back(world * glm::scale(glm::mat4{1.0F},
+                glm::vec3{2.0F * collider.radius, collider.halfCylinder, 2.0F * collider.radius}));
+            const glm::vec3 capOffset{0.0F, collider.halfCylinder, 0.0F};
+            const glm::mat4 capScale = glm::scale(glm::mat4{1.0F}, glm::vec3{2.0F * collider.radius});
+            colliderCaps.push_back(glm::translate(glm::mat4{1.0F}, collider.center + collider.rotation * capOffset) * capScale);
+            colliderCaps.push_back(glm::translate(glm::mat4{1.0F}, collider.center - collider.rotation * capOffset) * capScale);
+        }
+
+        renderer.setBonePalette(animator.bonePalette()); // the ragdoll pose
+        for (const bool shadow : {true, false}) {
+            if (shadow) {
+                renderer.beginShadowPass(ragdollLightProjection);
+            } else {
+                renderer.beginFrame(ragdollEnvironment);
+                renderer.drawSky();
+            }
+            renderer.drawTerrain(terrainMesh, terrainTextures);
+            for (const uint32_t meshHandle : dragonMeshHandles) {
+                renderer.drawSkinned(meshHandle, dragonWorld, dragonTextures.data());
+            }
+            for (const auto [shape, mesh] : {
+                     std::pair{engine::PhysicsBodyDesc::Shape::Box, boxMesh},
+                     std::pair{engine::PhysicsBodyDesc::Shape::Sphere, sphereMesh},
+                     std::pair{engine::PhysicsBodyDesc::Shape::Cylinder, cylinderMesh}}) {
+                renderer.drawInstanced(mesh, buildInstances(shape), {0.6F, 0.4F, 0.3F});
+            }
+            renderer.drawInstanced(boxMesh, std::span{&platformInstance, 1}, {0.45F, 0.42F, 0.4F});
+            renderer.drawInstanced(cylinderMesh, std::span{&pillarInstance, 1}, {0.45F, 0.42F, 0.4F});
+            renderer.drawInstanced(cylinderMesh, colliderSegments, {0.1F, 1.0F, 0.2F});
+            renderer.drawInstanced(sphereMesh, colliderCaps, {0.1F, 1.0F, 0.2F});
+            if (shadow) {
+                renderer.endShadowPass();
+            } else {
+                renderer.finishFrame();
+            }
+        }
+
+        return engine::saveGlScreenshot("build/selftest_ragdoll_colliders.png");
+    }
+}
+} // namespace selftest

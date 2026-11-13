@@ -55,6 +55,15 @@ public:
     void drawInstanced(uint32_t mesh, std::span<const glm::mat4> instances, const glm::vec3& color);
     void drawSky(); // procedural, call after beginFrame clears
 
+    // Debug overlays (main pass only, no-ops in the shadow pass): unlit,
+    // alpha-blended, depth test OFF so they x-ray through the very visuals
+    // they are compared against. drawColliders instances the shared shape
+    // templates exactly like drawInstanced; drawTerrainWireframe draws the
+    // heightfield mesh in line mode over the lit terrain.
+    void drawColliders(uint32_t mesh, std::span<const glm::mat4> instances,
+        const glm::vec3& color, float alpha);
+    void drawTerrainWireframe(uint32_t mesh, const glm::vec3& color, float alpha);
+
 private:
     friend bool saveGlScreenshot(const std::string& path); // reads the framebuffer
     struct Programs {
@@ -63,6 +72,8 @@ private:
         GlProgram skinned;
         GlProgram simple;
         GlProgram sky;
+        GlProgram debugSolid; // skinned.vert + debug.frag: instanced x-ray colliders
+        GlProgram debugWire;  // terrain.vert + debug.frag: terrain collider wireframe
     };
 
     static constexpr int shadowMapSize = 2048;

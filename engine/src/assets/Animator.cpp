@@ -350,6 +350,18 @@ void Animator::overridePose(const std::vector<Trs>& nodeTransforms)
         return;
     }
     m_fadingFrom = nullptr; // an external pose replaces any pending fade
+    commitPose(nodeTransforms);
+}
+
+void Animator::commitPose(const std::vector<Trs>& nodeTransforms)
+{
+    if (nodeTransforms.size() != m_nodes.size()) {
+        Log::warn("commitPose: {} transforms for {} flat nodes — ignored",
+            nodeTransforms.size(), m_nodes.size());
+        return;
+    }
+    // Cross-fade state intentionally untouched: an IK pass edits the pose the
+    // fades produced, it does not own it.
     m_currentPose.nodeTransforms = nodeTransforms;
     composePalette(m_currentPose);
 }

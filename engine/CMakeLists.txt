@@ -9,6 +9,7 @@ add_library(engine STATIC
     src/assets/Image.cpp
     src/assets/Model.cpp
     src/assets/Animator.cpp
+    src/animation/IkSolver.cpp
     src/scene/Terrain.cpp
     src/scene/TerrainMesh.cpp
     src/scene/Primitives.cpp

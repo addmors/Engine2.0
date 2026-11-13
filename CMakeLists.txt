@@ -15,6 +15,7 @@ include(Dependencies)
 
 add_subdirectory(engine)
 add_subdirectory(app)
+add_subdirectory(tools)
 
 # candy as the startup project when opening the generated solution in Visual Studio.
 set_property(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} PROPERTY VS_STARTUP_PROJECT candy)

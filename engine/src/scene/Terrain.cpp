@@ -77,8 +77,66 @@ Terrain Terrain::makePlainWithRamp(size_t resolution, float worldSize, float pla
     return terrain;
 }
 
+Terrain Terrain::makeHills(size_t resolution, float worldSize)
+{
+    Terrain terrain;
+    terrain.m_resolution = resolution;
+    terrain.m_worldSize = worldSize;
+    terrain.m_sourcePath = "<procedural: hills>";
+
+    const float step = worldSize / static_cast<float>(resolution - 1);
+    const float half = worldSize / 2.0F;
+    terrain.m_heights.resize(resolution * resolution);
+
+    float minH = std::numeric_limits<float>::max();
+    float maxH = std::numeric_limits<float>::lowest();
+    for (size_t iz = 0; iz < resolution; ++iz) {
+        const float z = static_cast<float>(iz) * step - half;
+        for (size_t ix = 0; ix < resolution; ++ix) {
+            const float x = static_cast<float>(ix) * step - half;
+
+            // Rolling hills — three deterministic octaves (wavelengths ≈
+            // 300/140/80 m). Pure sines: C-infinity smooth, so the rendered
+            // normals and the heightfield agree and nothing shimmers.
+            float height = 4.5F * std::sin(x * 0.021F + 1.7F) * std::cos(z * 0.017F - 0.6F)
+                + 2.2F * std::sin(x * 0.043F - 0.8F) * std::sin(z * 0.052F + 2.1F)
+                + 0.9F * std::sin((x + z) * 0.087F);
+
+            // The mound NE of spawn: a ~13 m climb to watch the feet work
+            // uphill, gaussian so the flanks are a constant walkable grade.
+            const float moundDx = x - 60.0F;
+            const float moundDz = z + 70.0F;
+            height += 13.0F * std::exp(-(moundDx * moundDx + moundDz * moundDz) / (38.0F * 38.0F));
+
+            // The bowl SW of spawn: walking its inside wall exercises
+            // downhill / side-slope grounding the opposite way.
+            const float bowlDx = x + 70.0F;
+            const float bowlDz = z - 60.0F;
+            height -= 5.0F * std::exp(-(bowlDx * bowlDx + bowlDz * bowlDz) / (26.0F * 26.0F));
+
+            // Flat spawn apron: height 0 within r = 18 (the avatar and camera
+            // start on level ground, exactly like the old plain), blended
+            // into the hills by r = 45 with a C1 smoothstep mask.
+            const float d = std::sqrt(x * x + z * z);
+            const float t = std::clamp((d - 18.0F) / 27.0F, 0.0F, 1.0F);
+            height *= t * t * (3.0F - 2.0F * t);
+
+            minH = std::min(minH, height);
+            maxH = std::max(maxH, height);
+            terrain.m_heights[iz * resolution + ix] = height;
+        }
+    }
+    // Real data bounds: the physics heightfield body centers on (min+max)/2.
+    terrain.m_minHeight = minH;
+    terrain.m_maxHeight = maxH;
+    return terrain;
+}
+
 float Terrain::heightAt(float x, float z) const
 {
+    if (m_heights.empty()) {
+        return 0.0F; // default-constructed/failed load: flat void, never crash
+    }
     const float half = m_worldSize / 2.0F;
     // Grid space: [0, resolution-1] over the world extent.
     const float fx = (x + half) * (static_cast<float>(m_resolution) - 1.0F) / m_worldSize;

@@ -9,6 +9,52 @@
 #include "engine/core/Log.hpp"
 #include "engine/scene/Terrain.hpp"
 
+namespace {
+
+// Convex-cast filter for the IK hand sensor: static geometry and dynamic
+// props block the reach; kinematic objects are transparent. Inverted
+// GroundSnapCallback (PlayerController.cpp), which wants ONLY static/
+// kinematic for grounding. Skipping kinematics keeps the player's own
+// capsule ghost from blocking its character's hand; ragdoll parts are
+// dynamic and out of scope (IK is skipped while a ragdoll is active).
+class HandSweepCallback final : public btCollisionWorld::ClosestConvexResultCallback {
+public:
+    HandSweepCallback(const btVector3& from, const btVector3& to)
+        : btCollisionWorld::ClosestConvexResultCallback(from, to)
+    {
+    }
+
+    btScalar addSingleResult(btCollisionWorld::LocalConvexResult& convexResult,
+        bool normalInWorldSpace) override
+    {
+        if (convexResult.m_hitCollisionObject->isKinematicObject()) {
+            return 0.0F; // keep searching
+        }
+        return ClosestConvexResultCallback::addSingleResult(convexResult, normalInWorldSpace);
+    }
+};
+
+// Overlap probe for the already-inside case: a sweep that STARTS inside a
+// convex shape reports nothing, so a prop that slid over the hand (or a
+// target that ended up past a face between two frames) would let the reach
+// sink into the collider. This only answers "is anything solid overlapping
+// the probe sphere".
+class HandContactCallback final : public btCollisionWorld::ContactResultCallback {
+public:
+    btScalar addSingleResult(btManifoldPoint&, const btCollisionObjectWrapper*, int, int,
+        const btCollisionObjectWrapper* object1Wrap, int, int) override
+    {
+        if (!object1Wrap->getCollisionObject()->isKinematicObject()) {
+            hit = true;
+        }
+        return 0.0F;
+    }
+
+    bool hit = false;
+};
+
+} // namespace
+
 namespace engine {
 
 PhysicsWorld::PhysicsWorld()
@@ -46,6 +92,17 @@ void PhysicsWorld::setGravity(glm::vec3 gravity)
 
 void PhysicsWorld::addStaticTerrain(const Terrain& terrain)
 {
+    if (terrain.heights().empty() || terrain.resolution() < 2) {
+        Log::error("addStaticTerrain: terrain has no height data ({}x{}), skipping collider",
+            terrain.resolution(), terrain.resolution());
+        return;
+    }
+
+    // Owned copy for the IK sensor's analytic heightfield clamp — the exact
+    // height query a sweep over the heightfield cannot reliably offer (see
+    // clampSphereTarget). Copied, not referenced: callers may pass a local.
+    m_terrain.emplace(terrain);
+
     const size_t resolution = terrain.resolution();
     const float spacing = terrain.worldSize() / static_cast<float>(resolution - 1);
 
@@ -98,6 +155,13 @@ btRigidBody* PhysicsWorld::spawnBody(const PhysicsBodyDesc& desc)
         break;
     case PhysicsBodyDesc::Shape::Cylinder:
         shape = std::make_unique<btCylinderShape>(btVector3(desc.extents.x, desc.extents.y, desc.extents.x));
+        // Bullet's default 4 cm margin on a 50 cm-radius cylinder rounds the
+        // cap rim into a fillet: the first contact after a drop lands on that
+        // rounded edge instead of the flat cap, so upright cylinders tip over
+        // from solver noise and contacts feel detached from the visual. 1 cm
+        // keeps the collision surface ~ on the mesh; setMargin() preserves the
+        // with-margin size, so the collider stays exactly {radius, halfHeight}.
+        static_cast<btCylinderShape*>(shape.get())->setMargin(0.01F);
         break;
     }
 
@@ -143,6 +207,11 @@ btRigidBody* PhysicsWorld::spawnBody(const PhysicsBodyDesc& desc)
     // of landing on it (and through each other when stacked).
     const float minHalfExtent = desc.shape == PhysicsBodyDesc::Shape::Sphere
         ? desc.extents.x
+        : desc.shape == PhysicsBodyDesc::Shape::Cylinder
+        // Cylinder extents are {radius, halfHeight, unused} (the shape is
+        // built as {x, y, x}): min() must skip the unused axis, else the swept
+        // radius is 0, CCD stays off and fast cylinders tunnel into props.
+        ? glm::min(desc.extents.x, desc.extents.y)
         : glm::min(desc.extents.x, glm::min(desc.extents.y, desc.extents.z));
     body->setCcdMotionThreshold(btScalar(0.2F)); // engage past ~12 m/s at 60 Hz
     body->setCcdSweptSphereRadius(btScalar(0.5F * minHalfExtent));
@@ -179,7 +248,13 @@ std::vector<PhysicsWorld::BodySnapshot> PhysicsWorld::snapshots() const
         const btVector3& origin = transform.getOrigin();
         snapshot.position = {origin.x(), origin.y(), origin.z()};
         const btQuaternion& rotation = transform.getRotation();
-        snapshot.rotation = {rotation.x(), rotation.y(), rotation.z(), rotation.w()};
+        // btQuaternion's ctor/accessors are (x, y, z, w) but glm::quat's
+        // four-scalar ctor is (w, x, y, z) — feeding bt's components in bt's
+        // order scrambled every snapshot rotation. Invisible on flat ground
+        // (identity scrambles into a 180-degree Z turn and all three prop
+        // shapes are symmetric under it), but on a slope the rendered prop is
+        // arbitrarily tilted — the box/cylinder-on-a-hillside symptom.
+        snapshot.rotation = {rotation.w(), rotation.x(), rotation.y(), rotation.z()};
 
         // Collider dimensions, read back from the live shape so the snapshot
         // cannot lie about them. getHalfExtentsWithMargin() reconstructs the
@@ -203,6 +278,88 @@ std::vector<PhysicsWorld::BodySnapshot> PhysicsWorld::snapshots() const
         out.push_back(snapshot);
     }
     return out;
+}
+
+PhysicsWorld::TargetClamp PhysicsWorld::clampSphereTarget(glm::vec3 from, glm::vec3 to, float radius)
+{
+    TargetClamp result;
+    result.position = to;
+
+    // 1) Analytic terrain clamp: sample along the segment and stop at the
+    // first point that dips under the heightmap. The lift is radius- AND
+    // slope-aware — a sphere resting on the surface keeps its center at
+    // radius / n.y above the ground (n.y = cos of the slope), not at a fixed
+    // skin: a skin-only lift sinks the ball radius - skin into the terrain
+    // AND leaves the next frame's sweep starting from a penetrating center,
+    // where Bullet's heightfield cast reports nothing and the burial sticks.
+    // Exact against heightAt()/normalAt() — the sweep below stays only as a
+    // backstop (convex casts are unreliable over heightfield polygons).
+    if (m_terrain.has_value()) {
+        constexpr int samples = 24;
+        constexpr float skin = 0.01F;
+        for (int i = 1; i <= samples; ++i) {
+            const float t = static_cast<float>(i) / static_cast<float>(samples);
+            const glm::vec3 p = from + (to - from) * t;
+            const float ground = m_terrain->heightAt(p.x, p.z);
+            const glm::vec3 normal = m_terrain->normalAt(p.x, p.z);
+            const float clearance = skin + radius / glm::max(normal.y, 0.25F);
+            if (p.y < ground + clearance) {
+                result.position = glm::vec3{p.x, ground + clearance, p.z};
+                result.hitPoint = glm::vec3{p.x, ground, p.z};
+                result.hitNormal = normal;
+                result.clamped = true;
+                break;
+            }
+        }
+    }
+
+    // 2) Props (heightfield included as a backstop): sweep the hand sphere
+    // from `from` toward the terrain-clamped target; the FIRST surface
+    // crossed wins, whatever moves under it right now (the sweep reads live
+    // body transforms, so moving props block automatically). Braced init:
+    // parens would most-vexing-parse into a function declaration.
+    btSphereShape sphere{btScalar(radius)};
+    btTransform start;
+    start.setIdentity();
+    start.setOrigin(btVector3{from.x, from.y, from.z});
+    btTransform end;
+    end.setIdentity();
+    end.setOrigin(btVector3{result.position.x, result.position.y, result.position.z});
+    HandSweepCallback sweep(start.getOrigin(), end.getOrigin());
+    m_world->convexSweepTest(&sphere, start, end, sweep);
+    if (sweep.hasHit()) {
+        const btVector3& normal = sweep.m_hitNormalWorld;
+        result.hitPoint = {sweep.m_hitPointWorld.x(), sweep.m_hitPointWorld.y(), sweep.m_hitPointWorld.z()};
+        result.hitNormal = {normal.x(), normal.y(), normal.z()};
+        result.position = from + (result.position - from) * sweep.m_closestHitFraction;
+        // The callback reports a const object; the world owns non-const
+        // bodies, so peel the const for the impulse path. Statics carry no
+        // impulse target (terrain / static props -> nullptr).
+        btCollisionObject* object = const_cast<btCollisionObject*>(sweep.m_hitCollisionObject);
+        result.body = object->isStaticObject() ? nullptr : btRigidBody::upcast(object);
+        result.clamped = true;
+    }
+
+    // 3) Already-inside probe (only when nothing clamped this frame): if the
+    // final position overlaps something solid, hold at `from` — the hand's
+    // previous position, outside by construction. A prop that moved onto the
+    // reach, or a target that landed past a face between two frames, can no
+    // longer pull the hand deeper into the collider. This Bullet's
+    // contactTest probes a registered-ish btCollisionObject, not a bare shape.
+    if (!result.clamped) {
+        btCollisionObject probeObject;
+        probeObject.setCollisionShape(&sphere);
+        probeObject.setWorldTransform(end);
+        HandContactCallback contact;
+        m_world->contactTest(&probeObject, contact);
+        if (contact.hit) {
+            result.position = from;
+            result.clamped = true;
+            result.body = nullptr; // a held hand does not punch
+        }
+    }
+
+    return result;
 }
 
 } // namespace engine

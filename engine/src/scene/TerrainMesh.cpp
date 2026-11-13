@@ -33,8 +33,16 @@ Mesh generateTerrainMesh(const Terrain& terrain)
             const unsigned b = static_cast<unsigned>((ix + 1) * resolution + iz);
             const unsigned c = a + 1;
             const unsigned d = b + 1;
-            // CCW from above (Y-up): (+Z, +X) winding keeps the normals up.
-            mesh.indices.insert(mesh.indices.end(), {a, c, d, a, d, b});
+            // Cut each quad along the b-c ANTI-DIAGONAL — exactly the
+            // triangulation btHeightfieldTerrainShape generates with
+            // flipQuadEdges = false (see its processAllTriangles: triangles
+            // (x,j) (x,j+1) (x+1,j) and (x+1,j) (x,j+1) (x+1,j+1), i.e. our
+            // (a,c,b) and (b,c,d)). The old a-d diagonal disagreed with the
+            // collider on every sloped quad, so bodies rested on planes up to
+            // the diagonal skew BELOW the rendered surface — props visibly
+            // sank into hillsides (invisible on the flat selftest plain).
+            // Winding stays CCW from above (Y-up) for GL_CCW front faces.
+            mesh.indices.insert(mesh.indices.end(), {a, c, b, b, c, d});
         }
     }
 

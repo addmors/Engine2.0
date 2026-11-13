@@ -31,6 +31,16 @@ public:
     [[nodiscard]] static Terrain makePlainWithRamp(size_t resolution = 256, float worldSize = 512.0F,
         float plateauHeight = 25.0F, float rampStartZ = -60.0F, float rampEndZ = -200.0F);
 
+    // Procedural demo level for watching FEET work: rolling hills (three
+    // deterministic sine octaves, no RNG), a ~13 m gaussian mound to climb
+    // NE of spawn and a shallow bowl SW of it, with a flat spawn apron
+    // (height 0 within ~18 m of the origin, blended out by r = 45). Slopes
+    // stay under ~30 deg — walkable by the character controller (its wall
+    // limit is 45) while still exercising uphill / downhill / side-slope
+    // grounding. Exact heights like makePlainWithRamp: heightAt(), the
+    // rendered mesh and the physics heightfield agree to the last bit.
+    [[nodiscard]] static Terrain makeHills(size_t resolution = 256, float worldSize = 512.0F);
+
     [[nodiscard]] float heightAt(float x, float z) const;      // bilinear sampling
     [[nodiscard]] glm::vec3 normalAt(float x, float z) const;  // central differences
 

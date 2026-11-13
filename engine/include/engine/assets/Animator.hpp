@@ -63,6 +63,14 @@ public:
     [[nodiscard]] std::vector<Trs> snapshotPose() const { return m_currentPose.nodeTransforms; }
     void overridePose(const std::vector<Trs>& nodeTransforms);
 
+    // Same palette rebuild as overridePose, but keeps any pending cross-fade:
+    // it installs an externally EDITED node-local pose without ending
+    // m_fadingFrom, so the next update() continues blending where it was.
+    // This is the IK pass's commit step: snapshotPose() -> edit the chain
+    // nodes -> commitPose(). (overridePose ends the fade because a full
+    // ragdoll pose has no meaningful "previous" blend to continue.)
+    void commitPose(const std::vector<Trs>& nodeTransforms);
+
     // Flat-node queries for external pose drivers. Globals live in the
     // assimp-wrapped model space composePalette works in (NOT the centimeter
     // space of the palette — see composePalette for the S(100) compensation).
