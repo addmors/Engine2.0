@@ -144,24 +144,37 @@ void TwoBoneIk::solve(const Animator& animator, const glm::mat4& modelToWorld,
     if (endWorldRotation) {
         // Foot roll: the end node's new local rotation realizes the caller's
         // g_m-space world orientation relative to the SOLVED mid frame
-        // (child world = parent world * child local). The local basis is
-        // T * R * S — its columns are the rotated-and-scaled axes, so the
-        // new basis reuses the animated per-axis lengths instead of
-        // collapsing the node's scale to 1 (decomposeTrs reads it back from
-        // exactly this relation).
-        const glm::mat3 midRotation{gMidNew};
-        const glm::mat3 localBasis
-            = glm::mat3(glm::inverse(midRotation)) * glm::mat3_cast(*endWorldRotation);
-        const glm::mat3 animatedBasis{gEnd};
-        const glm::vec3 animatedScale = {glm::length(animatedBasis[0]),
-            glm::length(animatedBasis[1]), glm::length(animatedBasis[2])};
-        glm::mat3 newBasis = localBasis;
-        newBasis[0] *= animatedScale.x;
-        newBasis[1] *= animatedScale.y;
-        newBasis[2] *= animatedScale.z;
+        // (child world = parent world * child local). The globals sit under
+        // assimp's 0.01 unit wrap (composePalette compensates it), so the raw
+        // 3x3 of gMidNew is a SCALED rotation: inverting it or quat_cast-ing
+        // it directly bakes wrap factors into the result, and the end node's
+        // local scale comes out off by ~wrap — the joint stays put while the
+        // skinned foot inflates. Work in pure rotations: strip the uniform
+        // wrap by column normalization, take the node's own scale from its
+        // authored LOCAL matrix (world column lengths are the wrap, not the
+        // node scale), then carry the wrap back by composing the new world
+        // basis from the mid's RAW basis — inverse(gMidNew) below cancels it
+        // exactly: local = R_mid^-1 * R_target * ownScale.
+        const glm::mat4 localEndOld = glm::inverse(gMid) * gEnd; // authored T*R*S
+        const glm::mat3 ownBasis{localEndOld};
+        const glm::vec3 ownScale = {glm::length(ownBasis[0]),
+            glm::length(ownBasis[1]), glm::length(ownBasis[2])};
+
+        const glm::mat3 midBasis{gMidNew}; // wrap * R_mid_new
+        glm::mat3 midRotation = midBasis;  // pure R_mid_new (uniform wrap -> exact)
+        midRotation[0] = glm::normalize(midRotation[0]);
+        midRotation[1] = glm::normalize(midRotation[1]);
+        midRotation[2] = glm::normalize(midRotation[2]);
+
+        glm::mat3 localBasis
+            = glm::transpose(midRotation) * glm::mat3_cast(*endWorldRotation);
+        localBasis[0] *= ownScale.x;
+        localBasis[1] *= ownScale.y;
+        localBasis[2] *= ownScale.z;
+        const glm::mat3 newWorldBasis = midBasis * localBasis; // wrap * R_target * S
         for (int column = 0; column < 3; ++column) {
             for (int row = 0; row < 3; ++row) {
-                gEndNew[column][row] = newBasis[column][row];
+                gEndNew[column][row] = newWorldBasis[column][row];
             }
         }
     }

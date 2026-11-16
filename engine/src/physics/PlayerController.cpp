@@ -58,8 +58,8 @@ public:
         btScalar stepHeight, const btVector3& up)
         : btKinematicCharacterController(ghostObject, convexShape, stepHeight, up)
     {
-        bounce_fix = true;
-        setMaxPenetrationDepth(0.05F);
+        //bounce_fix = true;
+        //setMaxPenetrationDepth(0.05F);
     }
 
     // The vendored bounce_fix path evaluates needsCollision(m_ghostObject,
@@ -105,48 +105,77 @@ public:
         const btCapsuleShape* capsule = static_cast<const btCapsuleShape*>(m_convexShape);
         const btScalar totalHalf = capsule->getRadius() + capsule->getHalfHeight();
 
-        // Deepest burial one controller step can create: a full-speed fall
-        // teleport or a stepDown step, whichever is larger.
-        const btScalar burialBound = btMax(m_fallSpeed * deltaTime, m_stepHeight);
-
         const btVector3& origin = m_ghostObject->getWorldTransform().getOrigin();
-        // Lift the capsule so its bottom starts at the deepest possible
-        // burial point — clear of any surface it could be inside of — then
-        // sweep down to the current position, covering the whole window.
-        const btScalar lift = burialBound + totalHalf;
 
-        btTransform start, end;
-        start.setIdentity();
-        end.setIdentity();
-        start.setOrigin(origin + m_up * lift);
-        end.setOrigin(origin);
+        // Lift the capsule so its bottom starts at `burialBound` above the
+        // current feet and sweep down to the current position, then report
+        // the amount of upward correction needed to sit on the surface.
+        auto sweepDownToGround = [&](btScalar burialBound, btScalar& riseOut) -> bool {
+            const btScalar lift = burialBound + totalHalf;
 
-        GroundSnapCallback callback(m_ghostObject, start.getOrigin(), end.getOrigin());
-        callback.m_collisionFilterGroup = m_ghostObject->getBroadphaseHandle()->m_collisionFilterGroup;
-        callback.m_collisionFilterMask = m_ghostObject->getBroadphaseHandle()->m_collisionFilterMask;
-        collisionWorld->convexSweepTest(capsule, start, end, callback, 0.0F);
+            btTransform start, end;
+            start.setIdentity();
+            end.setIdentity();
+            start.setOrigin(origin + m_up * lift);
+            end.setOrigin(origin);
 
-        if (!callback.hasHit()) {
+            GroundSnapCallback callback(m_ghostObject, start.getOrigin(), end.getOrigin());
+            callback.m_collisionFilterGroup
+                = m_ghostObject->getBroadphaseHandle()->m_collisionFilterGroup;
+            callback.m_collisionFilterMask
+                = m_ghostObject->getBroadphaseHandle()->m_collisionFilterMask;
+            collisionWorld->convexSweepTest(capsule, start, end, callback, 0.0F);
+
+            if (!callback.hasHit()) {
+                return false;
+            }
+            if (callback.m_hitNormalWorld.dot(m_up) < m_maxSlopeCosine) {
+                return false; // wall or ceiling — not a standable surface
+            }
+            const btScalar feet = (origin - m_up * totalHalf).dot(m_up);
+            const btScalar rise = callback.m_hitPointWorld.dot(m_up) - feet;
+            if (rise <= 0.0F) {
+                return false; // surface below the feet — airborne, not buried
+            }
+            riseOut = rise;
+            return true;
+        };
+
+        // First probe: the deepest burial a well-behaved controller step can
+        // produce (full-speed fall or one stepDown, whichever is larger).
+        const btScalar baseBound = btMax(m_fallSpeed * deltaTime, m_stepHeight);
+        btScalar rise = 0.0F;
+        bool landed = sweepDownToGround(baseBound, rise);
+
+        // Second probe: only when the first missed AND we're falling. The
+        // pathological cases (frame hitch, teleport, spawn overlap) are not
+        // bounded by per-step tuning — but they only matter on descent, so
+        // we don't pay a second sweep while rising out of a jump.
+        if (!landed && m_verticalVelocity < 0.0F) {
+            landed = sweepDownToGround(baseBound * 8.0F, rise);
+        }
+        if (!landed) {
             return;
         }
-        if (callback.m_hitNormalWorld.dot(m_up) < m_maxSlopeCosine) {
-            return; // wall or ceiling — not a standable surface
-        }
-        const btScalar feet = origin.getY() - totalHalf; // capsule is Y-up aligned
-        const btScalar rise = callback.m_hitPointWorld.getY() - feet;
-        if (rise <= 0.0F) {
-            return; // surface below the feet — airborne, not buried
-        }
 
-        // Park the capsule exactly on the surface and absorb the fall.
+        // Park the capsule exactly on the surface.
         btTransform transform = m_ghostObject->getWorldTransform();
         transform.setOrigin(origin + m_up * rise);
         m_ghostObject->setWorldTransform(transform);
+        resetVerticalState();
+    }
+
+    // Vertical state is the controller's, not the ground reconciler's — the
+    // burial fix happens to also mean "stop falling", but that's a separate
+    // concern worth naming so future callers don't expect `reconcileGround`
+    // to only touch Y.
+    void resetVerticalState()
+    {
         m_verticalVelocity = 0.0F;
         m_verticalOffset = 0.0F;
         m_wasJumping = false;
     }
-};
+}; // class CandyKinematicController
 
 std::string lowercased(std::string_view text)
 {
@@ -228,14 +257,25 @@ CapsuleFit capsuleFitFromRig(const Model& model, float scale, float maxRadius)
             // Half the leg length (hips -> foot) as a body-radius proxy.
             fit.radius = glm::length(*hips - *foot) * 0.5F;
         } else {
-            // No hips/pelvis identified: quarter of the height as a stand-in.
+            // No hips/pelvis identified: quarter of the joint span as a stand-in.
             fit.radius = (head->y - foot->y) * 0.25F;
         }
-        const float bodyHeight = head->y - foot->y; // feet at y=0
+        // Vertical span = the MESH's visible height (scaled), NOT the
+        // Head-to-Foot joint span. Joint origins sit at the neck and the
+        // ankle — a joint-to-joint capsule ends at the chin, above the sole
+        // (measured on the dragon: rig span 1.44 vs the 1.8 m silhouette the
+        // avatar is scaled to — the visible blue-capsule mismatch). The bones
+        // still supply the body radius (arms cannot inflate it); the
+        // silhouette supplies the height, so the collider hugs the rendered
+        // avatar exactly — feet on the sole, crown at the top.
+        const Aabb box = generateAabb(model);
+        const Aabb scaled{box.center * scale, box.halfExtents * scale};
+        const float bodyHeight = scaled.halfExtents.y * 2.0F;
         fit.radius = glm::clamp(fit.radius, 0.02F, glm::min(maxRadius, bodyHeight * 0.5F));
         fit.height = glm::max(0.0F, bodyHeight - 2.0F * fit.radius); // cylinder part
-        engine::Log::info("capsuleFitFromRig: radius {:.3f}, cylinder {:.3f} (total {:.3f})",
-            fit.radius, fit.height, fit.height + 2.0F * fit.radius);
+        engine::Log::info(
+            "capsuleFitFromRig: radius {:.3f}, cylinder {:.3f} (total {:.3f}); joint span {:.3f}, visual span {:.3f}",
+            fit.radius, fit.height, fit.height + 2.0F * fit.radius, head->y - foot->y, bodyHeight);
         return fit;
     }
 
@@ -280,10 +320,11 @@ PlayerController::PlayerController(PhysicsWorld& world, glm::vec3 spawnPosition,
     // because btDiscreteDynamicsWorld::addRigidBody assigns static geometry
     // (the terrain heightfield) the StaticFilter GROUP; with a DefaultFilter
     // only mask the pair is never created and the character falls through.
+    world.world()->addCharacter(m_controller.get());
     world.world()->addCollisionObject(&m_ghost,
         btBroadphaseProxy::CharacterFilter,
         btBroadphaseProxy::StaticFilter | btBroadphaseProxy::DefaultFilter);
-    world.world()->addAction(m_controller.get());
+    // world.world()->addAction(m_controller.get());
 }
 
 PlayerController::~PlayerController()
@@ -330,6 +371,11 @@ void PlayerController::update(const Input& input, float deltaSeconds, glm::vec3 
 float PlayerController::halfHeight() const
 {
     return m_capsule.getRadius() + m_capsule.getHalfHeight();
+}
+
+const CapsuleFit& PlayerController::fit() const
+{
+    return m_fit;
 }
 
 glm::vec3 PlayerController::position() const

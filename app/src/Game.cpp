@@ -5,6 +5,7 @@
 #include <cmath>
 #include <filesystem>
 #include <optional>
+#include <span>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -60,7 +61,7 @@ int run(engine::Window& window, engine::Input& input, engine::Ui& ui)
     // Collider debug overlays (Physics panel): x-ray solids for the dynamic
     // bodies and the terrain heightfield wireframe — the direct view of where
     // Bullet thinks the surfaces are versus the rendered visuals.
-    bool showPropColliders = false;
+    bool showPropColliders = true;
     bool showTerrainCollider = false;
     glm::mat4 dragonRagdollTransform{1.0F};
     glm::mat4 dragonTransform{1.0F};
@@ -124,12 +125,13 @@ int run(engine::Window& window, engine::Input& input, engine::Ui& ui)
 
             // Fallback capsule (0.4 radius + 1.0 cylinder = 1.8 m tall), used
             // only when the model fails to load; otherwise rebuilt from the
-            // model's SKELETON (capsuleFitFromRig — ignores T-pose arms).
+            // model (capsuleFitFromRig — skeleton radius, silhouette height,
+            // arms excluded).
             engine::CapsuleFit avatarFit{0.4F, 1.0F};
             if (auto dragon = engine::Model::loadFromFile(
                     (assetsDir / "objects/dragon/ganfaul_m_aure.dae").generic_string());
                 dragon) {
-                dragon->loadAnimations((assetsDir / "objects/dragon/Idle.dae").generic_string());
+                dragon->loadAnimations((assetsDir / "objects/dragon/Walk Strafe Left.dae").generic_string());
                 dragon->loadAnimations((assetsDir / "objects/dragon/Walking.dae").generic_string());
                 dragon->loadAnimations((assetsDir / "objects/dragon/Walking Backwards.dae").generic_string());
 
@@ -357,12 +359,10 @@ int run(engine::Window& window, engine::Input& input, engine::Ui& ui)
 
             // Feet: plant both ankles on the terrain the capsule stands on —
             // the arms' snapshot/commit pair composes with this one (the
-            // second snapshot reads the first's committed pose), and the
-            // one-way sensor only ever lifts a buried foot, so the walk
-            // cycle keeps playing underneath. On flat ground the sensor
-            // finds nothing and the pass is a no-op.
-            footGrounding.update(*dragonAnimator, dragonTransform, &*physics,
-                deltaSeconds);
+            // second snapshot reads the first's committed pose). The sensor
+            // lifts a buried foot and grounds a floating one within
+            // plantBand, so the walk cycle keeps playing underneath.
+            footGrounding.update(*dragonAnimator, dragonTransform, &*physics, deltaSeconds);
         }
 
         const auto [framebufferWidth, framebufferHeight] = window.framebufferSize();
@@ -400,9 +400,11 @@ int run(engine::Window& window, engine::Input& input, engine::Ui& ui)
                 renderer.setBonePalette(dragonAnimator->bonePalette());
             }
 
+            renderer.drawInstanced(
+                boxMesh, buildInstances(engine::PhysicsBodyDesc::Shape::Box), {0.6F, 0.4F, 0.3F});
+
             renderer.beginShadowPass(lightViewProjection);
             renderer.drawTerrain(terrainMesh, terrainTextures);
-            renderer.drawSkinned(dragonMesh, dragonTransform, dragonTextures.data());
             renderer.drawInstanced(
                 boxMesh, buildInstances(engine::PhysicsBodyDesc::Shape::Box), {0.6F, 0.4F, 0.3F});
             renderer.drawInstanced(
@@ -415,13 +417,60 @@ int run(engine::Window& window, engine::Input& input, engine::Ui& ui)
             renderer.drawSky();
             renderer.drawTerrain(terrainMesh, terrainTextures);
             renderer.drawSkinned(dragonMesh, dragonTransform, dragonTextures.data());
+            // DEBUG (sinking probe): the capsule center (green) and its bottom --
+            // the feet anchor the avatar parks on (red) -- as x-ray markers
+            // (depth test off, main pass only), visible through the avatar AND
+            // the terrain, so burial depth is directly readable. NOTE:
+            // drawInstanced/drawColliders take the instance matrix as the FULL
+            // world transform (the model UBO is uploaded as identity on that
+            // path), so the matrix must be built in world units: reusing
+            // dragonTransform directly carries its S(dragonScale) (~0.01 -- the
+            // DAE is centimeter-scaled) and shrinks the 0.5-radius sphere
+            // template into an invisible millimeter dot at the feet anchor.
+            if (player) {
+                const glm::vec3 capsuleCenter = player->position();
+                const glm::vec3 capsuleBottom
+                    = capsuleCenter - glm::vec3{0.0F, player->halfHeight(), 0.0F};
+                const glm::mat4 centerMark
+                    = glm::scale(glm::translate(glm::mat4{1.0F}, capsuleCenter), glm::vec3{0.1F});
+                const glm::mat4 bottomMark
+                    = glm::scale(glm::translate(glm::mat4{1.0F}, capsuleBottom), glm::vec3{0.1F});
+                renderer.drawColliders(sphereMesh, std::span{&centerMark, 1}, {0.2F, 0.9F, 0.3F}, 0.6F);
+                renderer.drawColliders(sphereMesh, std::span{&bottomMark, 1}, {1.0F, 0.25F, 0.15F}, 0.6F);
+
+                // The capsule itself (blue x-ray): the cylinder part + two
+                // hemisphere caps composed from the shared templates. The
+                // cylinder template is radius 0.5 / FULL height 2.0, so
+                // scale.y is half the wanted cylinder height; the sphere
+                // template is radius 0.5, so the caps scale by 2*radius. Full
+                // spheres parked at the cylinder part's ends cover exactly
+                // the hemispheres (their inner halves hide inside the
+                // cylinder volume), so the union is the exact btCapsuleShape
+                // footprint — the bottom pole lands on the red marker above.
+                // Dimensions come from player->fit() (the collider's true
+                // size), never the spawn constants.
+                const engine::CapsuleFit& fit = player->fit();
+                const glm::vec3 capOffset{0.0F, 0.5F * fit.height, 0.0F};
+                const std::array<glm::mat4, 3> capsuleInstances = {
+                    glm::scale(glm::translate(glm::mat4{1.0F}, capsuleCenter),
+                        glm::vec3{2.0F * fit.radius, 0.5F * fit.height, 2.0F * fit.radius}),
+                    glm::scale(glm::translate(glm::mat4{1.0F}, capsuleCenter + capOffset),
+                        glm::vec3{2.0F * fit.radius}),
+                    glm::scale(glm::translate(glm::mat4{1.0F}, capsuleCenter - capOffset),
+                        glm::vec3{2.0F * fit.radius}),
+                };
+                const glm::vec3 capsuleColor{0.25F, 0.55F, 1.0F};
+                renderer.drawColliders(
+                    cylinderMesh, std::span{&capsuleInstances[0], 1}, capsuleColor, 0.30F);
+                renderer.drawColliders(
+                    sphereMesh, std::span{&capsuleInstances[1], 2}, capsuleColor, 0.30F);
+            }
             renderer.drawInstanced(
                 boxMesh, buildInstances(engine::PhysicsBodyDesc::Shape::Box), {0.6F, 0.4F, 0.3F});
             renderer.drawInstanced(
                 sphereMesh, buildInstances(engine::PhysicsBodyDesc::Shape::Sphere), {0.3F, 0.5F, 0.7F});
             renderer.drawInstanced(
                 cylinderMesh, buildInstances(engine::PhysicsBodyDesc::Shape::Cylinder), {0.4F, 0.6F, 0.4F});
-
             // Collider debug overlays (main pass only; the shadow pass skips
             // them internally): x-ray solids over the props and the terrain
             // heightfield wireframe.

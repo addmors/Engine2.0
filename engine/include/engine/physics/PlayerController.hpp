@@ -31,15 +31,18 @@ struct CapsuleFit {
 // (capsuleFitFromRig) cannot identify the rig's bones.
 [[nodiscard]] CapsuleFit fitCapsuleY(const Aabb& box, float maxRadius);
 
-// Fits the capsule to the avatar's SKELETON (bind pose) instead of its mesh
-// AABB, so silhouette outliers like spread T-pose arms cannot inflate the
-// collider:
-//   height = Head.y - Foot.y              (character height)
-//   radius = 0.5 * distance(Hips, Foot)   (half leg length as a body proxy)
-// clamped by `maxRadius` and half the height. Bone positions come from the
-// inverse bind matrices. Falls back to fitCapsuleY on the model's AABB when
-// Head/Hips/Foot bones cannot be identified. `scale` converts model units to
-// world units.
+// Fits the capsule to the avatar: the body RADIUS comes from the SKELETON
+// (bind pose — half the hips->foot leg length, so spread T-pose arms cannot
+// inflate it), while the VERTICAL SPAN comes from the mesh AABB (scaled), the
+// silhouette the player actually sees:
+//   height = mesh AABB height - 2*radius   (cylinder part)
+//   radius = 0.5 * distance(Hips, Foot)    (half leg length as a body proxy)
+// clamped by `maxRadius` and half the height. The joint span (Head.y -
+// Foot.y) is deliberately NOT the height: joint origins sit at the neck and
+// the ankle, which leaves the capsule ~20% short of the rendered avatar.
+// Bone positions come from the inverse bind matrices. Falls back to
+// fitCapsuleY on the model's AABB when Head/Foot bones cannot be identified.
+// `scale` converts model units to world units.
 [[nodiscard]] CapsuleFit capsuleFitFromRig(const Model& model, float scale, float maxRadius);
 
 // First-person-ish character controller over Bullet's kinematic character
@@ -67,6 +70,11 @@ public:
     // feet at `position() - halfHeight()`, so the visual stands exactly where
     // the capsule rests — never hovering, never sunken.
     [[nodiscard]] float halfHeight() const;
+    // The fitted capsule dimensions (radius + the cylinder-part height) —
+    // the debug overlay reads them to draw the capsule exactly where Bullet
+    // sees it (same doctrine as shapeInstanceScale: never trust spawn
+    // constants).
+    [[nodiscard]] const CapsuleFit& fit() const;
     void teleport(glm::vec3 position);
 
     // Parks the character controller (ragdoll mode): removes the controller's
