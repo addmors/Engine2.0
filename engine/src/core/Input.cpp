@@ -1,5 +1,7 @@
 #include "engine/core/Input.hpp"
 
+#include <GLFW/glfw3.h> // GLFW_PRESS / GLFW_RELEASE / GLFW_REPEAT
+
 namespace engine {
 
 void Input::onKey(int key, int action)
@@ -8,7 +10,19 @@ void Input::onKey(int key, int action)
     if (k == 0 && key != 0) {
         return; // out-of-range key (e.g. GLFW_KEY_UNKNOWN = -1)
     }
-    m_keys[k] = (action != 0); // GLFW_PRESS or GLFW_REPEAT count as down
+    if (action == GLFW_PRESS) {
+        if (!m_keys[k]) {
+            m_pendingPresses.push_back(k); // queue only the true down-edge
+        }
+        m_keys[k] = true;
+    } else if (action == GLFW_RELEASE) {
+        if (m_keys[k]) {
+            m_pendingReleases.push_back(k); // queue only the true up-edge
+        }
+        m_keys[k] = false;
+    } else {
+        m_keys[k] = true; // GLFW_REPEAT: the key stays down
+    }
 }
 
 void Input::onMouseMove(double x, double y)
@@ -47,6 +61,51 @@ void Input::beginFrame()
     m_mouseDY = 0.0;
     m_scrollDX = 0.0;
     m_scrollDY = 0.0;
+}
+
+void Input::addActionOnPress(int key, ActionCallback callback)
+{
+    if (key >= 0 && key < maxKeys && callback) {
+        m_pressActions[key].push_back(std::move(callback));
+    }
+}
+
+void Input::addActionOnRelease(int key, ActionCallback callback)
+{
+    if (key >= 0 && key < maxKeys && callback) {
+        m_releaseActions[key].push_back(std::move(callback));
+    }
+}
+
+void Input::clearActions()
+{
+    m_pressActions.clear();
+    m_releaseActions.clear();
+    m_pendingPresses.clear();
+    m_pendingReleases.clear();
+}
+
+void Input::dispatchActions()
+{
+    // std::exchange keeps the dispatch reentrancy-safe: a handler may
+    // subscribe more actions or queue new edges without invalidating the
+    // loops below — freshly queued edges fire on the next dispatch.
+    const std::vector<int> presses = std::exchange(m_pendingPresses, {});
+    for (const int key : presses) {
+        if (const auto it = m_pressActions.find(key); it != m_pressActions.end()) {
+            for (const auto& callback : it->second) {
+                callback();
+            }
+        }
+    }
+    const std::vector<int> releases = std::exchange(m_pendingReleases, {});
+    for (const int key : releases) {
+        if (const auto it = m_releaseActions.find(key); it != m_releaseActions.end()) {
+            for (const auto& callback : it->second) {
+                callback();
+            }
+        }
+    }
 }
 
 bool Input::isDown(int key) const

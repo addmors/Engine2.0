@@ -55,8 +55,17 @@ public:
     // from each other (the classic ragdoll filters them out): the solver then
     // also resolves their overlap at the joints as contacts. Off by default —
     // the capsule end-caps overlap at every joint by design.
+    // `inheritedVelocity` is stamped on EVERY body at seed time — the momentum
+    // the player capsule carried at activation (pass PlayerController::velocity(),
+    // the walking/jumping inertia). Without it the doll drops dead in place;
+    // with it the feet catch the ground while the torso keeps moving, which
+    // produces the natural forward trip through the joints. On top of the
+    // rigid velocity every part receives ITS OWN velocity from the animation:
+    // the animator's last two sampled poses are finite-differenced per bone
+    // (seedMomentum), so a waving arm keeps waving and a mid-stride leg keeps
+    // cycling into the fall.
     Ragdoll(PhysicsWorld& world, Animator& animator, const glm::mat4& modelToWorld,
-        bool enableSelfCollision = false);
+        bool enableSelfCollision = false, const glm::vec3& inheritedVelocity = glm::vec3{0.0F});
     ~Ragdoll();
 
     Ragdoll(const Ragdoll&) = delete;
@@ -74,6 +83,12 @@ public:
     // current hinge angles.
     [[nodiscard]] float maxJointStretch() const;
     [[nodiscard]] float maxBodySpeed() const;
+
+    // Per-part velocities read straight off the bodies (tests/diagnostics;
+    // index = the part table order in Ragdoll.cpp: 0 pelvis, 11 left hand,
+    // 14 right hand...). Zero for an out-of-range index.
+    [[nodiscard]] glm::vec3 partLinearVelocity(int partIndex) const;
+    [[nodiscard]] glm::vec3 partAngularVelocity(int partIndex) const;
 
     // Current angle of every hinge (rad, joint-table order: left knee, right
     // knee, left elbow, right elbow). 0 = the seed pose; knee flexion (heel
@@ -152,9 +167,11 @@ private:
         float swing2 = 0.4F;
         float twist = 0.3F;
         // Hinge: allowed angle range around the axis (rad, 0 = seed pose).
-        // Axis = the body's right; knee flexion (heel backwards) is NEGATIVE,
-        // elbow flexion (hand forwards) is POSITIVE — the derivation lives in
-        // Ragdoll.cpp buildJoints() above kSpecs.
+        // Axis = the body's right; knee flexion (heel backwards) is POSITIVE
+        // and elbow flexion (hand forwards) NEGATIVE on this rig (its DAE
+        // bone layout is mirrored; testRagdoll's hinge-sign audit pins the
+        // signs). The derivation lives in Ragdoll.cpp buildJoints() above
+        // kSpecs; both windows must contain the seed's 0.
         float low = 0.0F;
         float high = 0.0F;
     };
@@ -162,6 +179,10 @@ private:
     bool buildPart(Part& part, const glm::mat4& modelToWorld);
     void resolveParent(Part& part);
     void buildJoints();
+    // Stamps per-body velocities at seed time: the rigid inheritedVelocity
+    // plus every part's own animation velocity, finite-differenced from the
+    // animator's last two sampled poses.
+    void seedMomentum(const glm::mat4& modelToWorld);
 
     PhysicsWorld& m_world;
     Animator& m_animator;
@@ -196,6 +217,9 @@ private:
     std::vector<glm::mat4> m_snapshotGlobals;
 
     glm::mat4 m_backRoot{1.0F}; // S(0.01) * inverse(modelToWorld)
+    // Momentum the player capsule carried at activation, stamped on every
+    // body at seed time (walking/jumping inertia).
+    glm::vec3 m_inheritedVelocity{0.0F};
     bool m_valid = false;
 };
 

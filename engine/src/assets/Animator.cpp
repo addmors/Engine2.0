@@ -4,6 +4,7 @@
 #include <cmath>
 #include <functional>
 #include <limits>
+#include <unordered_map>
 #include <utility>
 
 #include "engine/core/Log.hpp"
@@ -14,6 +15,8 @@ namespace engine {
 using Trs = Animator::Trs;
 
 // Position/scale-like key interpolation (works for PositionKey and ScalingKey).
+// Keys are sorted by time, so the segment is found by binary search —
+// O(log keys) per channel per frame instead of a linear scan.
 template <typename Key>
 glm::vec3 interpolateVec3Key(const std::vector<Key>& keys, float tick)
 {
@@ -26,17 +29,17 @@ glm::vec3 interpolateVec3Key(const std::vector<Key>& keys, float tick)
     if (tick >= keys.back().time) {
         return keys.back().value;
     }
-    for (size_t i = 0; i + 1 < keys.size(); ++i) {
-        if (tick < keys[i + 1].time) {
-            const float span = keys[i + 1].time - keys[i].time;
-            const float t = span > 0.0F ? (tick - keys[i].time) / span : 0.0F;
-            return keys[i].value + (keys[i + 1].value - keys[i].value) * t;
-        }
-    }
-    return keys.back().value;
+    // tick is strictly inside (front, back): the first key with time > tick
+    // and its predecessor bracket the sample point.
+    const auto next = std::upper_bound(keys.begin(), keys.end(), tick,
+        [](float t, const Key& key) { return t < key.time; });
+    const Key& prev = *(next - 1);
+    const float span = next->time - prev.time;
+    const float t = span > 0.0F ? (tick - prev.time) / span : 0.0F;
+    return prev.value + (next->value - prev.value) * t;
 }
 
-// Rotation key interpolation (spherical).
+// Rotation key interpolation (spherical), binary-searched like interpolateVec3Key.
 glm::quat interpolateQuat(const std::vector<RotationKey>& keys, float tick)
 {
     if (keys.empty()) {
@@ -48,14 +51,12 @@ glm::quat interpolateQuat(const std::vector<RotationKey>& keys, float tick)
     if (tick >= keys.back().time) {
         return keys.back().value;
     }
-    for (size_t i = 0; i + 1 < keys.size(); ++i) {
-        if (tick < keys[i + 1].time) {
-            const float span = keys[i + 1].time - keys[i].time;
-            const float t = span > 0.0F ? (tick - keys[i].time) / span : 0.0F;
-            return glm::slerp(keys[i].value, keys[i + 1].value, t);
-        }
-    }
-    return keys.back().value;
+    const auto next = std::upper_bound(keys.begin(), keys.end(), tick,
+        [](float t, const RotationKey& key) { return t < key.time; });
+    const RotationKey& prev = *(next - 1);
+    const float span = next->time - prev.time;
+    const float t = span > 0.0F ? (tick - prev.time) / span : 0.0F;
+    return glm::slerp(prev.value, next->value, t);
 }
 
 // Decomposes a pure TRS matrix (assimp node transforms are TRS). Member so
@@ -99,7 +100,14 @@ Animator::Animator(const Model& model)
     m_palette.resize(static_cast<size_t>(model.boneCount()), glm::mat4{1.0F});
 
     m_currentPose.nodeTransforms.resize(m_nodes.size());
-    m_fadePose.nodeTransforms.resize(m_nodes.size());
+    m_transitFrom.nodeTransforms.resize(m_nodes.size());
+    m_transitTo.nodeTransforms.resize(m_nodes.size());
+    // Seed the live pose with the bind pose (not default-identity TRS) so a
+    // crossFadeTo() / snapshotPose() before the first update() freezes a
+    // meaningful pose.
+    for (size_t i = 0; i < m_nodes.size(); ++i) {
+        m_currentPose.nodeTransforms[i] = m_nodes[i].staticTransform;
+    }
 
     // Selfcheck: with every node at its static (bind) transform, the palette
     // must come out close to identity — otherwise the offset-matrix space
@@ -139,16 +147,34 @@ void Animator::flattenTree()
     visit(m_model.root(), -1);
 }
 
-void Animator::buildChannelMap(size_t clipIndex)
+void Animator::buildChannelMap(size_t clipIndex) const
 {
-    if (clipIndex >= m_channelMaps.size() || !m_channelMaps[clipIndex].empty()) {
+    // Built maps are exactly m_nodes.size() wide, so the width test doubles as
+    // the "already built" flag (robust even for a zero-channel clip or a
+    // node-less rig, where an empty-vector test would re-run every frame).
+    if (clipIndex >= m_channelMaps.size() || m_channelMaps[clipIndex].size() == m_nodes.size()) {
         return;
     }
     const Animation& clip = m_model.animations()[clipIndex];
+
+    // Local name -> flat node index, built once per call: O(nodes + channels)
+    // instead of a nodeIndexForBone() sweep per channel. The keys are views
+    // into the stable FlatNode::name strings; the map dies with this call.
+    std::unordered_map<std::string_view, size_t> nodeByName;
+    nodeByName.reserve(m_nodes.size());
+    for (size_t i = 0; i < m_nodes.size(); ++i) {
+        nodeByName.emplace(m_nodes[i].name, i);
+    }
+
     auto& map = m_channelMaps[clipIndex];
-    map.reserve(clip.channels.size());
+    map.assign(m_nodes.size(), -1);
     for (size_t c = 0; c < clip.channels.size(); ++c) {
-        map.emplace(clip.channels[c].boneName, c);
+        const auto it = nodeByName.find(clip.channels[c].boneName);
+        // First channel for a node wins (same convention as nodeIndexForBone
+        // and the old name-keyed map); channels for unknown nodes are dropped.
+        if (it != nodeByName.end() && map[it->second] < 0) {
+            map[it->second] = static_cast<int>(c);
+        }
     }
 }
 
@@ -157,7 +183,7 @@ void Animator::play(size_t clipIndex, float speed)
     if (clipIndex >= m_model.animations().size()) {
         return;
     }
-    m_fadingFrom = nullptr;
+    m_transiting = false; // hard switch: no pull-in
     m_currentClip = clipIndex;
     m_speed = speed;
     m_time = 0.0F;
@@ -168,13 +194,21 @@ void Animator::crossFadeTo(size_t clipIndex, float fadeDuration, float speed)
     if (clipIndex >= m_model.animations().size() || clipIndex == m_currentClip) {
         return;
     }
-    m_fadingFrom = &m_model.animations()[m_currentClip];
-    m_fadingFromIndex = m_currentClip;
-    m_fadeTime = m_time; // the old clip keeps playing from its current phase
-    m_fadeDuration = fadeDuration;
+    // Old-engine recipe (MenegerAnimation::resetCur -> TransitAnimation):
+    // freeze the live pose as the blend source — a call mid-transit re-freezes
+    // from the already-blended pose, exactly like the old getNowPos() capture.
+    m_transitFrom = m_currentPose;
+    // Destination: the new clip's frame-0 pose, held static for the whole
+    // pull-in (the old zeroPos = GetKeyframeTransform(0)).
+    buildChannelMap(clipIndex);
+    samplePose(m_model.animations()[clipIndex], m_channelMaps[clipIndex], 0.0F, m_transitTo);
+
+    m_transiting = true;
+    m_transitTime = 0.0F;
+    m_transitDuration = fadeDuration;
     m_currentClip = clipIndex;
     m_speed = speed;
-    m_time = 0.0F; // the new clip starts from its beginning
+    m_time = 0.0F; // the new clip's clock stays put until the pull-in ends
 }
 
 void Animator::update(float deltaSeconds)
@@ -183,28 +217,50 @@ void Animator::update(float deltaSeconds)
         return;
     }
 
+    // Velocity bookkeeping for external drivers: the globals being replaced
+    // here are the previous SAMPLED pose — remember them with the interval
+    // the pose actually advanced by (both the transit glide and the clip
+    // sampling move the pose over this many real seconds).
+    if (m_poseOverridden || !m_globalsSampled) {
+        // The constructor's bind pose is not a sample, and a ragdoll pose
+        // differenced against a clip pose would fabricate motion — drop it.
+        m_poseOverridden = false;
+        m_previousGlobals.clear();
+    } else {
+        m_previousGlobals = m_globals;
+    }
+    m_previousDelta = deltaSeconds;
+
+    if (m_transiting) {
+        // Pull-in phase: glide the frozen pose into the new clip's frame-0
+        // pose. The clip itself does not advance here (the old engine only
+        // resumed PlayAnimation after the transit), so once the pull-in ends
+        // the playback below picks up seamlessly from time 0 == m_transitTo.
+        m_transitTime += deltaSeconds;
+        const float blend = m_transitDuration > 0.0F
+            ? std::clamp(m_transitTime / m_transitDuration, 0.0F, 1.0F)
+            : 1.0F;
+        blendPoses(m_transitFrom, m_transitTo, blend, m_currentPose);
+
+        if (blend >= 1.0F) {
+            m_transiting = false;
+            m_time = 0.0F; // the new clip starts playing from its beginning
+        }
+        composePalette(m_currentPose);
+        m_globalsSampled = true;
+        return;
+    }
+
     m_time += deltaSeconds * m_speed;
     buildChannelMap(m_currentClip);
     const Animation& current = m_model.animations()[m_currentClip];
     samplePose(current, m_channelMaps[m_currentClip], m_time, m_currentPose);
 
-    if (m_fadingFrom != nullptr) {
-        m_fadeTime += deltaSeconds * m_speed;
-        const float blend = m_fadeDuration > 0.0F ? std::clamp(m_fadeTime / m_fadeDuration, 0.0F, 1.0F) : 1.0F;
-
-        buildChannelMap(m_fadingFromIndex);
-        samplePose(*m_fadingFrom, m_channelMaps[m_fadingFromIndex], m_fadeTime, m_fadePose);
-        blendPoses(m_fadePose, m_currentPose, blend, m_currentPose);
-
-        if (blend >= 1.0F) {
-            m_fadingFrom = nullptr;
-        }
-    }
-
     composePalette(m_currentPose);
+    m_globalsSampled = true;
 }
 
-void Animator::samplePose(const Animation& clip, const std::unordered_map<std::string, size_t>& channels,
+void Animator::samplePose(const Animation& clip, const std::vector<int>& nodeToChannel,
     float timeSeconds, Pose& out) const
 {
     const float ticksPerSecond = clip.ticksPerSecond > 0.0F ? clip.ticksPerSecond : 25.0F;
@@ -218,8 +274,9 @@ void Animator::samplePose(const Animation& clip, const std::unordered_map<std::s
         const FlatNode& node = m_nodes[nodeIndex];
         Trs trs = node.staticTransform;
 
-        if (const auto it = channels.find(node.name); it != channels.end()) {
-            const BoneChannel& channel = clip.channels[it->second];
+        // Precomputed node -> channel index: no per-frame string hashing.
+        if (const int channelIndex = nodeToChannel[nodeIndex]; channelIndex >= 0) {
+            const BoneChannel& channel = clip.channels[static_cast<size_t>(channelIndex)];
             trs.translation = interpolateVec3Key(channel.positions, tick);
             trs.rotation = interpolateQuat(channel.rotations, tick);
             trs.scaling = interpolateVec3Key(channel.scalings, tick);
@@ -276,12 +333,10 @@ float Animator::clipLowestPoint(size_t clipIndex, int samples) const
     }
     const Animation& clip = animations[clipIndex];
 
-    // Local channel map: the live maps exist only for the current/fading clips.
-    std::unordered_map<std::string, size_t> channels;
-    channels.reserve(clip.channels.size());
-    for (size_t c = 0; c < clip.channels.size(); ++c) {
-        channels.emplace(clip.channels[c].boneName, c);
-    }
+    // Shared lazy cache (mutable member): this const sampler populates the
+    // clip's entry on first use instead of rebuilding a local map every call.
+    buildChannelMap(clipIndex);
+    const std::vector<int>& channels = m_channelMaps[clipIndex];
 
     // Scratch pose/palette — same composition as composePalette (including the
     // COLLADA unit-scale compensation) so the CPU skinning matches the GPU.
@@ -349,7 +404,10 @@ void Animator::overridePose(const std::vector<Trs>& nodeTransforms)
             nodeTransforms.size(), m_nodes.size());
         return;
     }
-    m_fadingFrom = nullptr; // an external pose replaces any pending fade
+    m_transiting = false; // an external pose replaces any pending transit
+    // The overridden pose is not a clip sample: the next update() must not
+    // difference it against a freshly sampled one (fabricated velocities).
+    m_poseOverridden = true;
     commitPose(nodeTransforms);
 }
 
@@ -360,8 +418,8 @@ void Animator::commitPose(const std::vector<Trs>& nodeTransforms)
             nodeTransforms.size(), m_nodes.size());
         return;
     }
-    // Cross-fade state intentionally untouched: an IK pass edits the pose the
-    // fades produced, it does not own it.
+    // Transit state intentionally untouched: an IK pass edits the pose the
+    // pull-in produced, it does not own it.
     m_currentPose.nodeTransforms = nodeTransforms;
     composePalette(m_currentPose);
 }

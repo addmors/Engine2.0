@@ -85,8 +85,18 @@ public:
     // the action (same registration as the constructor).
     void setEnabled(bool enabled);
 
+    // World-space velocity from the last update(): the horizontal walk
+    // component (move * walkSpeed) plus the controller's vertical state
+    // (0 on ground, jump rise, fall). The ragdoll activation reads it to
+    // inherit the walking inertia — a character in motion trips forward
+    // instead of dropping dead in place.
+    [[nodiscard]] glm::vec3 velocity() const;
+
     float walkSpeed = 8.0F;
     float jumpSpeed = 7.0F; // with the controller's -30 gravity this is a ~0.8 high jump
+    // Max horizontal force (N) the character pushes dynamic props with while
+    // walking into them; 0 makes props behave like walls again.
+    float pushForce = 600.0F;
 
 private:
     PhysicsWorld& m_world; // for unregistering the ghost on destruction
@@ -94,6 +104,7 @@ private:
     CapsuleFit m_fit; // fitted capsule dimensions (initializes m_capsule)
     btCapsuleShape m_capsule;
     std::unique_ptr<btKinematicCharacterController> m_controller;
+    glm::vec3 m_velocity{0.0F}; // last update()'s world velocity (ragdoll inheritance)
     bool m_enabled = true;
 };
 

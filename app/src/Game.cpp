@@ -66,6 +66,28 @@ int run(engine::Window& window, engine::Input& input, engine::Ui& ui)
     glm::mat4 dragonRagdollTransform{1.0F};
     glm::mat4 dragonTransform{1.0F};
 
+    // Locomotion animation state, driven by Input action callbacks (W = walk,
+    // S = back-pedal, none = idle). ALL captured state lives at run() scope:
+    // the handlers are stored inside `input` (which outlives run()) and must
+    // not reference anything from the bootstrap block, which ends before the
+    // loop starts. They are detached before run() returns (clearActions()).
+    bool walkHeld = false;
+    bool backHeld = false;
+    const auto crossFadeAvatarTo = [&dragonAnimator](const size_t clipIndex) {
+        if (dragonAnimator) {
+            dragonAnimator->crossFadeTo(clipIndex);
+        }
+    };
+    const auto resolveLocomotionClip = [&walkHeld, &backHeld, &crossFadeAvatarTo] {
+        if (walkHeld) {
+            crossFadeAvatarTo(2); // Walking
+        } else if (backHeld) {
+            crossFadeAvatarTo(3); // Walking Backwards
+        } else {
+            crossFadeAvatarTo(1); // Idle
+        }
+    };
+
     // IK reach: the two-bone solver, physics-clamped target, punch feedback,
     // tuning panel and debug markers all live in ArmReach; the loop below
     // only samples input and hands it the frame context.
@@ -131,7 +153,7 @@ int run(engine::Window& window, engine::Input& input, engine::Ui& ui)
             if (auto dragon = engine::Model::loadFromFile(
                     (assetsDir / "objects/dragon/ganfaul_m_aure.dae").generic_string());
                 dragon) {
-                dragon->loadAnimations((assetsDir / "objects/dragon/Walk Strafe Left.dae").generic_string());
+                dragon->loadAnimations((assetsDir / "objects/dragon/Idle.dae").generic_string());
                 dragon->loadAnimations((assetsDir / "objects/dragon/Walking.dae").generic_string());
                 dragon->loadAnimations((assetsDir / "objects/dragon/Walking Backwards.dae").generic_string());
 
@@ -165,6 +187,34 @@ int run(engine::Window& window, engine::Input& input, engine::Ui& ui)
                 dragonModel.emplace(std::move(*dragon));
                 dragonAnimator.emplace(*dragonModel);
                 dragonAnimator->play(1); // clip 0 is the DAE's built-in stub
+
+                // Animation switching is signal-driven: the loop pumps these
+                // handlers (input.dispatchActions()) right after pollEvents(),
+                // so a key edge cross-fades within the same frame, before
+                // update() samples the pose. Locomotion toggles hold flags
+                // (last pressed key wins; releasing one of two held keys falls
+                // back to the other, releasing both lands on idle); 1/2/3
+                // switch clips manually. Captures are run()-scope locals —
+                // see the declarations above.
+                input.addActionOnPress(GLFW_KEY_W, [&] {
+                    walkHeld = true;
+                    resolveLocomotionClip();
+                });
+                input.addActionOnRelease(GLFW_KEY_W, [&] {
+                    walkHeld = false;
+                    resolveLocomotionClip();
+                });
+                input.addActionOnPress(GLFW_KEY_S, [&] {
+                    backHeld = true;
+                    resolveLocomotionClip();
+                });
+                input.addActionOnRelease(GLFW_KEY_S, [&] {
+                    backHeld = false;
+                    resolveLocomotionClip();
+                });
+                input.addActionOnPress(GLFW_KEY_1, [&] { crossFadeAvatarTo(1); }); // Idle
+                input.addActionOnPress(GLFW_KEY_2, [&] { crossFadeAvatarTo(2); }); // Walking
+                input.addActionOnPress(GLFW_KEY_3, [&] { crossFadeAvatarTo(3); }); // Back-pedal
 
                 // IK chain: shoulder -> elbow -> wrist of the right arm (the
                 // same bone names the ragdoll's part table uses).
@@ -211,6 +261,10 @@ int run(engine::Window& window, engine::Input& input, engine::Ui& ui)
     while (!window.shouldClose()) {
         input.beginFrame();
         engine::Window::pollEvents();
+        // Pump the queued key edges: the animation-switching callbacks fire
+        // here, so a press cross-fades the avatar within this same frame,
+        // before update() below samples the pose.
+        input.dispatchActions();
         if (window.keyPressed(GLFW_KEY_ESCAPE)) {
             window.requestClose();
         }
@@ -236,7 +290,12 @@ int run(engine::Window& window, engine::Input& input, engine::Ui& ui)
                     player->setEnabled(true);
                 }
             } else if (dragonAnimator && physics) {
-                dragonRagdoll.emplace(*physics, *dragonAnimator, dragonTransform, ragdollSelfCollide);
+                // The doll inherits the capsule's momentum (the walking
+                // inertia PlayerController tracked): a character in motion
+                // trips forward instead of freezing on the spot.
+                const glm::vec3 walkInertia = player ? player->velocity() : glm::vec3{0.0F};
+                dragonRagdoll.emplace(*physics, *dragonAnimator, dragonTransform,
+                    ragdollSelfCollide, walkInertia);
                 dragonRagdollTransform = dragonTransform;
                 if (player) {
                     player->setEnabled(false);
@@ -273,7 +332,6 @@ int run(engine::Window& window, engine::Input& input, engine::Ui& ui)
             camera.zoomStep(static_cast<float>(scrollY));
         }
 
-        bool playerMoving = false;
         if (player && physics) {
             if (!dragonRagdoll) {
                 // While the ragdoll owns the avatar the capsule stays parked
@@ -281,8 +339,6 @@ int run(engine::Window& window, engine::Input& input, engine::Ui& ui)
                 player->update(input, deltaSeconds, camera.forward(), camera.right());
             }
             physics->step(deltaSeconds); // the ragdoll bodies keep simulating
-            playerMoving = input.isDown(GLFW_KEY_W) || input.isDown(GLFW_KEY_S)
-                || input.isDown(GLFW_KEY_A) || input.isDown(GLFW_KEY_D);
 
             // Spawn keys (B/C/N) like the 2017 build: from the camera into the scene.
             const glm::vec3 spawnPoint = camera.target + camera.forward() * 3.0F + glm::vec3{0.0F, 3.0F, 0.0F};
@@ -347,8 +403,10 @@ int run(engine::Window& window, engine::Input& input, engine::Ui& ui)
             // is structurally skipped — the ragdoll's bodies ARE the limbs.
             dragonRagdoll->update();
         } else if (dragonAnimator) {
-            // Walk when the player moves, idle otherwise (smooth cross-fade).
-            dragonAnimator->crossFadeTo(playerMoving ? 2 : 1);
+            // Clip selection is signal-driven now: the W/S press/release
+            // action callbacks registered at bootstrap carry the locomotion
+            // state (dispatchActions pumps them at the top of this loop).
+            // This per-frame pass only samples whatever clip is current.
             dragonAnimator->update(deltaSeconds);
 
             // IK reach on top of the freshly sampled pose: the weight fade,
@@ -515,6 +573,11 @@ int run(engine::Window& window, engine::Input& input, engine::Ui& ui)
         window.swapBuffers();
         ++frameIndex;
     }
+
+    // Detach the input action handlers before the state they capture (the
+    // animator optional, the hold flags) dies with this frame — input itself
+    // outlives run() inside main().
+    input.clearActions();
 
     engine::Log::info("clean exit after {} frames", frameIndex);
     return 0;

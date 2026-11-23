@@ -133,10 +133,11 @@ btTransform worldHingeFrame(const glm::vec3& pivot, const glm::vec3& axis,
 } // namespace
 
 Ragdoll::Ragdoll(PhysicsWorld& world, Animator& animator, const glm::mat4& modelToWorld,
-    bool enableSelfCollision)
+    bool enableSelfCollision, const glm::vec3& inheritedVelocity)
     : m_world(world)
     , m_animator(animator)
     , m_selfCollide(enableSelfCollision)
+    , m_inheritedVelocity(inheritedVelocity)
 {
     // Seed pose: everything the ragdoll does not drive stays on this
     // snapshot (neck, shoulders, fingers...), and the node globals resolve
@@ -175,10 +176,115 @@ Ragdoll::Ragdoll(PhysicsWorld& world, Animator& animator, const glm::mat4& model
 
     buildJoints();
 
+    // Momentum handover: the capsule's rigid velocity plus every part's own
+    // animation velocity (see seedMomentum).
+    seedMomentum(modelToWorld);
+
     m_valid = true;
     Log::info("ragdoll built: {} bodies, {} joints ({} ball, {} hinge), self-collision: {}",
         m_parts.size(), m_joints.size(), m_joints.size() - m_hinges.size(), m_hinges.size(),
         m_selfCollide ? "on" : "off");
+}
+
+// Seed-time momentum handover. Base: the rigid `inheritedVelocity` — the
+// player capsule's walking/jumping inertia, stamped on every body. On top,
+// every part receives the velocity its bones were carrying in the ANIMATION:
+// the animator's last two sampled poses are finite-differenced per bone
+// joint, so the motion the avatar was visibly doing at activation (a waving
+// arm, a mid-stride leg) continues into the ragdoll instead of snapping to
+// one uniform glide. Node-space deltas map to world m/s through
+// mat3(modelToWorld * S(100)) — the exact linear map that placed the seed
+// joints.
+void Ragdoll::seedMomentum(const glm::mat4& modelToWorld)
+{
+    std::vector<glm::vec3> linear(m_parts.size(), m_inheritedVelocity);
+    std::vector<glm::vec3> angular(m_parts.size(), glm::vec3{0.0F});
+
+    const std::span<const glm::mat4> previousGlobals = m_animator.previousGlobals();
+    const float poseDelta = m_animator.previousDeltaSeconds();
+    if (!previousGlobals.empty() && previousGlobals.size() == m_snapshotGlobals.size()
+        && poseDelta > 1e-5F) {
+        static const glm::mat4 toCentimeters = glm::scale(glm::mat4{1.0F}, glm::vec3{100.0F});
+        const glm::mat3 nodeToWorld = glm::mat3(modelToWorld * toCentimeters);
+        const float rate = 1.0F / poseDelta;
+
+        // Beyond any plausible body motion: the clip's loop seam or an IK
+        // plant snap teleports bones between samples, and differencing that
+        // jump would fabricate velocities — the animation component drops
+        // out entirely (the rigid capsule velocity still applies).
+        constexpr float kMaxPartSpeed = 15.0F; // m/s relative to the character
+        constexpr float kMaxPartSpin = 25.0F;  // rad/s
+
+        std::vector<glm::vec3> animLinear(m_parts.size(), glm::vec3{0.0F});
+        std::vector<glm::vec3> animAngular(m_parts.size(), glm::vec3{0.0F});
+        bool plausible = true;
+        for (size_t i = 0; i < m_parts.size(); ++i) {
+            const Part& part = m_parts[i];
+            const auto jointVelocity = [&](int nodeIndex) {
+                const glm::vec3 delta
+                    = glm::vec3{m_snapshotGlobals[static_cast<size_t>(nodeIndex)][3]}
+                    - glm::vec3{previousGlobals[static_cast<size_t>(nodeIndex)][3]};
+                return nodeToWorld * (delta * rate); // node units -> world m/s
+            };
+            const glm::vec3 startVelocity = jointVelocity(part.nodeIndex);
+            glm::vec3 endVelocity = startVelocity;
+            glm::vec3 spin{0.0F};
+            if (part.endNodeIndex >= 0) {
+                endVelocity = jointVelocity(part.endNodeIndex);
+                // The segment moves as one rigid bone: its rotation rate comes
+                // from the direction change of [start .. end]. The twist roll
+                // around the bone axis is below perception — skipped.
+                const glm::vec3 segmentNow
+                    = glm::vec3{m_snapshotGlobals[static_cast<size_t>(part.endNodeIndex)][3]}
+                    - glm::vec3{m_snapshotGlobals[static_cast<size_t>(part.nodeIndex)][3]};
+                const glm::vec3 segmentBefore
+                    = glm::vec3{previousGlobals[static_cast<size_t>(part.endNodeIndex)][3]}
+                    - glm::vec3{previousGlobals[static_cast<size_t>(part.nodeIndex)][3]};
+                if (glm::dot(segmentNow, segmentNow) > 1e-12F
+                    && glm::dot(segmentBefore, segmentBefore) > 1e-12F) {
+                    const glm::vec3 dirNow = glm::normalize(segmentNow);
+                    const glm::vec3 dirBefore = glm::normalize(segmentBefore);
+                    const glm::vec3 axis = glm::cross(dirBefore, dirNow);
+                    const float axisLength = glm::length(axis);
+                    if (axisLength > 1e-6F) {
+                        const float angle = std::acos(glm::clamp(glm::dot(dirBefore, dirNow),
+                            -1.0F, 1.0F));
+                        if (angle * rate < kMaxPartSpin) {
+                            spin = glm::normalize(nodeToWorld * (axis / axisLength))
+                                * (angle * rate);
+                        }
+                    }
+                }
+            }
+            // The body's center rides the segment midpoint: one rigid bone
+            // makes the midpoint velocity the exact average of the joints'.
+            animLinear[i] = 0.5F * (startVelocity + endVelocity);
+            animAngular[i] = spin;
+            plausible = plausible && glm::length(animLinear[i]) < kMaxPartSpeed;
+        }
+
+        if (plausible) {
+            float peakLinear = 0.0F;
+            float peakSpin = 0.0F;
+            for (size_t i = 0; i < m_parts.size(); ++i) {
+                linear[i] += animLinear[i];
+                angular[i] = animAngular[i];
+                peakLinear = glm::max(peakLinear, glm::length(animLinear[i]));
+                peakSpin = glm::max(peakSpin, glm::length(animAngular[i]));
+            }
+            Log::info("ragdoll animation momentum: peak part {:.2f} m/s, {:.2f} rad/s",
+                peakLinear, peakSpin);
+        } else {
+            Log::info("ragdoll animation momentum: implausible pose delta, skipped");
+        }
+    }
+
+    for (size_t i = 0; i < m_parts.size(); ++i) {
+        m_parts[i].body->setLinearVelocity(toBt(linear[i]));
+        m_parts[i].body->setAngularVelocity(toBt(angular[i]));
+    }
+    Log::info("ragdoll inherited velocity: {:.2f}, {:.2f}, {:.2f}",
+        m_inheritedVelocity.x, m_inheritedVelocity.y, m_inheritedVelocity.z);
 }
 
 Ragdoll::~Ragdoll()
@@ -343,16 +449,19 @@ void Ragdoll::buildJoints()
     //   shoulder line) — the shin only folds heel-to-butt, the forearm only
     //   folds hand-to-shoulder; no hyperextension, no backwards bending, no
     //   forearm spin.
-    // Hinge angle sign, verified against btHingeConstraint::getHingeAngle in
-    // the vendored Bullet source (angle = atan2(frameB_Y·frameA_X,
-    // frameB_Y·frameA_Y), referenceSign=+1 for useReferenceFrameA=false): a
-    // POSITIVE angle = left-handed rotation around the frame's Z. Our hinge
-    // frames have Z = the character's right and X along the parent bone (down
-    // for a hanging limb), so:
-    //   knee flexion  (heel to butt  = +90° right-handed around the right
-    //                 axis)            -> getHingeAngle NEGATIVE;
-    //   elbow flexion (hand to shoulder = -90° right-handed)
-    //                                  -> getHingeAngle POSITIVE.
+    // Hinge angle sign — verified against the vendored Bullet source AND
+    // pinned by testRagdoll's hinge-sign audit, which measures the rig
+    // handedness from the seed skeleton (keep the two in sync):
+    // btHingeConstraint::getHingeAngle() = m_referenceSign * atan2(...), with
+    // m_referenceSign = +1 for useReferenceFrameA=false, so a POSITIVE angle
+    // = the child frame rotating LEFT-handed around the frame's Z. Our frames
+    // put Z along the shoulder line and X down the parent bone (down for a
+    // hanging limb). For THIS rig the audit measures:
+    //   knee flexion  (heel to butt)     -> getHingeAngle POSITIVE;
+    //   elbow flexion (hand to shoulder) -> getHingeAngle NEGATIVE.
+    // (The audit's rig-handedness log shows why a textbook "axis = the
+    // character's right" derivation does not apply verbatim to this DAE: its
+    // Left/Right bone layout is mirrored versus anatomy.)
     // Do NOT "fix" these to look symmetric: swapping them hyperextends the
     // elbow ~143° backwards (hands end up behind the back — the "broken arm"
     // look) and lets the knee bend forwards instead of folding.
@@ -379,11 +488,11 @@ void Ragdoll::buildJoints()
         {0, 6, Kind::Ball, 0.90F, 0.90F, 0.35F, 0.0F, 0.0F},    // right hip
         {6, 7, Kind::Hinge, 0.0F, 0.0F, 0.0F, -0.10F, 2.40F},   // right knee
         {7, 8, Kind::Ball, 0.45F, 0.45F, 0.25F, 0.0F, 0.0F},    // right ankle
-        {1, 9, Kind::Ball, 0.90F, 0.90F, 0.50F, 0.0F, 0.0F},    // left shoulder
-        {9, 10, Kind::Hinge, 0.0F, 0.0F, 0.0F, 0.10F, 2.50F},  // left elbow
+        {1, 9, Kind::Ball, 0.90F, 0.90F, 0.35F, 0.0F, 0.0F},    // left shoulder
+        {9, 10, Kind::Hinge, 0.0F, 0.0F, 0.0F, -2.50F, 0.10F}, // left elbow
         {10, 11, Kind::Ball, 0.50F, 0.50F, 0.25F, 0.0F, 0.0F},  // left wrist
-        {1, 12, Kind::Ball, 0.90F, 0.90F, 0.50F, 0.0F, 0.0F},   // right shoulder
-        {12, 13, Kind::Hinge, 0.0F, 0.0F, 0.0F, 0.10F, 2.50F}, // right elbow
+        {1, 12, Kind::Ball, 0.90F, 0.90F, 0.35F, 0.0F, 0.0F},   // right shoulder
+        {12, 13, Kind::Hinge, 0.0F, 0.0F, 0.0F, -2.50F, 0.10F}, // right elbow
         {13, 14, Kind::Ball, 0.50F, 0.50F, 0.25F, 0.0F, 0.0F},  // right wrist
     }};
 
@@ -413,10 +522,16 @@ void Ragdoll::buildJoints()
             // Hinge around the body's medio-lateral axis, orthogonalized
             // against the parent's bone direction; the shared world frame
             // puts the seed pose at exactly 0 rad. Sign convention: see the
-            // big comment above kSpecs. Knee: [-2.40, +0.10] folds the shin
-            // backwards; elbow: [+0.10, +2.50] folds the forearm forwards.
-            // The ±0.10 rad of straightening margin keeps the seed pose off
-            // the hard stop.
+            // big comment above kSpecs. Knee: [-0.10, +2.40] — 2.40 rad of
+            // flexion (shin folds heel-to-butt) on the HIGH side, 0.10 rad
+            // of straightening margin past the seed. Elbow: [-2.50, +0.10]
+            // — 2.50 rad of flexion (forearm folds hand-to-shoulder) on the
+            // LOW side, because elbow flexion measures NEGATIVE on this rig.
+            // Both windows must CONTAIN the seed's 0 angle: an angle outside
+            // [low, high] makes btAngularLimit::test() (it normalizes the
+            // deviation from the window center modulo 2π) treat the untouched
+            // rest pose itself as a violated limit, and the solver wrestles
+            // the joint from the very first step.
             const glm::vec3 axis = orthogonalized(m_characterRight, parent.dirSeed);
             const btTransform frameA
                 = parent.bodySeed.inverse() * worldHingeFrame(child.startJoint, axis, parent.dirSeed);
@@ -428,6 +543,13 @@ void Ragdoll::buildJoints()
             m_hinges.push_back(hinge.get());
             joint = std::move(hinge);
         }
+
+        // The 14 joints get their own solver budget: at the world's default
+        // 10 iterations a violent landing (walking inertia) drives impulse
+        // spikes through the cone/hinge limits faster than they can correct,
+        // and limbs whip past their stops — the "wrenched arms" artifact.
+        // The extra iterations only cost time inside these constraints.
+        joint->setOverrideNumSolverIterations(20);
 
         // Diagnostics: both anchor points (co-located while the joint holds).
         m_jointProbes.push_back({parent.body.get(), child.body.get(),
@@ -470,6 +592,23 @@ void Ragdoll::update()
 {
     if (!m_valid) {
         return;
+    }
+
+    // Spike guards: a hard landing feeds huge impulse spikes through the
+    // joints, leaving limbs SPINNING far beyond any plausible body motion
+    // (the "wrenched arms" look). The caps only engage on spikes — a normal
+    // tumble lives far below them (falls reach ~11 m/s, body turns ~10 rad/s).
+    constexpr float kMaxSpeed = 40.0F; // m/s
+    constexpr float kMaxSpin = 20.0F;  // rad/s (~3 rev/s)
+    for (Part& part : m_parts) {
+        const btVector3 linear = part.body->getLinearVelocity();
+        if (linear.length2() > kMaxSpeed * kMaxSpeed) {
+            part.body->setLinearVelocity(linear.normalized() * kMaxSpeed);
+        }
+        const btVector3 angular = part.body->getAngularVelocity();
+        if (angular.length2() > kMaxSpin * kMaxSpin) {
+            part.body->setAngularVelocity(angular.normalized() * kMaxSpin);
+        }
     }
 
     // 1) Body transforms -> driven node globals: the rigid delta between the
@@ -536,6 +675,26 @@ float Ragdoll::maxBodySpeed() const
         }
     }
     return worst;
+}
+
+glm::vec3 Ragdoll::partLinearVelocity(int partIndex) const
+{
+    if (partIndex < 0 || partIndex >= static_cast<int>(m_parts.size())
+        || m_parts[static_cast<size_t>(partIndex)].body == nullptr) {
+        return glm::vec3{0.0F};
+    }
+    const btVector3 velocity = m_parts[static_cast<size_t>(partIndex)].body->getLinearVelocity();
+    return {velocity.x(), velocity.y(), velocity.z()};
+}
+
+glm::vec3 Ragdoll::partAngularVelocity(int partIndex) const
+{
+    if (partIndex < 0 || partIndex >= static_cast<int>(m_parts.size())
+        || m_parts[static_cast<size_t>(partIndex)].body == nullptr) {
+        return glm::vec3{0.0F};
+    }
+    const btVector3 velocity = m_parts[static_cast<size_t>(partIndex)].body->getAngularVelocity();
+    return {velocity.x(), velocity.y(), velocity.z()};
 }
 
 std::vector<float> Ragdoll::hingeAngles()

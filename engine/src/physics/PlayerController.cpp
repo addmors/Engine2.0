@@ -40,6 +40,30 @@ private:
     const btCollisionObject* m_self;
 };
 
+// Convex-cast filter for the push probe: only DYNAMIC rigid bodies (props)
+// count — terrain and static geometry are the controller's own business.
+class PushProbeCallback final : public btCollisionWorld::ClosestConvexResultCallback {
+public:
+    PushProbeCallback(const btCollisionObject* self, const btVector3& from, const btVector3& to)
+        : btCollisionWorld::ClosestConvexResultCallback(from, to)
+        , m_self(self)
+    {
+    }
+
+    btScalar addSingleResult(btCollisionWorld::LocalConvexResult& convexResult, bool normalInWorldSpace) override
+    {
+        const btCollisionObject* object = convexResult.m_hitCollisionObject;
+        if (object == m_self || object->isStaticOrKinematicObject()
+            || btRigidBody::upcast(object) == nullptr) {
+            return 1.0F; // keep searching
+        }
+        return ClosestConvexResultCallback::addSingleResult(convexResult, normalInWorldSpace);
+    }
+
+private:
+    const btCollisionObject* m_self;
+};
+
 // The vendored btKinematicCharacterController keeps `bounce_fix` — its own
 // remedy for unreliable convex-cast closestHitFractions over large flat
 // polygons (exactly our terrain heightfield: the landing sweep either misses
@@ -75,8 +99,17 @@ public:
         return btKinematicCharacterController::needsCollision(body0, body1);
     }
 
+    // The base keeps its jump/fall state in a protected member with no public
+    // read; expose it read-only so the ragdoll activation can inherit the
+    // vertical motion (a mid-jump toggle keeps rising, a fall keeps falling).
+    btScalar verticalVelocity() const { return m_verticalVelocity; }
+
+    // Max horizontal force the character can push props with (N); 0 = off.
+    void setPushForce(btScalar force) { m_pushForce = force; }
+
     void updateAction(btCollisionWorld* collisionWorld, btScalar deltaTime) override
     {
+        pushDynamicBodies(collisionWorld, deltaTime);
         preStep(collisionWorld);
         playerStep(collisionWorld, deltaTime);
         reconcileGround(collisionWorld, deltaTime);
@@ -165,6 +198,57 @@ public:
         resetVerticalState();
     }
 
+    // The kinematic controller never feeds momentum back into the world: a
+    // dynamic prop is just another wall, so walking into a box stops dead.
+    // Before each step, sweep the capsule a little along the walk direction;
+    // if it meets a dynamic body, give that body the impulse needed to bring
+    // its velocity at the contact up to the walk speed — capped by
+    // m_pushForce * dt so heavy props resist and light ones slide. Matching
+    // velocity (instead of a fixed impulse every step) cannot accumulate.
+    void pushDynamicBodies(btCollisionWorld* collisionWorld, btScalar deltaTime)
+    {
+        if (m_pushForce <= 0.0F || deltaTime <= 0.0F) {
+            return;
+        }
+        btVector3 walk = m_walkDirection - m_up * m_walkDirection.dot(m_up);
+        const btScalar step = walk.length();
+        if (step < SIMD_EPSILON) {
+            return;
+        }
+        const btVector3 dir = walk / step;
+        const btScalar speed = step / deltaTime;
+
+        constexpr btScalar probeSkin = 0.05F; // reach slightly past this step
+        btTransform start = m_ghostObject->getWorldTransform();
+        btTransform end = start;
+        end.setOrigin(start.getOrigin() + dir * (step + probeSkin));
+
+        PushProbeCallback callback(m_ghostObject, start.getOrigin(), end.getOrigin());
+        callback.m_collisionFilterGroup
+            = m_ghostObject->getBroadphaseHandle()->m_collisionFilterGroup;
+        callback.m_collisionFilterMask
+            = m_ghostObject->getBroadphaseHandle()->m_collisionFilterMask;
+        collisionWorld->convexSweepTest(m_convexShape, start, end, callback,
+            collisionWorld->getDispatchInfo().m_allowedCcdPenetration);
+        if (!callback.hasHit()) {
+            return;
+        }
+
+        btRigidBody* body = btRigidBody::upcast(
+            const_cast<btCollisionObject*>(callback.m_hitCollisionObject));
+        if (body == nullptr || body->getInvMass() <= 0.0F) {
+            return;
+        }
+        const btVector3 rel = callback.m_hitPointWorld - body->getCenterOfMassPosition();
+        const btScalar closing = speed - body->getVelocityInLocalPoint(rel).dot(dir);
+        if (closing <= 0.0F) {
+            return; // already moving away at least as fast as we walk
+        }
+        const btScalar impulse = btMin(closing / body->getInvMass(), m_pushForce * deltaTime);
+        body->activate(true);
+        body->applyImpulse(dir * impulse, rel);
+    }
+
     // Vertical state is the controller's, not the ground reconciler's — the
     // burial fix happens to also mean "stop falling", but that's a separate
     // concern worth naming so future callers don't expect `reconcileGround`
@@ -175,6 +259,8 @@ public:
         m_verticalOffset = 0.0F;
         m_wasJumping = false;
     }
+
+    btScalar m_pushForce = 0.0F;
 }; // class CandyKinematicController
 
 std::string lowercased(std::string_view text)
@@ -361,11 +447,23 @@ void PlayerController::update(const Input& input, float deltaSeconds, glm::vec3 
     // the frame's deltaSeconds would make the walk speed frame-rate dependent.
     m_controller->setWalkDirection(
         btVector3(move.x, move.y, move.z) * walkSpeed * PhysicsWorld::fixedStepTime());
+    static_cast<CandyKinematicController*>(m_controller.get())->setPushForce(pushForce);
 
     if (input.pressed(GLFW_KEY_SPACE) && m_controller->onGround()) {
         m_controller->setJumpSpeed(jumpSpeed);
         m_controller->jump();
     }
+
+    // Snapshot the world-space velocity for the ragdoll activation (Game reads
+    // it the frame the toggle fires): the horizontal walk component plus the
+    // FULL vertical state — 0 on the ground, the jump rise (jump() above set
+    // it this same frame), the fall. Not the queued walkDirection (that is a
+    // per-substep displacement). The vertical state lives in the Candy
+    // subclass (a public read it adds to the vendored base): the pointer was
+    // created as that subclass, the cast only restores its static type.
+    m_velocity = move * walkSpeed;
+    m_velocity.y = static_cast<float>(static_cast<const CandyKinematicController*>(
+        m_controller.get())->verticalVelocity());
 }
 
 float PlayerController::halfHeight() const
@@ -388,6 +486,11 @@ glm::quat PlayerController::rotation() const
 {
     const btQuaternion& rotation = m_ghost.getWorldTransform().getRotation();
     return {rotation.x(), rotation.y(), rotation.z(), rotation.w()};
+}
+
+glm::vec3 PlayerController::velocity() const
+{
+    return m_velocity;
 }
 
 void PlayerController::teleport(glm::vec3 position)

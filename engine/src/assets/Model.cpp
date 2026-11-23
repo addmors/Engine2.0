@@ -5,6 +5,7 @@
 #include <format>
 #include <iterator>
 #include <string>
+#include <string_view>
 #include <utility>
 
 #include <assimp/Importer.hpp>
@@ -35,6 +36,26 @@ glm::quat toGlm(const aiQuaternion& q) { return {q.w, q.x, q.y, q.z}; }
 std::string fileNotFoundMessage(std::string_view path)
 {
     return std::format("file not found: {}", path);
+}
+
+// Mixamo rigs export their animation channels with the controller prefix —
+// "mixamorig:Hips" with the colon naming, "mixamorig_Hips" with the underscore
+// one — while the skeleton nodes of the base rig (and of every hand-authored
+// clip) use bare names ("Hips"). The Animator matches channels -> flat nodes
+// strictly by name, so an unstripped channel binds to nothing and the
+// character freezes in a T-pose. Normalize every channel name to the bare
+// bone name at load; non-Mixamo names pass through unchanged.
+std::string stripMixamorigPrefix(std::string_view name)
+{
+    constexpr std::string_view colonPrefix = "mixamorig:";
+    constexpr std::string_view underscorePrefix = "mixamorig_";
+    if (name.starts_with(colonPrefix)) {
+        return std::string{name.substr(colonPrefix.size())};
+    }
+    if (name.starts_with(underscorePrefix)) {
+        return std::string{name.substr(underscorePrefix.size())};
+    }
+    return std::string{name};
 }
 
 // Scatters a bone weight into the top-4 slots of the vertex.
@@ -225,7 +246,7 @@ void Model::readAnimations(const aiScene& scene)
             const aiNodeAnim& channel = *anim.mChannels[c];
 
             BoneChannel boneChannel;
-            boneChannel.boneName = channel.mNodeName.C_Str();
+            boneChannel.boneName = stripMixamorigPrefix(channel.mNodeName.C_Str());
 
             boneChannel.positions.reserve(channel.mNumPositionKeys);
             for (unsigned k = 0; k < channel.mNumPositionKeys; ++k) {

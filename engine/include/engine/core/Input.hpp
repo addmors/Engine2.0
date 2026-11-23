@@ -1,12 +1,17 @@
 #pragma once
 
 #include <array>
+#include <functional>
+#include <unordered_map>
 #include <utility>
+#include <vector>
 
 namespace engine {
 
 // Keyboard/mouse state with edge detection, fed by GLFW callbacks
-// (replaces the 2017 global `Key.keys` boolean vector).
+// (replaces the 2017 global `Key.keys` boolean vector). On top of polling,
+// key edges can be routed to subscribed action handlers (addActionOnPress /
+// addActionOnRelease), pumped once per tick by dispatchActions().
 class Input final {
 public:
     static constexpr int maxKeys = 512;          // GLFW_KEY_LAST + 1
@@ -17,6 +22,20 @@ public:
     void onMouseMove(double x, double y);
     void onMouseButton(int button, int action);
     void onScroll(double xoffset, double yoffset);
+
+    // --- actions (edge-triggered handlers, pumped by dispatchActions) -------
+    // Subscribe a handler fired when the key goes down / goes up. Multiple
+    // handlers per key are allowed and run in subscribe order. Handlers run
+    // on the main thread (GLFW callbacks fire inside pollEvents), so they may
+    // safely touch engine objects such as an Animator.
+    using ActionCallback = std::function<void()>;
+    void addActionOnPress(int key, ActionCallback callback);
+    void addActionOnRelease(int key, ActionCallback callback);
+    // Drops every subscribed handler and the pending edge queue.
+    void clearActions();
+    // Fires the key edges queued since the previous call, then clears the
+    // queue. Call exactly once per tick, AFTER Window::pollEvents().
+    void dispatchActions();
 
     // --- frame bookkeeping ---------------------------------------------------
     // Call at the very start of a frame, BEFORE polling events: snapshots the
@@ -54,6 +73,14 @@ private:
 
     double m_scrollDX = 0.0;
     double m_scrollDY = 0.0;
+
+    // Action subscriptions by key + the edges onKey() queued since the last
+    // dispatchActions(): handlers run at a defined point of the tick, not
+    // synchronously inside the GLFW callback.
+    std::unordered_map<int, std::vector<ActionCallback>> m_pressActions;
+    std::unordered_map<int, std::vector<ActionCallback>> m_releaseActions;
+    std::vector<int> m_pendingPresses;
+    std::vector<int> m_pendingReleases;
 };
 
 } // namespace engine

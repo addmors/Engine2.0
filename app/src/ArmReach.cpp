@@ -75,20 +75,42 @@ void ArmReach::update(engine::Animator& animator, const glm::mat4& modelToWorld,
     const glm::vec3 from = ik.hasClamped ? ik.clampedTarget : handWorld;
     const auto clamped = physics->clampSphereTarget(from, desired, ik.handRadius);
 
-    // Punch feedback: impulse from the DESIRED target's speed (the pre-clamp
-    // intent — a clamped hand keeps pushing).
-    ik.punchSpeed = ik.hasDesired
-        ? glm::length(desired - ik.desiredTarget) / glm::max(deltaSeconds, 1e-4F)
-        : 0.0F;
+    // Punch / push feedback from the DESIRED target's velocity (the pre-clamp
+    // intent — a clamped hand keeps pushing). Modelled as an inelastic
+    // contact between a hand of mass punchMass and the body: the impulse is
+    // driven by the CLOSING speed along the contact normal, so once the body
+    // moves as fast as the hand no more momentum is added. (The old version
+    // re-applied hand_speed * mass EVERY frame of contact, which accumulated
+    // without bound and fired props away.) The speed is capped so a frame
+    // hitch or a camera whip cannot turn into a rocket.
+    constexpr float maxHandSpeed = 12.0F; // m/s
+    glm::vec3 handVelocity{0.0F};
+    if (ik.hasDesired) {
+        handVelocity = (desired - ik.desiredTarget) / glm::max(deltaSeconds, 1e-4F);
+        const float speed = glm::length(handVelocity);
+        if (speed > maxHandSpeed) {
+            handVelocity *= maxHandSpeed / speed;
+        }
+    }
+    ik.punchSpeed = glm::length(handVelocity);
     if (ik.punchSpeed > ik.punchThreshold && clamped.body != nullptr
-        && clamped.body->getMass() > 0.0F) {
-        const glm::vec3 impulse = (desired - ik.desiredTarget)
-            / glm::max(deltaSeconds, 1e-4F) * ik.punchMass;
-        clamped.body->activate(true);
-        const btVector3 center = clamped.body->getCenterOfMassPosition();
-        clamped.body->applyImpulse(btVector3{impulse.x, impulse.y, impulse.z},
-            btVector3{clamped.hitPoint.x - center.x(), clamped.hitPoint.y - center.y(),
-                clamped.hitPoint.z - center.z()});
+        && clamped.body->getMass() > 0.0F && ik.punchMass > 0.0F) {
+        btRigidBody* body = clamped.body;
+        const btVector3 center = body->getCenterOfMassPosition();
+        const btVector3 rel{clamped.hitPoint.x - center.x(), clamped.hitPoint.y - center.y(),
+            clamped.hitPoint.z - center.z()};
+        const btVector3 bodyVel = body->getVelocityInLocalPoint(rel);
+        // Sweep normal points from the body toward the hand; push along -n.
+        const glm::vec3 pushDir = -clamped.hitNormal;
+        const float closing = glm::dot(
+            handVelocity - glm::vec3{bodyVel.x(), bodyVel.y(), bodyVel.z()}, pushDir);
+        if (closing > 0.0F) {
+            const float bodyMass = body->getMass();
+            const float effectiveMass = ik.punchMass * bodyMass / (ik.punchMass + bodyMass);
+            const glm::vec3 impulse = pushDir * (closing * effectiveMass);
+            body->activate(true);
+            body->applyImpulse(btVector3{impulse.x, impulse.y, impulse.z}, rel);
+        }
     }
 
     std::vector<engine::Animator::Trs> pose = animator.snapshotPose();

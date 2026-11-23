@@ -1305,6 +1305,10 @@ bool testRagdoll()
         engine::Log::error("testRagdoll: Idle failed: {}", loaded.error().message);
         return false;
     }
+    if (auto loaded = dragon->loadAnimations((assetsDir / "objects/dragon/Walking.dae").generic_string()); !loaded) {
+        engine::Log::error("testRagdoll: Walking failed: {}", loaded.error().message);
+        return false;
+    }
 
     // Same 1.8 m avatar fit as the game loop, spawned mid-air over the plain.
     const engine::Aabb dragonAabb = engine::generateAabb(*dragon);
@@ -1337,6 +1341,65 @@ bool testRagdoll()
             return false;
         }
 
+        // Hinge-sign audit (the elbow-inversion root-cause guard): pins the
+        // anatomical convention the limit windows in Ragdoll.cpp kSpecs are
+        // built for. Measured from the seed skeleton itself, so it survives
+        // any re-export of the DAE: the anterior comes from the toe bones
+        // (feet point forward in the Idle seed — well conditioned no matter
+        // what the arms do), up is hips-to-head, and the shoulder line is
+        // the exact vector the Ragdoll turns into its hinge Z axis (same
+        // modelToWorld * S(100) mapping). The sign of anterior vs right x up
+        // tells whether the rig's Left/Right bone layout is mirrored versus
+        // anatomy; from that handedness the flexion signs follow: knee
+        // flexion (heel backwards) reads POSITIVE, elbow flexion (hand
+        // forwards) NEGATIVE on this rig. The windows [-0.10,+2.40] (knee)
+        // and [-2.50,+0.10] (elbow) only work under that handedness; a flip
+        // here is the "inside-out elbow" bug back again.
+        if (!selfCollide) {
+            const glm::mat4 toWorld
+                = modelToWorld * glm::scale(glm::mat4{1.0F}, glm::vec3{100.0F});
+            const auto worldOf = [&](const char* bone) {
+                const int idx = animator.nodeIndexForBone(bone);
+                return glm::vec3{toWorld * animator.nodeGlobalTransform(idx)[3]};
+            };
+            const glm::vec3 up = glm::normalize(worldOf("Head") - worldOf("Hips"));
+            const glm::vec3 shoulderLine
+                = glm::normalize(worldOf("RightArm") - worldOf("LeftArm"));
+            float worstToeAsymmetry = 0.0F;
+            for (const char* sideName : {"Left", "Right"}) {
+                const glm::vec3 toeDir
+                    = worldOf((std::string{sideName} + "ToeBase").c_str())
+                    - worldOf((std::string{sideName} + "Foot").c_str());
+                const glm::vec3 anterior
+                    = glm::normalize(toeDir - up * glm::dot(toeDir, up));
+                const float handedness
+                    = glm::sign(glm::dot(anterior, glm::cross(shoulderLine, up)));
+                // -1 = mirrored bone layout: the shoulder line (Ragdoll Z
+                // axis) points anatomically LEFT, so knee flexion measures
+                // POSITIVE and elbow flexion NEGATIVE. +1 would be a
+                // textbook rig needing the swapped windows (and a kSpecs
+                // re-derivation); 0 = the skeleton gave no usable anterior.
+                engine::Log::info("testRagdoll: hinge-sign audit {} toe anterior "
+                    "vs right x up {:+.0f} (-1 = mirrored layout: knee +, elbow -)",
+                    sideName == std::string_view{"Left"} ? "left" : "right",
+                    handedness);
+                if (handedness >= 0.0F) {
+                    engine::Log::error("testRagdoll: hinge-sign audit failed on the "
+                        "{} side - the elbow/knee windows in Ragdoll.cpp kSpecs are "
+                        "built for a mirrored layout (elbow flexion NEGATIVE, knee "
+                        "flexion POSITIVE)", sideName);
+                    ok = false;
+                }
+                worstToeAsymmetry = glm::max(worstToeAsymmetry,
+                    std::abs(glm::dot(anterior, up)));
+            }
+            if (worstToeAsymmetry > 0.70F) { // toes must not point at the sky
+                engine::Log::error("testRagdoll: hinge-sign audit lost the toe "
+                    "anterior (pointing away from the ground?)");
+                ok = false;
+            }
+        }
+
         // A 2 m dynamic box spawned 15 m up: it reaches the settled pile at
         // ~15 m/s (0.26 m per step) — without CCD on spawned props it
         // tunnels through the thin limb capsules instead of landing on it.
@@ -1362,9 +1425,10 @@ bool testRagdoll()
             ragdoll.maxBodySpeed(), finite);
         const std::vector<float> hinges = ragdoll.hingeAngles();
         if (hinges.size() >= 4) {
-            // Knee flexion is negative (heel backwards), elbow flexion
-            // positive (hand forwards): an inverted sign here would mean the
-            // hinge axes point the wrong anatomical way.
+            // Knee flexion is positive (heel backwards), elbow flexion
+            // negative (hand forwards) on this rig — the hinge-sign audit
+            // above pins it: an inverted sign here would mean the hinge axes
+            // point the wrong anatomical way.
             engine::Log::info("testRagdoll: self={} knees {:+.2f}/{:+.2f} rad, "
                 "elbows {:+.2f}/{:+.2f} rad",
                 selfCollide, hinges[0], hinges[1], hinges[2], hinges[3]);
@@ -1376,6 +1440,114 @@ bool testRagdoll()
             && (selfCollide || hipsStart - hipsEnd > 0.2F);
         // The ragdoll destructs here: constraints then bodies detach cleanly
         // (the second phase reuses the same world over the same terrain).
+    }
+
+    // Jump-then-ragdoll inertia: the constructor's inheritedVelocity must land
+    // on every body and carry the doll ballistic-style — a mid-jump toggle
+    // keeps the rise, a walk keeps the forward drift, the doll FLIES instead
+    // of dropping dead in place. Fresh world: the loop's settled props crowd
+    // the seed spot, the +Z plain is open (the ramp sits at -Z).
+    {
+        engine::PhysicsWorld flightWorld;
+        flightWorld.addStaticTerrain(terrain);
+        engine::Animator animator{*dragon};
+        animator.play(0);
+        animator.update(1.0F / 60.0F);
+
+        const glm::vec3 launch{0.0F, 7.0F, 8.0F}; // jump rise + walk forward (+Z)
+        engine::Ragdoll ragdoll(flightWorld, animator, modelToWorld, false, launch);
+        if (!ragdoll.valid()) {
+            engine::Log::error("testRagdoll: inertia build failed");
+            return false;
+        }
+        // Seeding is exact before the first step: the velocity is pure state,
+        // maxBodySpeed() reads it straight off the bodies.
+        const float seededSpeed = ragdoll.maxBodySpeed();
+        const glm::vec3 hipsStart = ragdoll.hipsPosition();
+        float peakY = hipsStart.y;
+        for (int step = 0; step < 30; ++step) {
+            flightWorld.step(1.0F / 60.0F);
+            ragdoll.update();
+            peakY = glm::max(peakY, ragdoll.hipsPosition().y);
+        }
+        const glm::vec3 hipsEnd = ragdoll.hipsPosition();
+        const float rise = peakY - hipsStart.y;
+        const float drift = hipsEnd.z - hipsStart.z;
+        engine::Log::info("testRagdoll: inertia seed speed {:.2f} (want {:.2f}), "
+            "rise {:.2f} m, drift +Z {:.2f} m",
+            seededSpeed, glm::length(launch), rise, drift);
+        // Both components of the vector must show before gravity wins (0.5 s
+        // at -9.81: ~2.3 m up, ~4 m forward — thresholds leave a wide margin).
+        ok = ok && std::abs(seededSpeed - glm::length(launch)) < 0.05F
+            && rise > 0.3F && drift > 0.5F;
+    }
+
+    // Animation momentum: the clips' last two sampled poses are finite-
+    // differenced per body part, so every limb seeds with the velocity its
+    // bones were carrying — a mid-stride walk hands the swing over to the
+    // ragdoll (a waving arm keeps waving) instead of one uniform glide.
+    {
+        engine::PhysicsWorld walkWorld;
+        walkWorld.addStaticTerrain(terrain);
+        engine::Animator animator{*dragon};
+        animator.play(2); // Walking (clip 0 = the model's own, 1 = Idle here)
+        for (int i = 0; i < 45; ++i) {
+            animator.update(1.0F / 60.0F); // into a full stride
+        }
+
+        const glm::vec3 launch{0.0F, 0.0F, 8.0F}; // walking pace, +Z
+        engine::Ragdoll ragdoll(walkWorld, animator, modelToWorld, false, launch);
+        if (!ragdoll.valid()) {
+            engine::Log::error("testRagdoll: momentum build failed");
+            return false;
+        }
+        const glm::vec3 hipsVelocity = ragdoll.partLinearVelocity(0);
+        const glm::vec3 handVelocity = ragdoll.partLinearVelocity(11); // left hand
+        const glm::vec3 forearmSpin = ragdoll.partAngularVelocity(10); // left forearm
+        const glm::vec3 footVelocity = ragdoll.partLinearVelocity(5);  // left foot
+        const glm::vec3 thighSpin = ragdoll.partAngularVelocity(3);    // left thigh
+        const float perPartSpread = glm::length(handVelocity - hipsVelocity);
+        engine::Log::info("testRagdoll: momentum hips {:.2f}/{:.2f}/{:.2f} m/s, "
+            "hand-vs-hips spread {:.2f} m/s, forearm spin {:.2f} rad/s",
+            hipsVelocity.x, hipsVelocity.y, hipsVelocity.z, perPartSpread,
+            glm::length(forearmSpin));
+        engine::Log::info("testRagdoll: momentum foot {:.2f}/{:.2f}/{:.2f} m/s (spread {:.2f}), "
+            "thigh spin {:.2f} rad/s",
+            footVelocity.x, footVelocity.y, footVelocity.z,
+            glm::length(footVelocity - hipsVelocity), glm::length(thighSpin));
+
+        // The pelvis carries (almost exactly) the capsule's velocity; the hand
+        // carries MORE — its own swing relative to the body; the forearm spins
+        // with the elbow's bend rate. All three prove the per-part handover.
+        ok = ok && std::abs(hipsVelocity.z - launch.z) < 1.0F && perPartSpread > 0.25F
+            && glm::length(forearmSpin) > 0.25F;
+
+        // The momentum handover must not destabilize the landing: 2 s of
+        // walking-pace tumble stays finite, inside the hinge limits, and the
+        // doll comes to rest.
+        float worstStretch = 0.0F;
+        bool finite = true;
+        for (int step = 0; step < 300; ++step) {
+            walkWorld.step(1.0F / 60.0F);
+            ragdoll.update();
+            worstStretch = glm::max(worstStretch, ragdoll.maxJointStretch());
+            const glm::vec3 hips = ragdoll.hipsPosition();
+            finite = finite && std::isfinite(hips.x) && std::isfinite(hips.y) && std::isfinite(hips.z);
+            if (step == 29 || step == 89 || step == 299) {
+                engine::Log::info("testRagdoll: momentum t={} s, maxSpeed {:.2f} m/s, hips z {:.2f}",
+                    static_cast<float>(step + 1) / 60.0F, ragdoll.maxBodySpeed(), hips.z);
+            }
+        }
+        const std::vector<float> hinges = ragdoll.hingeAngles();
+        bool hingesSane = hinges.size() >= 4;
+        for (float angle : hinges) { // knee [-0.10, +2.40], elbow [-2.50, +0.10]
+            hingesSane = hingesSane && angle > -2.55F && angle < 2.65F;
+        }
+        const float restSpeed = ragdoll.maxBodySpeed();
+        engine::Log::info("testRagdoll: momentum landing stretch worst={:.4f}, "
+            "restSpeed {:.2f} m/s, finite={}",
+            worstStretch, restSpeed, finite);
+        ok = ok && finite && hingesSane && worstStretch < 0.25F && restSpeed < 1.0F;
     }
     return ok;
 }
