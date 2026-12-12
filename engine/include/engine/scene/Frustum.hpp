@@ -66,40 +66,23 @@ struct Frustum {
     }
 };
 
-// Abstract culling volume (ported from the 2017 BoundingVolume).
-struct BoundingVolume {
-    virtual ~BoundingVolume() = default;
-    [[nodiscard]] virtual bool isOnOrForwardPlane(const Plane& plane) const = 0;
-    [[nodiscard]] virtual bool isOnFrustum(const Frustum& frustum, const glm::mat4& modelMatrix) const = 0;
-};
+// Sphere test, ported from the 2017 BoundingVolume. Free function on purpose:
+// culling volumes are plain values in the ECS (engine::BoundingSphere), so no
+// virtual dispatch and no ownership are needed to test one.
+[[nodiscard]] inline bool isSphereOnFrustum(
+    const Frustum& frustum, const glm::vec3& center, float radius, const glm::mat4& modelMatrix)
+{
+    const glm::vec3 scaledCenter = modelMatrix * glm::vec4{center, 1.0F};
+    const float maxScale = std::max({glm::length(glm::vec3{modelMatrix[0]}),
+        glm::length(glm::vec3{modelMatrix[1]}), glm::length(glm::vec3{modelMatrix[2]})});
+    const float scaledRadius = radius * maxScale;
 
-// Bounding sphere (center/radius, scaled by the model matrix).
-struct SphereBV final : BoundingVolume {
-    glm::vec3 center{0.0F};
-    float radius = 0.0F;
-
-    SphereBV() = default;
-    SphereBV(const glm::vec3& inCenter, float inRadius)
-        : center(inCenter)
-        , radius(inRadius)
-    {
-    }
-
-    [[nodiscard]] bool isOnOrForwardPlane(const Plane& plane) const final
-    {
-        return plane.signedDistance(center) > -radius;
-    }
-
-    [[nodiscard]] bool isOnFrustum(const Frustum& frustum, const glm::mat4& modelMatrix) const final
-    {
-        const glm::vec3 scaledCenter = modelMatrix * glm::vec4{center, 1.0F};
-        const float maxScale = std::max({glm::length(glm::vec3{modelMatrix[0]}),
-            glm::length(glm::vec3{modelMatrix[1]}), glm::length(glm::vec3{modelMatrix[2]})});
-        const SphereBV scaled{scaledCenter, radius * maxScale};
-        return scaled.isOnOrForwardPlane(frustum.leftFace) && scaled.isOnOrForwardPlane(frustum.rightFace)
-            && scaled.isOnOrForwardPlane(frustum.topFace) && scaled.isOnOrForwardPlane(frustum.bottomFace)
-            && scaled.isOnOrForwardPlane(frustum.nearFace) && scaled.isOnOrForwardPlane(frustum.farFace);
-    }
-};
+    const auto onOrForwardPlane = [&scaledCenter, scaledRadius](const Plane& plane) {
+        return plane.signedDistance(scaledCenter) > -scaledRadius;
+    };
+    return onOrForwardPlane(frustum.leftFace) && onOrForwardPlane(frustum.rightFace)
+        && onOrForwardPlane(frustum.topFace) && onOrForwardPlane(frustum.bottomFace)
+        && onOrForwardPlane(frustum.nearFace) && onOrForwardPlane(frustum.farFace);
+}
 
 } // namespace engine

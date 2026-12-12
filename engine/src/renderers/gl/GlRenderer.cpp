@@ -330,9 +330,6 @@ void GlRenderer::drawInstanced(uint32_t mesh, std::span<const glm::mat4> instanc
     if (mesh == 0 || instances.empty()) {
         return;
     }
-    const size_t count = std::min(instances.size(), static_cast<size_t>(maxInstances));
-    glNamedBufferSubData(m_instancesUbo, 0, static_cast<GLsizeiptr>(count * sizeof(glm::mat4)),
-        instances.data());
     uploadModelMatrix(glm::mat4{1.0F});
 
     if (m_inShadowPass) {
@@ -342,7 +339,17 @@ void GlRenderer::drawInstanced(uint32_t mesh, std::span<const glm::mat4> instanc
         m_programs.simple.setVec3("uColor", color);
         glBindTextureUnit(8, m_shadowDepthTexture);
     }
-    m_meshes[mesh - 1].drawInstanced(static_cast<unsigned int>(count));
+
+    // The instance UBO holds maxInstances matrices. Larger batches are split
+    // into chunks instead of being silently clipped — the prop pile grows
+    // without bound as the player keeps spawning.
+    constexpr size_t chunk = static_cast<size_t>(maxInstances);
+    for (size_t offset = 0; offset < instances.size(); offset += chunk) {
+        const size_t count = std::min(chunk, instances.size() - offset);
+        glNamedBufferSubData(m_instancesUbo, 0, static_cast<GLsizeiptr>(count * sizeof(glm::mat4)),
+            instances.data() + offset);
+        m_meshes[mesh - 1].drawInstanced(static_cast<unsigned int>(count));
+    }
 }
 
 // Debug overlays: x-ray collider solids over the lit scene. Same instancing
@@ -354,9 +361,6 @@ void GlRenderer::drawColliders(uint32_t mesh, std::span<const glm::mat4> instanc
     if (mesh == 0 || instances.empty() || m_inShadowPass) {
         return;
     }
-    const size_t count = std::min(instances.size(), static_cast<size_t>(maxInstances));
-    glNamedBufferSubData(m_instancesUbo, 0, static_cast<GLsizeiptr>(count * sizeof(glm::mat4)),
-        instances.data());
     uploadModelMatrix(glm::mat4{1.0F});
 
     m_programs.debugSolid.use();
@@ -366,7 +370,13 @@ void GlRenderer::drawColliders(uint32_t mesh, std::span<const glm::mat4> instanc
     glDisable(GL_DEPTH_TEST); // x-ray: visible through the visuals
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    m_meshes[mesh - 1].drawInstanced(static_cast<unsigned int>(count));
+    constexpr size_t chunk = static_cast<size_t>(maxInstances);
+    for (size_t offset = 0; offset < instances.size(); offset += chunk) {
+        const size_t count = std::min(chunk, instances.size() - offset);
+        glNamedBufferSubData(m_instancesUbo, 0, static_cast<GLsizeiptr>(count * sizeof(glm::mat4)),
+            instances.data() + offset);
+        m_meshes[mesh - 1].drawInstanced(static_cast<unsigned int>(count));
+    }
     glDisable(GL_BLEND);
     glEnable(GL_DEPTH_TEST);
 }

@@ -9,6 +9,7 @@
 #include <utility>
 
 #include <assimp/Importer.hpp>
+#include <assimp/config.h>
 #include <assimp/material.h>
 #include <assimp/postprocess.h>
 #include <assimp/scene.h>
@@ -87,6 +88,15 @@ std::expected<Model, AssetError> Model::loadFromFile(std::string_view path)
     }
 
     Assimp::Importer importer;
+    // COLLADA declares its unit in <unit meter="..."> (the Maya rigs here use
+    // 0.01). By default assimp bakes that into a scale on the root node, which
+    // splits the scene in two spaces: node transforms come out in meters while
+    // vertices, skin offset matrices and animation channels stay in the file's
+    // centimeters. Every consumer then needs an S(100) fudge to glue the two
+    // back together. Ignoring the unit keeps the whole scene in one space —
+    // the rig's own centimeters — so palette = global * inverseBind directly.
+    // (Draw-time modelToWorld already carries whatever scale the caller wants.)
+    importer.SetPropertyBool(AI_CONFIG_IMPORT_COLLADA_IGNORE_UNIT_SIZE, true);
     // Flag set mirrors the working 2017 loader: notably WITHOUT
     // JoinIdenticalVertices/LimitBoneWeights — with those, assimp 6.0.6 breaks
     // COLLADA weight->vertex references and limbs turn into rubber.
@@ -121,8 +131,11 @@ std::expected<void, AssetError> Model::loadAnimations(std::string_view path)
         return std::unexpected(AssetError{AssetError::Kind::FileNotFound, fileNotFoundMessage(path)});
     }
 
-    // Animation-only read: no geometry post-processing is needed here.
+    // Animation-only read: no geometry post-processing is needed here. The
+    // unit-size flag must match loadFromFile — channels and node transforms
+    // are only interchangeable when both reads agree on the space.
     Assimp::Importer importer;
+    importer.SetPropertyBool(AI_CONFIG_IMPORT_COLLADA_IGNORE_UNIT_SIZE, true);
     const aiScene* scene = importer.ReadFile(std::string{path}, 0);
     if (scene == nullptr) {
         return std::unexpected(AssetError{AssetError::Kind::ParseFailed,

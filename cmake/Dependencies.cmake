@@ -87,6 +87,17 @@ FetchContent_Declare(bullet3
 )
 FetchContent_MakeAvailable(bullet3)
 
+# --- EnTT: ECS (registry, component pools, views) --------------------------------
+# Header-only. Pinned to the 3.x line: v4 renames/extents the API and the engine
+# code here is written against 3.x (registry/ctx/view/on_construct semantics).
+set(ENTT_BUILD_TESTING OFF CACHE BOOL "" FORCE)
+set(ENTT_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(entt
+    GIT_REPOSITORY https://github.com/skypjack/entt.git
+    GIT_TAG        v3.16.0
+)
+FetchContent_MakeAvailable(entt)
+
 # --- Assimp: model/animation import ---------------------------------------------
 # Static build, importer only (no exporters), no tools/tests.
 set(ASSIMP_BUILD_TESTS OFF CACHE BOOL "" FORCE)

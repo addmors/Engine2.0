@@ -79,12 +79,14 @@ bool FootGrounding::attach(const engine::Animator& animator, const engine::Model
     // updateFoot: a node's origin IS its joint in this rig, so the hip->knee
     // and knee->ankle distances are the bone lengths and pose-independent —
     // measured once here on whatever pose the animator holds at attach time.
+    // The globals are in the rig's node space (centimeters); `scale` is the
+    // avatar's draw scale, the same factor modelToWorld carries.
     for (Foot* foot : {&m_left, &m_right}) {
         const engine::TwoBoneIk::Chain chain = foot->ik.chain();
         const glm::vec3 root{animator.nodeGlobalTransform(chain.root)[3]};
         const glm::vec3 mid{animator.nodeGlobalTransform(chain.mid)[3]};
         const glm::vec3 end{animator.nodeGlobalTransform(chain.end)[3]};
-        foot->span = glm::length(mid - root) + glm::length(end - mid);
+        foot->span = (glm::length(mid - root) + glm::length(end - mid)) * scale;
     }
     engine::Log::info("footGrounding: leg spans {:.3f} / {:.3f} m",
         m_left.span, m_right.span);
@@ -158,9 +160,9 @@ void FootGrounding::updateFoot(engine::Animator& animator, const glm::mat4& mode
     engine::PhysicsWorld* physics, const float deltaSeconds, Foot& foot, float& weightOut,
     bool& plantedOut, glm::vec3& plantOut)
 {
-    // Animated ankle, world meters (the same g_m -> world conversion the
-    // solver and ArmReach use).
-    const glm::mat4 g2w = engine::TwoBoneIk::gMToWorldMatrix(modelToWorld);
+    // Animated ankle, world meters (node space * modelToWorld — the same
+    // conversion the solver and ArmReach use).
+    const glm::mat4& g2w = modelToWorld;
     const int end = foot.ik.chain().end;
     const glm::vec3 ankle = glm::vec3{g2w * animator.nodeGlobalTransform(end)[3]};
 
@@ -235,11 +237,11 @@ void FootGrounding::updateFoot(engine::Animator& animator, const glm::mat4& mode
     glm::vec3 ankleTarget = sensed ? clamp.position : ankle;
     if (sensed && clamp.hitNormal.y > m_tuning.minNormalY) {
         const glm::mat3 toWorld = orthonormalized(modelToWorld);
-        // quat_cast needs a PURE rotation: the node globals sit under
-        // assimp's 0.01 unit wrap (composePalette's S(100) compensation), so
-        // quat_cast on the raw basis yields a non-unit quaternion whose
-        // mat3_cast re-magnifies by |q|^2 — bake nothing, orthonormalize
-        // first (exact for the uniform wrap; same trick as modelToWorld).
+        // quat_cast needs a PURE rotation: the node globals carry the rig's
+        // uniform scale (the Maya root's 100), so quat_cast on the raw basis
+        // yields a non-unit quaternion whose mat3_cast re-magnifies by |q|^2 —
+        // bake nothing, orthonormalize first (exact for the uniform scale;
+        // same trick as modelToWorld).
         const glm::quat gEndRotation
             = glm::quat_cast(orthonormalized(animator.nodeGlobalTransform(end)));
         const glm::vec3 soleDirGm = glm::normalize(gEndRotation * foot.soleDirLocal);

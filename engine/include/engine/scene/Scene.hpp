@@ -1,0 +1,55 @@
+#pragma once
+
+#include <entt/entt.hpp>
+
+#include <optional>
+#include <string>
+
+#include "engine/physics/PhysicsWorld.hpp"
+#include "engine/scene/Components.hpp"
+
+namespace engine {
+
+// The world: one entt::registry plus the subsystems that outlive individual
+// frames. Systems take a Scene& and never own state of their own beyond what
+// they cache in components.
+//
+// Destruction order is deliberate: m_physics is declared FIRST, so it is
+// destroyed LAST (members die in reverse declaration order). Pool entities
+// holding Bodies/constraints are therefore torn down while the Bullet world
+// is still alive.
+class Scene final {
+public:
+    Scene();
+    ~Scene();
+
+    Scene(const Scene&) = delete;
+    Scene& operator=(const Scene&) = delete;
+
+    [[nodiscard]] entt::registry& registry() noexcept { return m_registry; }
+    [[nodiscard]] const entt::registry& registry() const noexcept { return m_registry; }
+
+    // Lazily constructs the Bullet world; nothing is simulated until a system
+    // calls step().
+    PhysicsWorld& ensurePhysics();
+
+    [[nodiscard]] PhysicsWorld* physics() noexcept { return m_physics ? &*m_physics : nullptr; }
+    [[nodiscard]] const PhysicsWorld* physics() const noexcept { return m_physics ? &*m_physics : nullptr; }
+
+    // Creates an entity, optionally tagging it with a Name.
+    entt::entity createEntity(std::string name = {});
+
+    // Canonical removal path: unlinks the hierarchy, destroys the Bullet body
+    // (ownership stays with PhysicsWorld), then destroys the entity.
+    void destroyEntity(entt::entity entity);
+
+private:
+    // on_destroy hooks. Signatures are fixed by EnTT's sink (registry, entity).
+    void releaseBody(entt::registry& registry, entt::entity entity);
+    void unlinkFromParent(entt::registry& registry, entt::entity entity);
+
+    std::optional<PhysicsWorld> m_physics;
+    entt::registry m_registry;
+};
+
+} // namespace engine

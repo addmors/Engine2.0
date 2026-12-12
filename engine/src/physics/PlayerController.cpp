@@ -11,7 +11,7 @@
 #include "engine/core/Input.hpp"
 #include "engine/core/Log.hpp"
 #include "engine/physics/PhysicsWorld.hpp"
-#include "engine/scene/Entity.hpp" // Aabb + generateAabb (fallback fit)
+#include "engine/scene/Aabb.hpp" // generateAabb (fallback fit)
 
 namespace engine {
 namespace {

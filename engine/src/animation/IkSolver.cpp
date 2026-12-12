@@ -35,7 +35,7 @@ glm::quat rotationBetween(const glm::vec3& from, const glm::vec3& to)
     return glm::normalize(glm::quat{1.0F + d, glm::cross(from, to)});
 }
 
-// Rotates the matrix `m` around the g_m-space `pivot` by `rotation`:
+// Rotates the matrix `m` around the node-space `pivot` by `rotation`:
 // T(pivot) * R * T(-pivot) * m. Pivoting on a bone node's own origin (= its
 // joint) is what makes a limb segment hinge in place instead of orbiting the
 // model root.
@@ -57,14 +57,6 @@ bool TwoBoneIk::attach(const Animator& animator, std::string_view rootBone,
     m_chain.mid = animator.nodeIndexForBone(midBone);
     m_chain.end = animator.nodeIndexForBone(endBone);
     return attached();
-}
-
-glm::mat4 TwoBoneIk::gMToWorldMatrix(const glm::mat4& modelToWorld)
-{
-    // Same S(100) compensation as composePalette/Ragdoll (the rig's node
-    // globals sit under assimp's 0.01 unit wrap).
-    static const glm::mat4 toCentimeters = glm::scale(glm::mat4{1.0F}, glm::vec3{100.0F});
-    return modelToWorld * toCentimeters;
 }
 
 void TwoBoneIk::solve(const Animator& animator, const glm::mat4& modelToWorld,
@@ -91,9 +83,8 @@ void TwoBoneIk::solve(const Animator& animator, const glm::mat4& modelToWorld,
         return; // degenerate rig data — keep the animated pose
     }
 
-    // World -> g_m (uniform scales only; see the class comment).
-    const glm::mat4 back
-        = glm::scale(glm::mat4{1.0F}, glm::vec3{0.01F}) * glm::inverse(modelToWorld);
+    // World -> node space (uniform scales only; see the class comment).
+    const glm::mat4 back = glm::inverse(modelToWorld);
     const glm::vec3 target = glm::vec3{back * glm::vec4{targetWorld, 1.0F}};
 
     // Reach clamp: never longer than the limb. The standard two-bone result
@@ -143,17 +134,17 @@ void TwoBoneIk::solve(const Animator& animator, const glm::mat4& modelToWorld,
     gEndNew[3] = glm::vec4{wristGoal, 1.0F};
     if (endWorldRotation) {
         // Foot roll: the end node's new local rotation realizes the caller's
-        // g_m-space world orientation relative to the SOLVED mid frame
-        // (child world = parent world * child local). The globals sit under
-        // assimp's 0.01 unit wrap (composePalette compensates it), so the raw
-        // 3x3 of gMidNew is a SCALED rotation: inverting it or quat_cast-ing
-        // it directly bakes wrap factors into the result, and the end node's
-        // local scale comes out off by ~wrap — the joint stays put while the
-        // skinned foot inflates. Work in pure rotations: strip the uniform
-        // wrap by column normalization, take the node's own scale from its
-        // authored LOCAL matrix (world column lengths are the wrap, not the
-        // node scale), then carry the wrap back by composing the new world
-        // basis from the mid's RAW basis — inverse(gMidNew) below cancels it
+        // node-space world orientation relative to the SOLVED mid frame
+        // (child world = parent world * child local). The rig's globals carry
+        // a uniform scale (the Maya root's 100), so the raw 3x3 of gMidNew is
+        // a SCALED rotation: inverting it or quat_cast-ing it directly bakes
+        // that factor into the result, and the end node's local scale comes
+        // out off by the rig scale — the joint stays put while the skinned
+        // foot inflates. Work in pure rotations: strip the uniform scale by
+        // column normalization, take the node's own scale from its authored
+        // LOCAL matrix (world column lengths are the rig scale, not the node
+        // scale), then carry the factor back by composing the new world basis
+        // from the mid's RAW basis — inverse(gMidNew) below cancels it
         // exactly: local = R_mid^-1 * R_target * ownScale.
         const glm::mat4 localEndOld = glm::inverse(gMid) * gEnd; // authored T*R*S
         const glm::mat3 ownBasis{localEndOld};

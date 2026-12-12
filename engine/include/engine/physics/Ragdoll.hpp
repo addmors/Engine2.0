@@ -28,21 +28,21 @@ class PhysicsWorld;
 // same GPU skinning that played the clips now plays the physics. Dropping
 // the object detaches everything again and clip animation takes over.
 //
-// Coordinate mapping (mirrors Animator::composePalette): the flat node tree
-// lives in assimp's unit-wrapped space (g_m); the palette applies S(100) to
-// reach the rig's centimeter vertex space; `modelToWorld` is the drawSkinned
-// matrix converting centimeters into world meters. Therefore
-//   world bone global = modelToWorld * S(100) * g_m(bone)
-//   g_m(bone) back    = S(0.01) * inverse(modelToWorld) * world bone global
+// Coordinate mapping (mirrors Animator::composePose): the flat node tree, the
+// skinning palette and the vertices all live in one space — the rig's own
+// node space, in which `modelToWorld` (the matrix drawSkinned uses) converts
+// into world meters. Therefore
+//   world bone global = modelToWorld * g(bone)
+//   g(bone) back      = inverse(modelToWorld) * world bone global
 // Per frame the bone's world global is recovered as
 //   W = B_now * B_seed^-1 * W_seed   (rigid delta of the capsule transform)
-// and the driven node's local TRS = inverse(parent g_m) * g_m. The parent
+// and the driven node's local TRS = inverse(parent g) * g. The parent
 // global resolves to the parent part's current global, or — through nodes the
 // ragdoll does not simulate (neck, shoulders) — to a driven ancestor's
 // current global composed with its frozen snapshot offset, or to the frozen
 // snapshot global (the root chain above the hips). The identity
-// g_m = S(0.01) * inv(M2W) * B_now * inv(B_seed) * M2W * S(100) * g_m_seed is
-// exact, so the seed pose round-trips without drift or activation pop.
+// g = inv(M2W) * B_now * inv(B_seed) * M2W * g_seed is exact, so the seed pose
+// round-trips without drift or activation pop.
 //
 // The object must not outlive its PhysicsWorld or Animator (main owns both
 // longer). Bodies/constraints attach directly through PhysicsWorld::world();
@@ -140,7 +140,7 @@ private:
         glm::vec3 dirSeed{0.0F, 1.0F, 0.0F}; // segment direction, world
         glm::vec3 startJoint{0.0F};          // pivot where joints attach, world
 
-        glm::mat4 g_mCurrent{1.0F}; // per-frame back-converted node global
+        glm::mat4 nodeCurrent{1.0F}; // per-frame back-converted node global
 
         // Owned Bullet objects; detached from the world in ~Ragdoll.
         std::unique_ptr<btCapsuleShape> shape;
@@ -216,7 +216,7 @@ private:
     std::vector<Animator::Trs> m_seedLocals;
     std::vector<glm::mat4> m_snapshotGlobals;
 
-    glm::mat4 m_backRoot{1.0F}; // S(0.01) * inverse(modelToWorld)
+    glm::mat4 m_backRoot{1.0F}; // inverse(modelToWorld)
     // Momentum the player capsule carried at activation, stamped on every
     // body at seed time (walking/jumping inertia).
     glm::vec3 m_inheritedVelocity{0.0F};

@@ -13,6 +13,8 @@ add_library(engine STATIC
     src/scene/Terrain.cpp
     src/scene/TerrainMesh.cpp
     src/scene/Primitives.cpp
+    src/scene/Scene.cpp
+    src/scene/TransformSystem.cpp
     src/physics/PhysicsWorld.cpp
     src/physics/PlayerController.cpp
     src/physics/Ragdoll.cpp
@@ -37,6 +39,7 @@ target_link_libraries(engine PUBLIC
     spdlog::spdlog
     glm::glm
     stb
+    EnTT::EnTT
 )
 
 # assimp headers are not exposed in engine's public interface -> PRIVATE.

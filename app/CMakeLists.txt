@@ -7,7 +7,11 @@ add_executable(candy
     src/Game.cpp
     src/SelfTest.cpp
     src/UiPanels.cpp
+    src/systems/AvatarSystem.cpp
+    src/systems/PropSystem.cpp
 )
+
+target_include_directories(candy PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 
 target_link_libraries(candy PRIVATE
     engine

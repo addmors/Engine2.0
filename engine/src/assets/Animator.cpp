@@ -108,22 +108,7 @@ Animator::Animator(const Model& model)
     for (size_t i = 0; i < m_nodes.size(); ++i) {
         m_currentPose.nodeTransforms[i] = m_nodes[i].staticTransform;
     }
-
-    // Selfcheck: with every node at its static (bind) transform, the palette
-    // must come out close to identity — otherwise the offset-matrix space
-    // disagrees with the node hierarchy.
-    Pose bindPose;
-    bindPose.nodeTransforms.resize(m_nodes.size());
-    for (size_t i = 0; i < m_nodes.size(); ++i) {
-        bindPose.nodeTransforms[i] = m_nodes[i].staticTransform;
-    }
-    composePalette(bindPose);
-
-    // NOTE: assimp offset matrices are kept as-is — they are consistent with
-    // the vertex space (both in the skin's original units), which the
-    // VERDICT probe confirmed. Only the node hierarchy got the unit scale,
-    // and that is compensated inside composePalette().
-    composePalette(bindPose); // informational re-run
+    composePalette(m_currentPose); // globals + palette for the bind pose
 }
 
 void Animator::flattenTree()
@@ -300,27 +285,28 @@ void Animator::blendPoses(const Pose& from, const Pose& to, float blendFactor, P
 
 void Animator::composePalette(const Pose& pose)
 {
-    // COLLADA unit-scale compensation (assimp 6.0.6). Assimp wraps the node
-    // hierarchy in a root scale(0.01) node: g_m = S(0.01) * g_legacy, where
-    // g_legacy is the global pose in the rig's native centimeter space — the
-    // same space the vertices and the skin's offset matrices live in (Maya
-    // COLLADA rigs carry a 100-scale root, so offsets contain 0.01 factors in
-    // their linear part). Undo the wrap entirely:
-    // palette = g_legacy * offset = S(100) * g_m * offset.
-    // NOTE: no right-hand S(0.01) — that would leave a 0.01 factor inside the
-    // offset's linear part and collapse the whole model to a speck.
-    static const glm::mat4 toCentimeters = glm::scale(glm::mat4{1.0F}, glm::vec3{100.0F});
+    composePose(pose, m_globals, m_palette);
+}
 
-    m_globals.resize(m_nodes.size(), glm::mat4{1.0F});
+void Animator::composePose(const Pose& pose, std::vector<glm::mat4>& globals,
+    std::vector<glm::mat4>& palette) const
+{
+    // Single space for the whole rig: the loader keeps the scene in the file's
+    // own units (no assimp unit wrap — see Model::loadFromFile), so the node
+    // hierarchy, the vertices and the skin offset matrices all live in the
+    // same centimeters and the palette is simply global * inverseBind.
+    globals.resize(m_nodes.size(), glm::mat4{1.0F});
+    palette.resize(static_cast<size_t>(m_model.boneCount()), glm::mat4{1.0F});
+
     for (size_t i = 0; i < m_nodes.size(); ++i) {
         const FlatNode& node = m_nodes[i];
-        const glm::mat4 parent = node.parentIndex >= 0 ? m_globals[static_cast<size_t>(node.parentIndex)]
+        const glm::mat4 parent = node.parentIndex >= 0 ? globals[static_cast<size_t>(node.parentIndex)]
                                                        : glm::mat4{1.0F};
-        m_globals[i] = parent * composeTrs(pose.nodeTransforms[i]);
+        globals[i] = parent * composeTrs(pose.nodeTransforms[i]);
 
         if (node.boneId >= 0) {
-            m_palette[static_cast<size_t>(node.boneId)]
-                = toCentimeters * m_globals[i] * m_inverseBind[static_cast<size_t>(node.boneId)];
+            palette[static_cast<size_t>(node.boneId)]
+                = globals[i] * m_inverseBind[static_cast<size_t>(node.boneId)];
         }
     }
 }
@@ -338,30 +324,18 @@ float Animator::clipLowestPoint(size_t clipIndex, int samples) const
     buildChannelMap(clipIndex);
     const std::vector<int>& channels = m_channelMaps[clipIndex];
 
-    // Scratch pose/palette — same composition as composePalette (including the
-    // COLLADA unit-scale compensation) so the CPU skinning matches the GPU.
-    static const glm::mat4 toCentimeters = glm::scale(glm::mat4{1.0F}, glm::vec3{100.0F});
+    // Scratch pose/palette — same composition as composePalette (shared
+    // helper) so the CPU skinning matches the GPU.
     Pose pose;
     pose.nodeTransforms.resize(m_nodes.size());
-    std::vector<glm::mat4> globals(m_nodes.size(), glm::mat4{1.0F});
-    std::vector<glm::mat4> palette(static_cast<size_t>(m_model.boneCount()), glm::mat4{1.0F});
+    std::vector<glm::mat4> globals;
+    std::vector<glm::mat4> palette;
 
     const float seconds = clip.duration / (clip.ticksPerSecond > 0.0F ? clip.ticksPerSecond : 25.0F);
     float lowest = std::numeric_limits<float>::max();
     for (int s = 0; s < samples; ++s) {
         samplePose(clip, channels, seconds * static_cast<float>(s) / static_cast<float>(samples), pose);
-
-        for (size_t i = 0; i < m_nodes.size(); ++i) {
-            const FlatNode& node = m_nodes[i];
-            const glm::mat4 parent = node.parentIndex >= 0
-                ? globals[static_cast<size_t>(node.parentIndex)]
-                : glm::mat4{1.0F};
-            globals[i] = parent * composeTrs(pose.nodeTransforms[i]);
-            if (node.boneId >= 0) {
-                palette[static_cast<size_t>(node.boneId)]
-                    = toCentimeters * globals[i] * m_inverseBind[static_cast<size_t>(node.boneId)];
-            }
-        }
+        composePose(pose, globals, palette);
 
         // CPU skinning, formula identical to skinned.vert (weight-summed
         // palette matrix applied to the bind-pose position).

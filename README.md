@@ -36,12 +36,33 @@ cmake --build --preset release
 
 ```
 engine/   движок: core (лог/время), platform (окно/ввод), ui (ImGui),
-          rhi/ + renderers/{gl,vk} (появятся в M2/M3), assets, scene, physics
+          rhi/ + renderers/{gl,vk} (появятся в M2/M3), assets, scene (ECS: Scene,
+          компоненты, системы), physics
 app/      исполняемый файл «candy» — сцена в духе старого проекта
+          (components/ — игровые компоненты, systems/ — игровые системы)
 shaders/  общие GLSL (для Vulkan компилируются в SPIR-V через glslc)
 assets/   ресурсы (модели, текстуры, heightmaps из Engine1.0)
 cmake/    вспомогательные cmake-модули (warnings, dependencies, shaders)
 ```
+
+## Мир сцены
+
+Мир — это `engine::Scene` над `entt::registry`. Сущности — обычные id, состояние
+разложено по компонентам (`engine/scene/Components.hpp`):
+
+- **иерархия**: `Transform` (локальная) + `WorldTransform` + `Hierarchy`
+  (интрузивный список детей), обход — `updateWorldTransforms()`;
+- **рендер**: `MeshRenderer` (инстансинг по общему мешу), `SkinnedMeshRenderer`,
+  `TerrainRenderer`, `BoundingSphere` (фрустум-куллинг);
+- **физика**: `RigidBody` (тело принадлежит `PhysicsWorld`, компонент лишь
+  ссылается; удаление сущности освобождает тело через хук `on_destroy`);
+- **подсистемы**: `AnimatorC`, `PlayerControllerC`, `RagdollC` — за
+  `unique_ptr`, потому что держат обратные ссылки и Bullet-объекты, а хранилища
+  EnTT перемещают значения. Наличие `RagdollC` и есть режим рэгдолла —
+  переключение это `emplace`/`remove`, побочные эффекты живут в хуках.
+
+Синглтоны сцены (`PhysicsWorld`, `RenderAssets`, `DebugSettings`) лежат в
+`registry.ctx()`.
 
 ## Вехи
 

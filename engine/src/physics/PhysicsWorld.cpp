@@ -1,5 +1,7 @@
 #include "engine/physics/PhysicsWorld.hpp"
 
+#include <algorithm>
+
 #include <BulletCollision/CollisionShapes/btBoxShape.h>
 #include <BulletCollision/CollisionShapes/btCylinderShape.h>
 #include <BulletCollision/CollisionShapes/btHeightfieldTerrainShape.h>
@@ -223,6 +225,33 @@ btRigidBody* PhysicsWorld::spawnBody(const PhysicsBodyDesc& desc)
     m_motionStates.push_back(std::move(motionState));
     m_bodies.push_back(std::move(body));
     return raw;
+}
+
+bool PhysicsWorld::destroyBody(btRigidBody* body)
+{
+    if (body == nullptr) {
+        return false;
+    }
+    const auto it = std::find_if(m_bodies.begin(), m_bodies.end(),
+        [body](const std::unique_ptr<btRigidBody>& owned) { return owned.get() == body; });
+    if (it == m_bodies.end()) {
+        return false; // not ours (ragdoll parts attach themselves)
+    }
+
+    m_world->removeRigidBody(body);
+    // Resolve the companions BEFORE the body dies: after removal from the
+    // dynamics world the body is still alive but we are about to free it.
+    const auto eraseOwned = [](auto& vec, auto* ptr) {
+        const auto found = std::find_if(vec.begin(), vec.end(),
+            [ptr](const auto& owned) { return owned.get() == ptr; });
+        if (found != vec.end()) {
+            vec.erase(found);
+        }
+    };
+    eraseOwned(m_shapes, body->getCollisionShape());
+    eraseOwned(m_motionStates, body->getMotionState());
+    m_bodies.erase(it); // destroys the body itself, last
+    return true;
 }
 
 void PhysicsWorld::step(float deltaSeconds)

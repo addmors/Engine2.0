@@ -48,6 +48,14 @@ public:
     // Spawns a dynamic body; ownership stays with the world.
     [[nodiscard]] btRigidBody* spawnBody(const PhysicsBodyDesc& desc);
 
+    // Removes a body spawned by spawnBody(): detaches it from the dynamics
+    // world and frees its body, motion state and collision shape (the three
+    // vectors keep them alive independently of each other, so they are found
+    // by pointer identity rather than by index). Returns false for null or
+    // for bodies the world does not own — the ragdoll's parts, for instance,
+    // which it attaches and detaches itself.
+    bool destroyBody(btRigidBody* body);
+
     // Advances the simulation with a fixed substep of 1/120 s.
     void step(float deltaSeconds);
 

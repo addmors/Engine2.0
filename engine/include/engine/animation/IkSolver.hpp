@@ -16,13 +16,13 @@ namespace engine {
 // no part in the solve — it only feeds clamped targets (see
 // PhysicsWorld::clampSphereTarget): "Bullet as a sensor, math as solver".
 //
-// Space conventions (the cm trap, same mapping as Ragdoll.hpp): node globals
-// live in the assimp unit-wrapped palette space g_m, and
-//   world = modelToWorld * S(100) * g_m
-//   g_m   = S(0.01) * inverse(modelToWorld) * world
-// The solver converts the world target into g_m once and works there — the
-// mapping is uniform scale + rigid, so angles and length ratios survive the
-// round trip and the local TRS back-conversion stays exact.
+// Space conventions (same mapping as Ragdoll.hpp): node globals live in the
+// rig's own node space — the same space as the palette and the vertices — so
+//   world = modelToWorld * g
+//   g     = inverse(modelToWorld) * world
+// The solver converts the world target into that space once and works there —
+// the mapping is uniform scale + rigid, so angles and length ratios survive
+// the round trip and the local TRS back-conversion stays exact.
 class TwoBoneIk final {
 public:
     // Node indices of the limb: shoulder ("root"), elbow ("mid"), wrist
@@ -41,11 +41,6 @@ public:
     [[nodiscard]] bool attached() const { return m_chain.root >= 0 && m_chain.mid >= 0 && m_chain.end >= 0; }
     [[nodiscard]] const Chain& chain() const { return m_chain; }
 
-    // Node-palette (g_m) space -> world: world = modelToWorld * S(100) * g_m.
-    // Exposed so callers build reach targets from the same conversion the
-    // solver uses (no second opinion about units).
-    [[nodiscard]] static glm::mat4 gMToWorldMatrix(const glm::mat4& modelToWorld);
-
     // Solves the chain toward `targetWorld` (world space, ALREADY clamped by
     // the caller) and blends the three chain nodes' new local TRS into
     // `outPose` (a snapshotPose() copy, index-aligned with the flat nodes) by
@@ -55,7 +50,7 @@ public:
     // two-bone clamp). Reads the animator's CURRENT globals (update() must
     // have run this frame): solve one chain per frame against one snapshot.
     //
-    // `endWorldRotation` (optional, g_m space): when set, the END node is
+    // `endWorldRotation` (optional, node space): when set, the END node is
     // oriented to it instead of keeping its animated rotation — the foot's
     // slope roll (FootGrounding plants the ankle on a hillside and the sole
     // plane must follow the contact normal). Blended by the same weight;

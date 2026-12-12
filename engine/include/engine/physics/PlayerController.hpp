@@ -85,6 +85,10 @@ public:
     // the action (same registration as the constructor).
     void setEnabled(bool enabled);
 
+    // Whether the character action is currently stepping the capsule. Read by
+    // the ragdoll toggle test (activation parks the controller).
+    [[nodiscard]] bool enabled() const { return m_enabled; }
+
     // World-space velocity from the last update(): the horizontal walk
     // component (move * walkSpeed) plus the controller's vertical state
     // (0 on ground, jump rise, fall). The ragdoll activation reads it to

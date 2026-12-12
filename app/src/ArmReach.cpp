@@ -58,7 +58,7 @@ void ArmReach::update(engine::Animator& animator, const glm::mat4& modelToWorld,
     // Desired reach: straight out from the shoulder along the view axis (the
     // avatar faces renderedYaw + 180, which is the camera's forward
     // direction).
-    const glm::mat4 g2w = engine::TwoBoneIk::gMToWorldMatrix(modelToWorld);
+    const glm::mat4& g2w = modelToWorld;
     const glm::vec3 shoulderWorld
         = glm::vec3{g2w * animator.nodeGlobalTransform(m_ik.chain().root)[3]};
     glm::vec3 forward = camera.forward();

@@ -24,15 +24,20 @@
 #include <engine/physics/Ragdoll.hpp>
 #include <engine/renderers/gl/GlRenderer.hpp>
 #include <engine/scene/Camera.hpp>
-#include <engine/scene/Entity.hpp> // Aabb + generateAabb
+#include <engine/scene/Aabb.hpp> // generateAabb
 #include <engine/scene/Frustum.hpp>
 #include <engine/scene/Primitives.hpp>
+#include <engine/scene/Scene.hpp>
+#include <engine/scene/systems/TransformSystem.hpp>
 #include <engine/scene/Terrain.hpp>
 #include <engine/scene/TerrainMesh.hpp>
 
+#include "components/AvatarComponents.hpp"
 #include "FootGrounding.hpp"
 #include "SelfTest.hpp"
 #include "ShapeVisuals.hpp"
+#include "systems/AvatarSystem.hpp"
+#include "systems/DebugSettings.hpp"
 
 namespace selftest {
 
@@ -43,13 +48,14 @@ bool testFootIk();
 bool testPhysics();
 bool testPlayer();
 bool testSceneGraph();
+bool testAvatarEcs();
 bool testRagdoll();
 
 // Headless suites: everything but the GL renderer. True = all passed.
 bool runHeadless()
 {
     return testAssets() && testAnimation() && testIk() && testFootIk() && testPhysics()
-        && testPlayer() && testSceneGraph() && testRagdoll();
+        && testPlayer() && testSceneGraph() && testAvatarEcs() && testRagdoll();
 }
 // M1a asset-layer check: parse the models from the 2017 project and log stats.
 // Returns false on failure so the selftest exits with code 1.
@@ -194,10 +200,10 @@ bool testIk()
     }
 
     // Game-like avatar transform (translation + rigid): all targets derive
-    // from the pose through the same g_m -> world conversion, so the units
+    // from the pose through the same node -> world conversion, so the units
     // cancel out of the assertions.
     const glm::mat4 modelToWorld = glm::translate(glm::mat4{1.0F}, glm::vec3{2.0F, 0.5F, -3.0F});
-    const glm::mat4 g2w = engine::TwoBoneIk::gMToWorldMatrix(modelToWorld);
+    const glm::mat4& g2w = modelToWorld;
     const auto worldOf = [&](int node) {
         return glm::vec3{g2w * animator.nodeGlobalTransform(node)[3]};
     };
@@ -377,8 +383,7 @@ bool testFootIk()
 
     const auto ankleOf = [](const engine::Animator& of, const glm::mat4& m2w,
                             const engine::TwoBoneIk& chain) {
-        return glm::vec3{
-            engine::TwoBoneIk::gMToWorldMatrix(m2w) * of.nodeGlobalTransform(chain.chain().end)[3]};
+        return glm::vec3{m2w * of.nodeGlobalTransform(chain.chain().end)[3]};
     };
 
     const float anchorY = animator.clipLowestPoint(1); // the game loop's walking anchor
@@ -405,7 +410,6 @@ bool testFootIk()
     const auto skinnedPoints = [&](const engine::Animator& of) {
         std::vector<glm::mat4> globals(static_cast<size_t>(of.nodeCount()), glm::mat4{1.0F});
         std::vector<glm::mat4> palette(static_cast<size_t>(dragon->boneCount()), glm::mat4{1.0F});
-        static const glm::mat4 toCentimeters = glm::scale(glm::mat4{1.0F}, glm::vec3{100.0F});
         const auto pose = of.snapshotPose();
         for (int i = 0; i < of.nodeCount(); ++i) {
             const int parent = of.nodeParentIndex(i);
@@ -419,7 +423,7 @@ bool testFootIk()
         }
         for (const auto& ref : boneRefs) {
             palette[static_cast<size_t>(ref.boneId)]
-                = toCentimeters * globals[static_cast<size_t>(ref.node)] * *ref.offset;
+                = globals[static_cast<size_t>(ref.node)] * *ref.offset;
         }
         std::vector<glm::vec3> points;
         for (const auto& mesh : dragon->meshes()) {
@@ -568,8 +572,8 @@ bool testFootIk()
             }
 
             // Scale-preservation regression: the roll rewrites the foot
-            // node's local BASIS, and a wrap mistake there (quat_cast on the
-            // unit-wrapped globals, the mid inverse applied twice) leaves the
+            // node's local BASIS, and a scale mistake there (quat_cast on the
+            // rig-scaled globals, the mid inverse applied twice) leaves the
             // ankle ORIGIN exactly where the position contract above wants it
             // while baking a ~25x factor into the foot's local scaling — the
             // skinned feet render landscape-sized. The pass must leave the
@@ -1261,28 +1265,121 @@ bool testSceneGraph()
         return false;
     }
 
-    engine::Entity root;
-    auto& character = root.addChild(*dragon);
-    character.transform.setPosition({0.0F, 0.0F, 0.0F});
-    character.transform.setScale({0.1F, 0.1F, 0.1F});
-    root.updateSelfAndChild();
+    engine::Scene scene;
+    entt::registry& registry = scene.registry();
+
+    const entt::entity root = scene.createEntity("root");
+    registry.emplace<engine::Transform>(root);
+    registry.emplace<engine::WorldTransform>(root);
+
+    const entt::entity character = scene.createEntity("character");
+    registry.emplace<engine::Transform>(character);
+    registry.emplace<engine::WorldTransform>(character);
+    const engine::Aabb aabb = engine::generateAabb(*dragon);
+    registry.emplace<engine::BoundingSphere>(
+        character, engine::BoundingSphere{aabb.center, glm::length(aabb.halfExtents)});
+
+    auto& transform = registry.get<engine::Transform>(character);
+    transform.setPosition({0.0F, 0.0F, 0.0F});
+    transform.setScale({0.1F, 0.1F, 0.1F});
+    engine::attachToParent(registry, character, root);
+    engine::updateWorldTransforms(registry);
+
+    // Hierarchy check: the child's world matrix must be the parent's world
+    // matrix composed with the child's local one.
+    registry.get<engine::Transform>(root).setPosition({1.0F, 2.0F, 3.0F});
+    registry.get<engine::Transform>(root).setScale({2.0F, 2.0F, 2.0F});
+    transform.setPosition({0.0F, 0.0F, 0.0F});
+    engine::updateWorldTransforms(registry);
+    const glm::vec4 childOrigin{
+        registry.get<engine::WorldTransform>(character).matrix * glm::vec4{0.0F, 0.0F, 0.0F, 1.0F}};
+    const bool hierarchyOk = glm::distance(glm::vec3{childOrigin}, glm::vec3{1.0F, 2.0F, 3.0F}) < 1e-4F;
 
     const glm::mat4 view
         = glm::lookAt(glm::vec3{0.0F, 0.0F, 5.0F}, glm::vec3{0.0F}, glm::vec3{0.0F, 1.0F, 0.0F});
     const glm::mat4 projection = glm::perspective(glm::radians(60.0F), 16.0F / 9.0F, 0.1F, 100.0F);
     const engine::Frustum frustum = engine::Frustum::fromViewProjection(projection * view);
 
-    const bool visibleInFront = character.isOnFrustum(frustum);
+    const engine::BoundingSphere& bounds = registry.get<engine::BoundingSphere>(character);
+    bool visibleInFront = engine::isSphereOnFrustum(frustum, bounds.center, bounds.radius,
+        registry.get<engine::WorldTransform>(character).matrix);
 
-    character.transform.setPosition({0.0F, 0.0F, 50.0F}); // behind the camera
-    root.updateSelfAndChild();
-    const bool visibleBehind = character.isOnFrustum(frustum);
+    transform.setPosition({0.0F, 0.0F, 50.0F}); // behind the camera
+    engine::updateWorldTransforms(registry);
+    const bool visibleBehind = engine::isSphereOnFrustum(frustum, bounds.center, bounds.radius,
+        registry.get<engine::WorldTransform>(character).matrix);
 
-    engine::Log::info("testSceneGraph: visible={} culledBehind={}", visibleInFront, !visibleBehind);
-    return visibleInFront && !visibleBehind;
+    // Destroying a parent must not leave the child pointing at a dead entity.
+    scene.destroyEntity(root);
+    const bool unlinkedOk = !registry.valid(root) && registry.valid(character);
+
+    engine::Log::info("testSceneGraph: visible={} culledBehind={} hierarchy={} unlinked={}",
+        visibleInFront, !visibleBehind, hierarchyOk, unlinkedOk);
+    return visibleInFront && !visibleBehind && hierarchyOk && unlinkedOk;
 }
 
-// Ragdoll check: seed the Bullet ragdoll from the animated avatar pose, let
+// ECS integration: the ragdoll is a COMPONENT. Emplacing it must seed the doll
+// and park the character controller; removing it must tear the doll down and
+// hand the capsule back — no caller doing half of it by hand.
+bool testAvatarEcs()
+{
+    namespace fs = std::filesystem;
+    const fs::path assetsDir{CANDY_ASSETS_DIR};
+
+    auto loaded = engine::Model::loadFromFile((assetsDir / "objects/dragon/ganfaul_m_aure.dae").generic_string());
+    if (!loaded) {
+        engine::Log::error("testAvatarEcs: dragon load failed: {}", loaded.error().message);
+        return false;
+    }
+    loaded->loadAnimations((assetsDir / "objects/dragon/Idle.dae").generic_string());
+
+    engine::Scene scene;
+    entt::registry& registry = scene.registry();
+    registry.ctx().emplace<game::DebugSettings>();
+    game::installAvatarHooks(scene);
+    (void)scene.ensurePhysics();
+
+    auto model = std::make_shared<engine::Model>(std::move(*loaded));
+    const entt::entity avatar = scene.createEntity("avatar");
+    registry.emplace<engine::WorldTransform>(avatar);
+    registry.emplace<engine::ModelHandle>(avatar, engine::ModelHandle{model});
+    registry.emplace<engine::AnimatorC>(avatar, engine::AnimatorC{std::make_unique<engine::Animator>(*model)});
+    registry.emplace<game::AvatarFit>(avatar);
+    registry.emplace<engine::PlayerControllerC>(avatar,
+        engine::PlayerControllerC{std::make_unique<engine::PlayerController>(
+            *scene.physics(), glm::vec3{0.0F, 5.0F, 0.0F}, engine::CapsuleFit{0.4F, 1.0F})});
+    registry.emplace<game::AvatarArmReach>(avatar);
+    registry.emplace<game::AvatarFootGrounding>(avatar);
+    registry.emplace<game::LocomotionInput>(avatar);
+
+    engine::Animator& animator = *registry.get<engine::AnimatorC>(avatar).animator;
+    animator.play(1);
+    animator.update(1.0F / 60.0F); // the ragdoll seeds from a sampled pose
+    game::updateAvatarWorldTransform(scene, avatar, 0.0F);
+
+    engine::PlayerController& player = *registry.get<engine::PlayerControllerC>(avatar).controller;
+    const bool startedEnabled = player.enabled();
+
+    // Activate: the construct hook does the seeding and the parking.
+    (void)registry.emplace<engine::RagdollC>(avatar);
+    const auto* ragdoll = registry.try_get<engine::RagdollC>(avatar);
+    const bool activated = ragdoll != nullptr && ragdoll->ragdoll != nullptr
+        && registry.all_of<game::RagdollFrozenTransform>(avatar) && !player.enabled();
+
+    // Let the doll simulate for a moment, then restore the clips.
+    for (int step = 0; step < 20; ++step) {
+        registry.get<engine::RagdollC>(avatar).ragdoll->update();
+        scene.physics()->step(1.0F / 60.0F);
+    }
+    registry.remove<engine::RagdollC>(avatar);
+    const bool restored = !registry.all_of<engine::RagdollC>(avatar) && player.enabled();
+
+    engine::Log::info("testAvatarEcs: startedEnabled={} activated={} restored={}",
+        startedEnabled, activated, restored);
+    return startedEnabled && activated && restored;
+}
+
+
 // it fall for 2 s of simulation and verify the bodies actually drop onto the
 // static props (a box platform + a cylinder pillar under the drop; a fast
 // spawned box then falls onto the pile — no tunneling through the thin
@@ -1348,7 +1445,7 @@ bool testRagdoll()
         // (feet point forward in the Idle seed — well conditioned no matter
         // what the arms do), up is hips-to-head, and the shoulder line is
         // the exact vector the Ragdoll turns into its hinge Z axis (same
-        // modelToWorld * S(100) mapping). The sign of anterior vs right x up
+        // modelToWorld mapping). The sign of anterior vs right x up
         // tells whether the rig's Left/Right bone layout is mirrored versus
         // anatomy; from that handedness the flexion signs follow: knee
         // flexion (heel backwards) reads POSITIVE, elbow flexion (hand
@@ -1356,8 +1453,7 @@ bool testRagdoll()
         // and [-2.50,+0.10] (elbow) only work under that handedness; a flip
         // here is the "inside-out elbow" bug back again.
         if (!selfCollide) {
-            const glm::mat4 toWorld
-                = modelToWorld * glm::scale(glm::mat4{1.0F}, glm::vec3{100.0F});
+            const glm::mat4 toWorld = modelToWorld;
             const auto worldOf = [&](const char* bone) {
                 const int idx = animator.nodeIndexForBone(bone);
                 return glm::vec3{toWorld * animator.nodeGlobalTransform(idx)[3]};

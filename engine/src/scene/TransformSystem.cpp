@@ -1,0 +1,104 @@
+#include "engine/scene/systems/TransformSystem.hpp"
+
+#include "engine/scene/Components.hpp"
+
+namespace engine {
+namespace {
+
+// Prepends `child` to `parent`'s intrusive child list.
+void pushChild(entt::registry& registry, const entt::entity parent, const entt::entity child)
+{
+    Hierarchy& parentHierarchy = registry.get_or_emplace<Hierarchy>(parent);
+    Hierarchy& childHierarchy = registry.get_or_emplace<Hierarchy>(child);
+
+    childHierarchy.prev = entt::null;
+    childHierarchy.next = parentHierarchy.firstChild;
+    if (parentHierarchy.firstChild != entt::null) {
+        if (Hierarchy* first = registry.try_get<Hierarchy>(parentHierarchy.firstChild)) {
+            first->prev = child;
+        }
+    }
+    parentHierarchy.firstChild = child;
+}
+
+void updateSubtree(entt::registry& registry, const entt::entity entity, const glm::mat4& parentWorld)
+{
+    Transform* transform = registry.try_get<Transform>(entity);
+    WorldTransform* world = registry.try_get<WorldTransform>(entity);
+
+    glm::mat4 ownWorld = parentWorld;
+    if (transform != nullptr) {
+        transform->computeModelMatrix(parentWorld);
+        ownWorld = transform->modelMatrix();
+    }
+    if (world != nullptr) {
+        world->matrix = ownWorld;
+    }
+
+    const Hierarchy* hierarchy = registry.try_get<Hierarchy>(entity);
+    if (hierarchy == nullptr) {
+        return;
+    }
+    for (entt::entity child = hierarchy->firstChild; child != entt::null;) {
+        // The child list can change while recursing (a system may add or
+        // remove nodes), so the successor is read before descending.
+        const Hierarchy* childHierarchy = registry.try_get<Hierarchy>(child);
+        const entt::entity next = childHierarchy != nullptr ? childHierarchy->next : entt::null;
+        updateSubtree(registry, child, ownWorld);
+        child = next;
+    }
+}
+
+} // namespace
+
+void attachToParent(entt::registry& registry, const entt::entity child, const entt::entity parent)
+{
+    if (Hierarchy* childHierarchy = registry.try_get<Hierarchy>(child); childHierarchy != nullptr) {
+        detachFromParent(registry, child, *childHierarchy);
+    } else {
+        (void)registry.emplace<Hierarchy>(child);
+    }
+
+    if (parent == entt::null) {
+        return;
+    }
+    registry.get_or_emplace<Hierarchy>(child).parent = parent;
+    registry.get_or_emplace<WorldTransform>(child);
+    pushChild(registry, parent, child);
+}
+
+void detachFromParent(entt::registry& registry, const entt::entity child, const Hierarchy& hierarchy)
+{
+    if (hierarchy.parent != entt::null) {
+        if (Hierarchy* parentHierarchy = registry.try_get<Hierarchy>(hierarchy.parent);
+            parentHierarchy != nullptr && parentHierarchy->firstChild == child) {
+            parentHierarchy->firstChild = hierarchy.next;
+        }
+    }
+    if (hierarchy.prev != entt::null) {
+        if (Hierarchy* prev = registry.try_get<Hierarchy>(hierarchy.prev)) {
+            prev->next = hierarchy.next;
+        }
+    }
+    if (hierarchy.next != entt::null) {
+        if (Hierarchy* next = registry.try_get<Hierarchy>(hierarchy.next)) {
+            next->prev = hierarchy.prev;
+        }
+    }
+}
+
+void updateWorldTransforms(entt::registry& registry)
+{
+    // Roots: hierarchy nodes whose parent link is empty. Physics-driven
+    // entities carry WorldTransform without a Transform and are skipped here.
+    const auto view = registry.view<Transform, WorldTransform>();
+    for (const entt::entity entity : view) {
+        const Hierarchy* hierarchy = registry.try_get<Hierarchy>(entity);
+        if (hierarchy != nullptr && hierarchy->parent != entt::null) {
+            continue;
+        }
+        updateSubtree(registry, entity, glm::mat4{1.0F});
+    }
+}
+
+} // namespace engine

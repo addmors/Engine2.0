@@ -147,7 +147,7 @@ Ragdoll::Ragdoll(PhysicsWorld& world, Animator& animator, const glm::mat4& model
     for (size_t i = 0; i < m_snapshotGlobals.size(); ++i) {
         m_snapshotGlobals[i] = animator.nodeGlobalTransform(static_cast<int>(i));
     }
-    m_backRoot = glm::scale(glm::mat4{1.0F}, glm::vec3{0.01F}) * glm::inverse(modelToWorld);
+    m_backRoot = glm::inverse(modelToWorld);
 
     for (const PartDef& def : kPartDefs) {
         Part& part = m_parts.emplace_back();
@@ -193,8 +193,7 @@ Ragdoll::Ragdoll(PhysicsWorld& world, Animator& animator, const glm::mat4& model
 // joint, so the motion the avatar was visibly doing at activation (a waving
 // arm, a mid-stride leg) continues into the ragdoll instead of snapping to
 // one uniform glide. Node-space deltas map to world m/s through
-// mat3(modelToWorld * S(100)) — the exact linear map that placed the seed
-// joints.
+// mat3(modelToWorld) — the exact linear map that placed the seed joints.
 void Ragdoll::seedMomentum(const glm::mat4& modelToWorld)
 {
     std::vector<glm::vec3> linear(m_parts.size(), m_inheritedVelocity);
@@ -204,8 +203,7 @@ void Ragdoll::seedMomentum(const glm::mat4& modelToWorld)
     const float poseDelta = m_animator.previousDeltaSeconds();
     if (!previousGlobals.empty() && previousGlobals.size() == m_snapshotGlobals.size()
         && poseDelta > 1e-5F) {
-        static const glm::mat4 toCentimeters = glm::scale(glm::mat4{1.0F}, glm::vec3{100.0F});
-        const glm::mat3 nodeToWorld = glm::mat3(modelToWorld * toCentimeters);
+        const glm::mat3 nodeToWorld = glm::mat3(modelToWorld);
         const float rate = 1.0F / poseDelta;
 
         // Beyond any plausible body motion: the clip's loop seam or an IK
@@ -314,19 +312,18 @@ bool Ragdoll::buildPart(Part& part, const glm::mat4& modelToWorld)
     }
     part.endNodeIndex = part.endBone != nullptr ? m_animator.nodeIndexForBone(part.endBone) : -1;
 
-    // S(100): assimp wraps the node tree in a 0.01 root scale (see
-    // Animator::composePalette) — bone globals must land in the rig's
-    // centimeter space before modelToWorld, the matrix drawSkinned uses.
-    static const glm::mat4 toCentimeters = glm::scale(glm::mat4{1.0F}, glm::vec3{100.0F});
+    // Bone globals are already in the rig's node space (the loader applies no
+    // assimp unit wrap — see Animator::composePose), and modelToWorld is the
+    // matrix drawSkinned uses, so the seed world matrix is a plain product.
     part.boneWorldSeed
-        = modelToWorld * toCentimeters * m_animator.nodeGlobalTransform(part.nodeIndex);
+        = modelToWorld * m_animator.nodeGlobalTransform(part.nodeIndex);
     part.startJoint = glm::vec3{part.boneWorldSeed[3]}; // a bone's origin IS its joint
 
     // Segment end = the child joint; defines the capsule's extent.
     glm::vec3 endJoint = part.startJoint;
     if (part.endNodeIndex >= 0) {
         const glm::mat4 endWorld
-            = modelToWorld * toCentimeters * m_animator.nodeGlobalTransform(part.endNodeIndex);
+            = modelToWorld * m_animator.nodeGlobalTransform(part.endNodeIndex);
         endJoint = glm::vec3{endWorld[3]};
     } else {
         // Missing end bone: short stub along the bone's world X axis.
@@ -613,12 +610,12 @@ void Ragdoll::update()
 
     // 1) Body transforms -> driven node globals: the rigid delta between the
     // current and the seeded capsule transform, applied to the seeded bone
-    // world global, mapped back into the node space composePalette works in.
+    // world global, mapped back into node space.
     for (Part& part : m_parts) {
         btTransform bodyNow;
         part.body->getMotionState()->getWorldTransform(bodyNow);
         const glm::mat4 delta = toGlm(bodyNow) * part.invBodySeed;
-        part.g_mCurrent = m_backRoot * (delta * part.boneWorldSeed);
+        part.nodeCurrent = m_backRoot * (delta * part.boneWorldSeed);
     }
 
     // 2) Driven node locals = inverse(parent global) * own global; everything
@@ -628,15 +625,15 @@ void Ragdoll::update()
     for (Part& part : m_parts) {
         glm::mat4 parentGlobal{1.0F};
         if (part.parentIsPart) {
-            parentGlobal = m_parts[static_cast<size_t>(part.parentPart)].g_mCurrent;
+            parentGlobal = m_parts[static_cast<size_t>(part.parentPart)].nodeCurrent;
         } else if (part.drivenAncestor >= 0) {
             parentGlobal
-                = m_parts[static_cast<size_t>(part.drivenAncestor)].g_mCurrent * part.parentRel;
+                = m_parts[static_cast<size_t>(part.drivenAncestor)].nodeCurrent * part.parentRel;
         } else if (part.parentNode >= 0) {
             parentGlobal = m_snapshotGlobals[static_cast<size_t>(part.parentNode)];
         }
         locals[static_cast<size_t>(part.nodeIndex)]
-            = Animator::decomposeTrs(glm::inverse(parentGlobal) * part.g_mCurrent);
+            = Animator::decomposeTrs(glm::inverse(parentGlobal) * part.nodeCurrent);
     }
     m_animator.overridePose(locals);
 }

@@ -154,7 +154,7 @@ private:
         float prevAnchorY = 0.0F;                  // last frame's anchor Y
         bool hasPrev = false;                      // prev* are live (the swing
                                                    // gate reads local rise)
-        glm::quat lastRoll{1.0F, 0.0F, 0.0F, 0.0F}; // last plant's foot roll (g_m),
+        glm::quat lastRoll{1.0F, 0.0F, 0.0F, 0.0F}; // last plant's foot roll (node space),
                                                     // frozen through the fade-out
         bool rolled = false;                       // lastRoll is live (plant active)
     };

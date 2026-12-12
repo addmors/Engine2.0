@@ -75,9 +75,11 @@ public:
     // ragdoll pose has no meaningful "previous" blend to continue.)
     void commitPose(const std::vector<Trs>& nodeTransforms);
 
-    // Flat-node queries for external pose drivers. Globals live in the
-    // assimp-wrapped model space composePalette works in (NOT the centimeter
-    // space of the palette — see composePalette for the S(100) compensation).
+    // Flat-node queries for external pose drivers. Globals are in the rig's
+    // own node space — the same space as the palette and the vertices (the
+    // loader no longer applies assimp's COLLADA unit wrap), so
+    // world = modelToWorld * nodeGlobalTransform(i) and no unit factor has to
+    // be reapplied anywhere.
     [[nodiscard]] int nodeCount() const { return static_cast<int>(m_nodes.size()); }
     [[nodiscard]] int nodeParentIndex(int nodeIndex) const;
     [[nodiscard]] int nodeIndexForBone(std::string_view name) const;
@@ -120,6 +122,11 @@ private:
     void samplePose(const Animation& clip, const std::vector<int>& nodeToChannel,
         float timeSeconds, Pose& out) const;
     void blendPoses(const Pose& from, const Pose& to, float blendFactor, Pose& out) const;
+    // Node locals -> globals + skinning palette. One space throughout (see
+    // the class comment), so the palette is global * inverseBind. Shared by
+    // composePalette() and the CPU-skinning sampler so both agree exactly.
+    void composePose(const Pose& pose, std::vector<glm::mat4>& globals,
+        std::vector<glm::mat4>& palette) const;
     void composePalette(const Pose& pose);
 
     const Model& m_model;
