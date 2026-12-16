@@ -25,3 +25,15 @@ Desktop.ini
 
 # ImGui window layout (user-local state)
 imgui.ini
+
+# Extra build outputs / FetchContent safety net (in-source configure puts _deps/ at root)
+dist/
+target/
+_deps/
+compile_commands.json
+
+# Local tool/IDE state
+CMakeUserPresets.json
+.cache/
+*.log
+*.dmp

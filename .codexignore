@@ -1,0 +1,32 @@
+# .codexignore — search exclusions for AI coding agents (Codex и др.).
+# Syntax: same as .gitignore. Keep in sync with .gitignore.
+# Rationale: a careless repo-wide grep otherwise reads gigabytes of
+# third-party/generated code before any real work starts.
+
+# Build outputs (1.9 GB: object files + FetchContent sources under build/*/_deps/)
+build/
+out/
+dist/
+target/
+_deps/
+
+# Vendored/generated third-party code: never read, grep, or edit.
+# third_party/glew/include/GL/glew.h alone is 1.3 MB of generated declarations.
+third_party/
+
+# Binary model dumps (47 MB of .dae/.fbx); tracked textures elsewhere stay visible.
+assets/objects/
+
+# Native artifacts outside build/ (belt and braces; see .gitignore)
+*.lib
+*.exe
+*.dll
+*.pdb
+*.obj
+*.ilk
+*.exp
+*.idb
+*.dmp
+
+# VCS internals
+.git/
