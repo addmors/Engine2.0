@@ -1,0 +1,58 @@
+#pragma once
+
+#include <expected>
+#include <memory>
+#include <string>
+
+#include "engine/assets/AssetError.hpp"
+#include "engine/renderers/RenderTypes.hpp"
+
+namespace engine {
+
+struct Mesh;
+class Ui;
+class Window;
+
+// Call order: beginFrame, shadow, main, overlays, UI, present.
+// A backend must consume or copy needed CPU data before each call returns.
+// Keeping GPU resources alive until GPU completion is the backend's responsibility.
+class Renderer {
+public:
+    virtual ~Renderer() = default;
+
+    [[nodiscard]] virtual std::expected<void, AssetError> init() = 0;
+    virtual void resize(int width, int height) = 0;
+    [[nodiscard]] virtual MeshHandle uploadMesh(const Mesh& mesh) = 0;
+    [[nodiscard]] virtual TextureHandle createTextureFromFile(
+        const std::string& path, bool srgb = false) = 0;
+
+    // Begins CPU/GPU frame ownership; does not clear the main target yet.
+    // Pass pairs are sequential and cannot overlap. Shadow may be omitted.
+    virtual void beginFrame(const Environment& environment) = 0;
+    virtual void beginShadowPass(const glm::mat4& lightViewProjection) = 0;
+    virtual void endShadowPass() = 0;
+    // Selects and clears the main target using the saved environment.
+    virtual void beginMainPass() = 0;
+    virtual void endMainPass() = 0;
+    // Overlays load the existing main target without clearing it.
+    virtual void beginOverlayPass() = 0;
+    virtual void endOverlayPass() = 0;
+    // Call after endOverlayPass; UI draw data is consumed before returning.
+    virtual void renderUi(Ui& ui) = 0;
+    virtual void present(Window& window) = 0;
+    // Readback is valid after main/overlays and before present; synchronous result.
+    [[nodiscard]] virtual bool saveScreenshot(const std::string& path) = 0;
+
+    virtual void draw(const MeshDraw& draw) = 0;
+    virtual void draw(const TerrainDraw& draw) = 0;
+    virtual void draw(const SkinnedDraw& draw) = 0;
+    virtual void draw(const InstancedDraw& draw) = 0;
+    virtual void draw(const ColliderDraw& draw) = 0;
+    virtual void draw(const WireframeDraw& draw) = 0;
+    virtual void drawSky() = 0;
+};
+
+[[nodiscard]] std::expected<std::unique_ptr<Renderer>, AssetError>
+createRenderer(RenderBackend backend);
+
+} // namespace engine

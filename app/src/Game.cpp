@@ -23,7 +23,7 @@
 #include <engine/physics/PhysicsWorld.hpp>
 #include <engine/physics/PlayerController.hpp>
 #include <engine/physics/Ragdoll.hpp>
-#include <engine/renderers/gl/GlRenderer.hpp>
+#include <engine/renderers/Renderer.hpp>
 #include <engine/scene/Aabb.hpp> // generateAabb (avatar fit)
 #include <engine/scene/Camera.hpp>
 #include <engine/scene/Components.hpp>
@@ -49,7 +49,22 @@ namespace game {
 int run(engine::Window& window, engine::Input& input, engine::Ui& ui)
 {
     // --- M2 scene state (input already wired above, before Ui init) ---------
-    engine::GlRenderer renderer;
+    auto result = engine::createRenderer(engine::RenderBackend::OpenGL);
+    if (!result) {
+        engine::Log::error("renderer creation failed: {}", result.error().message);
+        return 1;
+    }
+    auto owner = std::move(*result);
+    engine::Renderer& renderer = *owner;
+    std::vector<engine::ColliderDraw> overlays;
+    const auto drawInstanced = [&renderer](engine::MeshHandle mesh,
+        std::span<const glm::mat4> instances, const glm::vec3& color) {
+        renderer.draw(engine::InstancedDraw{mesh, {instances.begin(), instances.end()}, color});
+    };
+    const auto drawColliders = [&overlays](engine::MeshHandle mesh,
+        std::span<const glm::mat4> instances, const glm::vec3& color, float alpha) {
+        overlays.push_back(engine::ColliderDraw{mesh, {instances.begin(), instances.end()}, color, alpha});
+    };
     bool rendererReady = false;
 
     // The world. Everything below either lives inside the registry or is a
@@ -98,6 +113,7 @@ int run(engine::Window& window, engine::Input& input, engine::Ui& ui)
 
         if (auto initialized = renderer.init(); !initialized) {
             engine::Log::error("renderer init failed: {}", initialized.error().message);
+            return 1;
         } else {
             rendererReady = true;
             const auto [framebufferWidth, framebufferHeight] = window.framebufferSize();
@@ -165,7 +181,7 @@ int run(engine::Window& window, engine::Input& input, engine::Ui& ui)
                 playerCapsule = engine::capsuleFitFromRig(*dragon, avatarFit.scale, 0.4F);
 
                 const auto& material = dragon->materials().front();
-                const std::array<uint32_t, 3> dragonTextures{
+                const std::array<engine::TextureHandle, 3> dragonTextures{
                     renderer.createTextureFromFile(
                         (std::filesystem::path{dragon->sourceDirectory()} / material.diffuse).string(), true),
                     renderer.createTextureFromFile(
@@ -173,7 +189,7 @@ int run(engine::Window& window, engine::Input& input, engine::Ui& ui)
                     renderer.createTextureFromFile(
                         (std::filesystem::path{dragon->sourceDirectory()} / material.specular).string()),
                 };
-                const uint32_t dragonMesh = renderer.uploadMesh(dragon->meshes().front());
+                const engine::MeshHandle dragonMesh = renderer.uploadMesh(dragon->meshes().front());
 
                 // The Model is shared, not owned by the entity: Animator holds
                 // a const Model& and both must keep stable addresses while the
@@ -256,9 +272,9 @@ int run(engine::Window& window, engine::Input& input, engine::Ui& ui)
                 engine::PlayerControllerC{std::make_unique<engine::PlayerController>(
                     *physics, spawn, playerCapsule)});
 
-            const uint32_t boxMesh = renderer.uploadMesh(engine::makeBoxMesh({0.5F, 0.5F, 0.5F}));
-            const uint32_t sphereMesh = renderer.uploadMesh(engine::makeSphereMesh(0.5F));
-            const uint32_t cylinderMesh = renderer.uploadMesh(engine::makeCylinderMesh(0.5F, 1.0F));
+            const engine::MeshHandle boxMesh = renderer.uploadMesh(engine::makeBoxMesh({0.5F, 0.5F, 0.5F}));
+            const engine::MeshHandle sphereMesh = renderer.uploadMesh(engine::makeSphereMesh(0.5F));
+            const engine::MeshHandle cylinderMesh = renderer.uploadMesh(engine::makeCylinderMesh(0.5F, 1.0F));
 
             // Scene-wide handles the systems read (prop spawn, debug overlays).
             registry.ctx().get<game::RenderAssets>()
@@ -373,7 +389,7 @@ int run(engine::Window& window, engine::Input& input, engine::Ui& ui)
         const auto [framebufferWidth, framebufferHeight] = window.framebufferSize();
         renderer.resize(framebufferWidth, framebufferHeight);
 
-        const engine::GlRenderer::Environment environment{
+        const engine::Environment environment{
             .view = camera.viewMatrix(),
             .projection = camera.projectionMatrix(
                 static_cast<float>(framebufferWidth) / static_cast<float>(framebufferHeight)),
@@ -404,29 +420,33 @@ int run(engine::Window& window, engine::Input& input, engine::Ui& ui)
             const auto* avatarWorld = registry.try_get<engine::WorldTransform>(avatar);
             const auto* terrainRenderer = registry.try_get<engine::TerrainRenderer>(terrainEntity);
 
-            if (animatorComponent != nullptr && animatorComponent->animator != nullptr) {
-                renderer.setBonePalette(animatorComponent->animator->bonePalette());
-            }
-
+            overlays.clear();
+            renderer.beginFrame(environment);
             renderer.beginShadowPass(lightViewProjection);
             if (terrainRenderer != nullptr) {
-                renderer.drawTerrain(terrainRenderer->mesh, terrainRenderer->textures);
+                renderer.draw(engine::TerrainDraw{terrainRenderer->mesh, terrainRenderer->textures});
             }
-            renderer.drawInstanced(
+            drawInstanced(
                 assets.boxMesh, buildInstances(engine::PhysicsBodyDesc::Shape::Box), {0.6F, 0.4F, 0.3F});
-            renderer.drawInstanced(
+            drawInstanced(
                 assets.sphereMesh, buildInstances(engine::PhysicsBodyDesc::Shape::Sphere), {0.3F, 0.5F, 0.7F});
-            renderer.drawInstanced(
+            drawInstanced(
                 assets.cylinderMesh, buildInstances(engine::PhysicsBodyDesc::Shape::Cylinder), {0.4F, 0.6F, 0.4F});
             renderer.endShadowPass();
 
-            renderer.beginFrame(environment);
+            renderer.beginMainPass();
             renderer.drawSky();
             if (terrainRenderer != nullptr) {
-                renderer.drawTerrain(terrainRenderer->mesh, terrainRenderer->textures);
+                renderer.draw(engine::TerrainDraw{terrainRenderer->mesh, terrainRenderer->textures});
             }
-            if (skinned != nullptr && skinned->mesh != 0 && avatarWorld != nullptr) {
-                renderer.drawSkinned(skinned->mesh, avatarWorld->matrix, skinned->textures.data());
+            if (skinned != nullptr && static_cast<bool>(skinned->mesh) && avatarWorld != nullptr) {
+                std::vector<glm::mat4> bones;
+                if (animatorComponent != nullptr && animatorComponent->animator != nullptr) {
+                    const auto palette = animatorComponent->animator->bonePalette();
+                    bones.assign(palette.begin(), palette.end());
+                }
+                renderer.draw(engine::SkinnedDraw{skinned->mesh, avatarWorld->matrix,
+                    skinned->textures, std::move(bones)});
             }
             // DEBUG (sinking probe): the capsule center (green) and its bottom --
             // the feet anchor the avatar parks on (red) -- as x-ray markers
@@ -448,8 +468,8 @@ int run(engine::Window& window, engine::Input& input, engine::Ui& ui)
                     = glm::scale(glm::translate(glm::mat4{1.0F}, capsuleCenter), glm::vec3{0.1F});
                 const glm::mat4 bottomMark
                     = glm::scale(glm::translate(glm::mat4{1.0F}, capsuleBottom), glm::vec3{0.1F});
-                renderer.drawColliders(assets.sphereMesh, std::span{&centerMark, 1}, {0.2F, 0.9F, 0.3F}, 0.6F);
-                renderer.drawColliders(assets.sphereMesh, std::span{&bottomMark, 1}, {1.0F, 0.25F, 0.15F}, 0.6F);
+                drawColliders(assets.sphereMesh, std::span{&centerMark, 1}, {0.2F, 0.9F, 0.3F}, 0.6F);
+                drawColliders(assets.sphereMesh, std::span{&bottomMark, 1}, {1.0F, 0.25F, 0.15F}, 0.6F);
 
                 // The capsule itself (blue x-ray): the cylinder part + two
                 // hemisphere caps composed from the shared templates. The
@@ -473,40 +493,44 @@ int run(engine::Window& window, engine::Input& input, engine::Ui& ui)
                         glm::vec3{2.0F * fit.radius}),
                 };
                 const glm::vec3 capsuleColor{0.25F, 0.55F, 1.0F};
-                renderer.drawColliders(
+                drawColliders(
                     assets.cylinderMesh, std::span{&capsuleInstances[0], 1}, capsuleColor, 0.30F);
-                renderer.drawColliders(
+                drawColliders(
                     assets.sphereMesh, std::span{&capsuleInstances[1], 2}, capsuleColor, 0.30F);
             }
-            renderer.drawInstanced(
+            drawInstanced(
                 assets.boxMesh, buildInstances(engine::PhysicsBodyDesc::Shape::Box), {0.6F, 0.4F, 0.3F});
-            renderer.drawInstanced(
+            drawInstanced(
                 assets.sphereMesh, buildInstances(engine::PhysicsBodyDesc::Shape::Sphere), {0.3F, 0.5F, 0.7F});
-            renderer.drawInstanced(
+            drawInstanced(
                 assets.cylinderMesh, buildInstances(engine::PhysicsBodyDesc::Shape::Cylinder), {0.4F, 0.6F, 0.4F});
+            // IK targets remain ordinary depth-tested main-pass geometry.
+            if (const auto* arm = registry.try_get<AvatarArmReach>(avatar)) {
+                arm->value.drawDebug(renderer, assets.sphereMesh);
+            }
+            renderer.endMainPass();
+            renderer.beginOverlayPass();
             // Collider debug overlays (main pass only; the shadow pass skips
             // them internally): x-ray solids over the props and the terrain
             // heightfield wireframe.
             if (settings.showPropColliders) {
                 const glm::vec3 colliderColor{0.1F, 1.0F, 0.2F};
-                renderer.drawColliders(
+                drawColliders(
                     assets.boxMesh, buildInstances(engine::PhysicsBodyDesc::Shape::Box), colliderColor, 0.30F);
-                renderer.drawColliders(
+                drawColliders(
                     assets.sphereMesh, buildInstances(engine::PhysicsBodyDesc::Shape::Sphere), colliderColor, 0.30F);
-                renderer.drawColliders(
+                drawColliders(
                     assets.cylinderMesh, buildInstances(engine::PhysicsBodyDesc::Shape::Cylinder), colliderColor,
                     0.30F);
             }
-            if (settings.showTerrainCollider && terrainRenderer != nullptr) {
-                renderer.drawTerrainWireframe(terrainRenderer->mesh, {0.1F, 1.0F, 0.2F}, 0.35F);
-            }
 
-            // IK reach debug: desired target (green) vs the clamped/safe
-            // target (red), gated inside ArmReach. Main pass only — no shadows.
-            if (const auto* arm = registry.try_get<AvatarArmReach>(avatar)) {
-                arm->value.drawDebug(renderer, assets.sphereMesh);
+            for (const auto& overlay : overlays) {
+                renderer.draw(overlay);
             }
-            renderer.finishFrame();
+            if (settings.showTerrainCollider && terrainRenderer != nullptr) {
+                renderer.draw(engine::WireframeDraw{terrainRenderer->mesh, {0.1F, 1.0F, 0.2F}, 0.35F});
+            }
+            renderer.endOverlayPass();
         }
 
         ui.beginFrame();
@@ -531,8 +555,8 @@ int run(engine::Window& window, engine::Input& input, engine::Ui& ui)
             }
         }
 
-        ui.renderFrame();
-        window.swapBuffers();
+        renderer.renderUi(ui);
+        renderer.present(window);
         ++frameIndex;
     }
 

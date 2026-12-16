@@ -29,7 +29,10 @@ public:
     };
 
     GlRenderer() = default;
-    ~GlRenderer() = default;
+    ~GlRenderer();
+
+    GlRenderer(const GlRenderer&) = delete;
+    GlRenderer& operator=(const GlRenderer&) = delete;
 
     // Loads GLEW, enables debug output, creates shared UBOs + shadow FBO.
     [[nodiscard]] std::expected<void, AssetError> init();
@@ -49,7 +52,7 @@ public:
     void finishFrame(); // just restores viewport; ImGui renders afterwards
 
     // Draws (automatically dispatched to the active pass) --------------------
-    void drawMesh(uint32_t mesh, const glm::mat4& model); // untextured, lit
+    void drawMesh(uint32_t mesh, const glm::mat4& model, const glm::vec3& color = {0.45F, 0.47F, 0.52F}); // untextured, lit
     void drawTerrain(uint32_t mesh, std::span<const uint32_t, 5> textures);
     void drawSkinned(uint32_t mesh, const glm::mat4& model, const uint32_t textures[3]);
     void drawInstanced(uint32_t mesh, std::span<const glm::mat4> instances, const glm::vec3& color);

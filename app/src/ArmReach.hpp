@@ -1,6 +1,6 @@
 #pragma once
 
-#include <cstdint>
+#include <engine/renderers/RenderTypes.hpp>
 
 #include <glm/glm.hpp>
 
@@ -9,7 +9,7 @@
 namespace engine {
 class Animator;
 class Camera;
-class GlRenderer;
+class Renderer;
 class PhysicsWorld;
 }
 
@@ -66,7 +66,7 @@ public:
 
     // Desired (green) vs clamped (red) target markers; main pass only, no
     // shadows. No-op unless enabled and a target exists.
-    void drawDebug(engine::GlRenderer& renderer, uint32_t sphereMesh) const;
+    void drawDebug(engine::Renderer& renderer, engine::MeshHandle sphereMesh) const;
 
     [[nodiscard]] bool attached() const { return m_attached; }
 

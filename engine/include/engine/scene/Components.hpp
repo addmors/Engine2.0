@@ -14,6 +14,7 @@
 #include "engine/physics/PlayerController.hpp"
 #include "engine/physics/Ragdoll.hpp"
 #include "engine/scene/Transform.hpp"
+#include "engine/renderers/RenderTypes.hpp"
 
 namespace engine {
 
@@ -56,7 +57,7 @@ struct BoundingSphere {
 // Instanced, untextured solid drawn from a shared template mesh. Entities
 // sharing `mesh` are batched into one draw call by the renderer.
 struct MeshRenderer {
-    uint32_t mesh = 0;
+    MeshHandle mesh{};
     glm::vec3 color{1.0F};
     // Overlay pass (main pass only, depth test off, alpha blended) instead of
     // the lit pass — the collider x-ray visualization.
@@ -66,14 +67,14 @@ struct MeshRenderer {
 
 // Skinned avatar: one skinned mesh + its three PBR maps.
 struct SkinnedMeshRenderer {
-    uint32_t mesh = 0;
-    std::array<uint32_t, 3> textures{};
+    MeshHandle mesh{};
+    std::array<TextureHandle, 3> textures{};
 };
 
 // Textured heightfield terrain.
 struct TerrainRenderer {
-    uint32_t mesh = 0;
-    std::array<uint32_t, 5> textures{};
+    MeshHandle mesh{};
+    std::array<TextureHandle, 5> textures{};
 };
 
 // ---- Assets / subsystems ---------------------------------------------------

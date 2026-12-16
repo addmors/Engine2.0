@@ -1,6 +1,6 @@
 #pragma once
 
-#include <cstdint>
+#include <engine/renderers/RenderTypes.hpp>
 
 #include <glm/glm.hpp>
 
@@ -12,11 +12,11 @@ namespace game {
 // system and the render system both read them; nobody else needs to know the
 // per-shape mesh mapping.
 struct RenderAssets {
-    uint32_t boxMesh = 0;
-    uint32_t sphereMesh = 0;
-    uint32_t cylinderMesh = 0;
+    engine::MeshHandle boxMesh{};
+    engine::MeshHandle sphereMesh{};
+    engine::MeshHandle cylinderMesh{};
 
-    [[nodiscard]] uint32_t meshFor(const engine::PhysicsBodyDesc::Shape shape) const
+    [[nodiscard]] engine::MeshHandle meshFor(const engine::PhysicsBodyDesc::Shape shape) const
     {
         switch (shape) {
         case engine::PhysicsBodyDesc::Shape::Box:
@@ -26,7 +26,7 @@ struct RenderAssets {
         case engine::PhysicsBodyDesc::Shape::Cylinder:
             return cylinderMesh;
         }
-        return 0;
+        return {};
     }
 
     // Tint per shape: the three prop kinds stay visually distinguishable.

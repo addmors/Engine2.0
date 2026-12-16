@@ -2,7 +2,7 @@
 // assets (M1a), animation (M1b), the IK solver + its physics sensor, foot
 // grounding, physics simulation, the player grounding probe, scene graph /
 // frustum culling, the ragdoll and the full GL renderer (screenshots land
-// under build/). Every test returns false on failure so runHeadless()/
+// under artifacts/vulkan-baseline/). Every test returns false on failure so runHeadless()/
 // runRenderer() exit code 1.
 #include <array>
 #include <cmath>
@@ -22,7 +22,7 @@
 #include <engine/physics/PhysicsWorld.hpp>
 #include <engine/physics/PlayerController.hpp>
 #include <engine/physics/Ragdoll.hpp>
-#include <engine/renderers/gl/GlRenderer.hpp>
+#include <engine/renderers/Renderer.hpp>
 #include <engine/scene/Camera.hpp>
 #include <engine/scene/Aabb.hpp> // generateAabb
 #include <engine/scene/Frustum.hpp>
@@ -35,6 +35,7 @@
 #include "components/AvatarComponents.hpp"
 #include "FootGrounding.hpp"
 #include "SelfTest.hpp"
+#include "RendererContractTest.hpp"
 #include "ShapeVisuals.hpp"
 #include "systems/AvatarSystem.hpp"
 #include "systems/DebugSettings.hpp"
@@ -1650,17 +1651,24 @@ bool testRagdoll()
 
 // M2 check: full GL pipeline render + screenshot dump for manual verification.
 bool runRenderer(engine::Window& window);
-bool continueRendererTest(engine::Window& window, engine::GlRenderer& renderer,
-    const engine::Terrain& terrain, uint32_t terrainMesh, const std::array<uint32_t, 5>& terrainTextures,
-    engine::Animator&& animator, const std::vector<uint32_t>& dragonMeshHandles,
-    const std::array<uint32_t, 3>& dragonTextures, const glm::mat4& dragonFit);
+bool continueRendererTest(engine::Window& window, engine::Renderer& renderer,
+    const engine::Terrain& terrain, engine::MeshHandle terrainMesh, const std::array<engine::TextureHandle, 5>& terrainTextures,
+    engine::Animator&& animator, const std::vector<engine::MeshHandle>& dragonMeshHandles,
+    const std::array<engine::TextureHandle, 3>& dragonTextures, const glm::mat4& dragonFit);
 
 bool runRenderer(engine::Window& window)
 {
     namespace fs = std::filesystem;
+    fs::create_directories("artifacts/vulkan-baseline");
     const fs::path assetsDir{CANDY_ASSETS_DIR};
 
-    engine::GlRenderer renderer;
+    auto result = engine::createRenderer(engine::RenderBackend::OpenGL);
+    if (!result) {
+        engine::Log::error("runRenderer: creation failed: {}", result.error().message);
+        return false;
+    }
+    auto owner = std::move(*result);
+    engine::Renderer& renderer = *owner;
     if (auto initialized = renderer.init(); !initialized) {
         engine::Log::error("runRenderer: init failed: {}", initialized.error().message);
         return false;
@@ -1672,8 +1680,8 @@ bool runRenderer(engine::Window& window)
     // screenshot is where mesh-vs-collider agreement (the quad diagonal), the
     // regenerated blend map and the avatar grounding are verified visually.
     const engine::Terrain terrain = engine::Terrain::makeHills();
-    const uint32_t terrainMesh = renderer.uploadMesh(engine::generateTerrainMesh(terrain));
-    const std::array<uint32_t, 5> terrainTextures = {
+    const engine::MeshHandle terrainMesh = renderer.uploadMesh(engine::generateTerrainMesh(terrain));
+    const std::array<engine::TextureHandle, 5> terrainTextures = {
         renderer.createTextureFromFile((assetsDir / "terrain/blendMap.png").string(), true),
         renderer.createTextureFromFile((assetsDir / "terrain/grass.png").string(), true),
         renderer.createTextureFromFile((assetsDir / "terrain/rTexture.png").string(), true),
@@ -1727,13 +1735,13 @@ bool runRenderer(engine::Window& window)
     if (!fs::exists(specularFile)) {
         specularFile = fallback("Ganfaul_specular.png");
     }
-    const std::array<uint32_t, 3> dragonTextures = {
+    const std::array<engine::TextureHandle, 3> dragonTextures = {
         renderer.createTextureFromFile(diffuseFile, true),
         renderer.createTextureFromFile(normalFile),
         renderer.createTextureFromFile(specularFile),
     };
     // GPU skinning (the palette formula handles the unit compensation).
-    std::vector<uint32_t> dragonMeshHandles;
+    std::vector<engine::MeshHandle> dragonMeshHandles;
     for (const auto& mesh : dragon->meshes()) {
         dragonMeshHandles.push_back(renderer.uploadMesh(mesh));
     }
@@ -1743,14 +1751,23 @@ bool runRenderer(engine::Window& window)
 }
 
 // Second half of the renderer selftest: physics bodies, camera, render passes.
-bool continueRendererTest(engine::Window& window, engine::GlRenderer& renderer,
-    const engine::Terrain& terrain, uint32_t terrainMesh, const std::array<uint32_t, 5>& terrainTextures,
-    engine::Animator&& animator, const std::vector<uint32_t>& dragonMeshHandles,
-    const std::array<uint32_t, 3>& dragonTextures, const glm::mat4& dragonFit)
+bool continueRendererTest(engine::Window& window, engine::Renderer& renderer,
+    const engine::Terrain& terrain, engine::MeshHandle terrainMesh, const std::array<engine::TextureHandle, 5>& terrainTextures,
+    engine::Animator&& animator, const std::vector<engine::MeshHandle>& dragonMeshHandles,
+    const std::array<engine::TextureHandle, 3>& dragonTextures, const glm::mat4& dragonFit)
 {
-    const uint32_t boxMesh = renderer.uploadMesh(engine::makeBoxMesh({0.5F, 0.5F, 0.5F}));
-    const uint32_t sphereMesh = renderer.uploadMesh(engine::makeSphereMesh(0.5F)); // same template as the interactive path
-    const uint32_t cylinderMesh = renderer.uploadMesh(engine::makeCylinderMesh(0.5F, 1.0F));
+    std::vector<glm::mat4> bones;
+    const auto drawInstanced = [&renderer](engine::MeshHandle mesh,
+        std::span<const glm::mat4> instances, const glm::vec3& color) {
+        renderer.draw(engine::InstancedDraw{mesh, {instances.begin(), instances.end()}, color});
+    };
+    const auto drawSkinned = [&renderer, &bones](engine::MeshHandle mesh,
+        const glm::mat4& model, const std::array<engine::TextureHandle, 3>& textures) {
+        renderer.draw(engine::SkinnedDraw{mesh, model, textures, bones});
+    };
+    const engine::MeshHandle boxMesh = renderer.uploadMesh(engine::makeBoxMesh({0.5F, 0.5F, 0.5F}));
+    const engine::MeshHandle sphereMesh = renderer.uploadMesh(engine::makeSphereMesh(0.5F)); // same template as the interactive path
+    const engine::MeshHandle cylinderMesh = renderer.uploadMesh(engine::makeCylinderMesh(0.5F, 1.0F));
 
     engine::PhysicsWorld physics;
     physics.addStaticTerrain(terrain);
@@ -1770,7 +1787,7 @@ bool continueRendererTest(engine::Window& window, engine::GlRenderer& renderer,
     camera.pitch = 25.0F;
     camera.yaw = 210.0F;
 
-    engine::GlRenderer::Environment environment{
+    engine::Environment environment{
         .view = camera.viewMatrix(),
         .projection = camera.projectionMatrix(
             static_cast<float>(framebufferWidth) / static_cast<float>(framebufferHeight)),
@@ -1803,42 +1820,54 @@ bool continueRendererTest(engine::Window& window, engine::GlRenderer& renderer,
     for (int frame = 0; frame < 3; ++frame) {
         animator.update(1.0F / 30.0F); // advance deeper into the walk cycle
         if (frame >= 1) {
-            renderer.setBonePalette(animator.bonePalette());
+            const auto palette = animator.bonePalette();
+            bones.assign(palette.begin(), palette.end());
         }
         physics.step(1.0F / 60.0F);
 
+        renderer.beginFrame(environment);
         renderer.beginShadowPass(lightViewProjection);
-        renderer.drawTerrain(terrainMesh, terrainTextures);
-        for (const uint32_t meshHandle : dragonMeshHandles) {
-            renderer.drawSkinned(meshHandle, dragonWorld, dragonTextures.data());
+        renderer.draw(engine::TerrainDraw{terrainMesh, terrainTextures});
+        for (const engine::MeshHandle meshHandle : dragonMeshHandles) {
+            drawSkinned(meshHandle, dragonWorld, dragonTextures);
         }
-        renderer.drawInstanced(
+        drawInstanced(
             boxMesh, buildInstances(engine::PhysicsBodyDesc::Shape::Box), {0.6F, 0.4F, 0.3F});
-        renderer.drawInstanced(
+        drawInstanced(
             sphereMesh, buildInstances(engine::PhysicsBodyDesc::Shape::Sphere), {0.3F, 0.5F, 0.7F});
-        renderer.drawInstanced(
+        drawInstanced(
             cylinderMesh, buildInstances(engine::PhysicsBodyDesc::Shape::Cylinder), {0.4F, 0.6F, 0.4F});
         renderer.endShadowPass();
 
-        renderer.beginFrame(environment);
+        renderer.beginMainPass();
         renderer.drawSky();
-        renderer.drawTerrain(terrainMesh, terrainTextures);
-        for (const uint32_t meshHandle : dragonMeshHandles) {
-            renderer.drawSkinned(meshHandle, dragonWorld, dragonTextures.data());
+        renderer.draw(engine::TerrainDraw{terrainMesh, terrainTextures});
+        for (const engine::MeshHandle meshHandle : dragonMeshHandles) {
+            drawSkinned(meshHandle, dragonWorld, dragonTextures);
         }
-        renderer.drawInstanced(
+        drawInstanced(
             boxMesh, buildInstances(engine::PhysicsBodyDesc::Shape::Box), {0.6F, 0.4F, 0.3F});
-        renderer.drawInstanced(
+        drawInstanced(
             sphereMesh, buildInstances(engine::PhysicsBodyDesc::Shape::Sphere), {0.3F, 0.5F, 0.7F});
-        renderer.drawInstanced(
+        drawInstanced(
             cylinderMesh, buildInstances(engine::PhysicsBodyDesc::Shape::Cylinder), {0.4F, 0.6F, 0.4F});
-        renderer.finishFrame();
+        renderer.endMainPass();
 
         if (frame == 0) {
-            engine::saveGlScreenshot("build/selftest_bind.png");
+            if (!renderer.saveScreenshot("artifacts/vulkan-baseline/selftest_bind.png")) { return false; }
         } else if (frame == 1) {
-            engine::saveGlScreenshot("build/selftest_probe.png");
+            if (!renderer.saveScreenshot("artifacts/vulkan-baseline/selftest_probe.png")) { return false; }
+            renderer.beginOverlayPass();
+            renderer.draw(engine::WireframeDraw{terrainMesh, {1.0F, 0.8F, 0.1F}, 0.35F});
+            // Keep the overlay probe beside the avatar, inside this camera's view.
+            const glm::mat4 overlayInstance = glm::translate(glm::mat4{1.0F},
+                glm::vec3{dragonWorld[3]} + glm::vec3{2.0F, 1.0F, 0.0F});
+            renderer.draw(engine::ColliderDraw{boxMesh, {overlayInstance},
+                {0.1F, 1.0F, 0.2F}, 0.5F});
+            renderer.endOverlayPass();
+            if (!renderer.saveScreenshot("artifacts/vulkan-baseline/selftest_overlays.png")) { return false; }
         }
+        renderer.present(window);
     }
 
     // CORPSE-vs-props check: drop a ragdoll onto a static box platform +
@@ -1925,7 +1954,7 @@ bool continueRendererTest(engine::Window& window, engine::GlRenderer& renderer,
         camera.distance = 9.0F;
         camera.pitch = 32.0F;
         camera.yaw = 200.0F;
-        const engine::GlRenderer::Environment ragdollEnvironment{
+        const engine::Environment ragdollEnvironment{
             .view = camera.viewMatrix(),
             .projection = camera.projectionMatrix(
                 static_cast<float>(framebufferWidth) / static_cast<float>(framebufferHeight)),
@@ -1953,36 +1982,44 @@ bool continueRendererTest(engine::Window& window, engine::GlRenderer& renderer,
             colliderCaps.push_back(glm::translate(glm::mat4{1.0F}, collider.center - collider.rotation * capOffset) * capScale);
         }
 
-        renderer.setBonePalette(animator.bonePalette()); // the ragdoll pose
+        const auto palette = animator.bonePalette();
+        bones.assign(palette.begin(), palette.end()); // the ragdoll pose
+        renderer.beginFrame(ragdollEnvironment);
         for (const bool shadow : {true, false}) {
             if (shadow) {
                 renderer.beginShadowPass(ragdollLightProjection);
             } else {
-                renderer.beginFrame(ragdollEnvironment);
+                renderer.beginMainPass();
                 renderer.drawSky();
             }
-            renderer.drawTerrain(terrainMesh, terrainTextures);
-            for (const uint32_t meshHandle : dragonMeshHandles) {
-                renderer.drawSkinned(meshHandle, dragonWorld, dragonTextures.data());
+            renderer.draw(engine::TerrainDraw{terrainMesh, terrainTextures});
+            for (const engine::MeshHandle meshHandle : dragonMeshHandles) {
+                drawSkinned(meshHandle, dragonWorld, dragonTextures);
             }
             for (const auto [shape, mesh] : {
                      std::pair{engine::PhysicsBodyDesc::Shape::Box, boxMesh},
                      std::pair{engine::PhysicsBodyDesc::Shape::Sphere, sphereMesh},
                      std::pair{engine::PhysicsBodyDesc::Shape::Cylinder, cylinderMesh}}) {
-                renderer.drawInstanced(mesh, buildInstances(shape), {0.6F, 0.4F, 0.3F});
+                drawInstanced(mesh, buildInstances(shape), {0.6F, 0.4F, 0.3F});
             }
-            renderer.drawInstanced(boxMesh, std::span{&platformInstance, 1}, {0.45F, 0.42F, 0.4F});
-            renderer.drawInstanced(cylinderMesh, std::span{&pillarInstance, 1}, {0.45F, 0.42F, 0.4F});
-            renderer.drawInstanced(cylinderMesh, colliderSegments, {0.1F, 1.0F, 0.2F});
-            renderer.drawInstanced(sphereMesh, colliderCaps, {0.1F, 1.0F, 0.2F});
+            drawInstanced(boxMesh, std::span{&platformInstance, 1}, {0.45F, 0.42F, 0.4F});
+            drawInstanced(cylinderMesh, std::span{&pillarInstance, 1}, {0.45F, 0.42F, 0.4F});
+            drawInstanced(cylinderMesh, colliderSegments, {0.1F, 1.0F, 0.2F});
+            drawInstanced(sphereMesh, colliderCaps, {0.1F, 1.0F, 0.2F});
             if (shadow) {
                 renderer.endShadowPass();
             } else {
-                renderer.finishFrame();
+                renderer.endMainPass();
             }
         }
 
-        return engine::saveGlScreenshot("build/selftest_ragdoll_colliders.png");
+        const bool saved = renderer.saveScreenshot("artifacts/vulkan-baseline/selftest_ragdoll_colliders.png");
+        renderer.present(window);
+        if (!saved || dragonMeshHandles.empty()) {
+            return false;
+        }
+        return runRendererContractTest(renderer, window, dragonMeshHandles.front(),
+            dragonTextures, environment, dragonWorld, bones);
     }
 }
 } // namespace selftest

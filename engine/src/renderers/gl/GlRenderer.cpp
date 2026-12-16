@@ -1,4 +1,12 @@
+#ifndef GLEW_STATIC
 #define GLEW_STATIC
+#endif
+
+#include <algorithm>
+#include <stdexcept>
+#include "engine/renderers/Renderer.hpp"
+#include "engine/ui/Ui.hpp"
+#include "engine/platform/Window.hpp"
 
 #include "engine/renderers/gl/GlRenderer.hpp"
 
@@ -262,7 +270,7 @@ void GlRenderer::bindCommonState()
     glCullFace(GL_BACK);
 }
 
-void GlRenderer::drawMesh(uint32_t mesh, const glm::mat4& model)
+void GlRenderer::drawMesh(uint32_t mesh, const glm::mat4& model, const glm::vec3& color)
 {
     if (mesh == 0) {
         return;
@@ -274,7 +282,7 @@ void GlRenderer::drawMesh(uint32_t mesh, const glm::mat4& model)
         resetInstanceZero();
     } else {
         m_programs.simple.use();
-        m_programs.simple.setVec3("uColor", {0.45F, 0.47F, 0.52F});
+        m_programs.simple.setVec3("uColor", color);
         resetInstanceZero();
         glBindTextureUnit(8, 0);
     }
@@ -388,6 +396,9 @@ void GlRenderer::drawTerrainWireframe(uint32_t mesh, const glm::vec3& color, flo
     if (mesh == 0 || m_inShadowPass) {
         return;
     }
+    // Wireframe packets must not inherit a preceding draw's transforms.
+    uploadModelMatrix(glm::mat4{1.0F});
+    resetInstanceZero();
     m_programs.debugWire.use();
     m_programs.debugWire.setVec3("uColor", color);
     m_programs.debugWire.setFloat("uAlpha", alpha);
@@ -413,6 +424,125 @@ void GlRenderer::drawSky()
     glDrawArrays(GL_TRIANGLES, 0, 3);
     glDepthMask(GL_TRUE);
     glEnable(GL_DEPTH_TEST);
+}
+
+} // namespace engine
+
+namespace engine {
+
+GlRenderer::~GlRenderer()
+{
+    const std::array<unsigned int, 6> buffers{
+        m_cameraUbo, m_lightUbo, m_modelUbo, m_bonesUbo, m_instancesUbo, m_shadowUbo};
+    for (const auto buffer : buffers) {
+        if (buffer != 0) {
+            glDeleteBuffers(1, &buffer);
+        }
+    }
+    if (m_shadowFbo != 0) {
+        glDeleteFramebuffers(1, &m_shadowFbo);
+    }
+    if (m_shadowDepthTexture != 0) {
+        glDeleteTextures(1, &m_shadowDepthTexture);
+    }
+    if (m_emptyVao != 0) {
+        glDeleteVertexArrays(1, &m_emptyVao);
+    }
+}
+
+namespace {
+
+// OpenGL consumes CPU packets synchronously; no references escape draw().
+class GlBackend final : public Renderer {
+public:
+    std::expected<void, AssetError> init() override { return m_gl.init(); }
+    void resize(int width, int height) override { m_gl.resize(width, height); }
+    MeshHandle uploadMesh(const Mesh& mesh) override { return {m_gl.uploadMesh(mesh)}; }
+    TextureHandle createTextureFromFile(const std::string& path, bool srgb) override
+    {
+        return {m_gl.createTextureFromFile(path, srgb)};
+    }
+    void beginFrame(const Environment& environment) override { m_environment = environment; }
+    void beginShadowPass(const glm::mat4& lightViewProjection) override
+    {
+        m_gl.beginShadowPass(lightViewProjection);
+    }
+    void endShadowPass() override { m_gl.endShadowPass(); }
+    void beginMainPass() override
+    {
+        m_gl.beginFrame(GlRenderer::Environment{
+            .view = m_environment.view,
+            .projection = m_environment.projection,
+            .cameraPosition = m_environment.cameraPosition,
+            .sunDirection = m_environment.sunDirection,
+            .sunColor = m_environment.sunColor,
+            .ambient = m_environment.ambient});
+    }
+    void endMainPass() override { m_gl.finishFrame(); }
+    void beginOverlayPass() override {}
+    void endOverlayPass() override {}
+    void renderUi(Ui& ui) override { ui.renderFrame(); }
+    void present(Window& window) override { window.swapBuffers(); }
+    bool saveScreenshot(const std::string& path) override { return saveGlScreenshot(path); }
+
+    void draw(const MeshDraw& packet) override
+    {
+        m_gl.drawMesh(packet.mesh.value, packet.model, packet.color);
+    }
+    void draw(const TerrainDraw& packet) override
+    {
+        std::array<uint32_t, 5> textures{};
+        for (size_t i = 0; i < textures.size(); ++i) {
+            textures[i] = packet.textures[i].value;
+        }
+        m_gl.drawTerrain(packet.mesh.value, textures);
+    }
+    void draw(const SkinnedDraw& packet) override
+    {
+        std::array<glm::mat4, 128> bones;
+        if (packet.bones.size() > bones.size()) {
+            throw std::invalid_argument("Skinned draw exceeds 128 bones");
+        }
+        bones.fill(glm::mat4{1.0F});
+        std::copy(packet.bones.begin(), packet.bones.end(), bones.begin());
+        m_gl.setBonePalette(bones);
+        std::array<uint32_t, 3> textures{};
+        for (size_t i = 0; i < textures.size(); ++i) {
+            textures[i] = packet.textures[i].value;
+        }
+        m_gl.drawSkinned(packet.mesh.value, packet.model, textures.data());
+    }
+    void draw(const InstancedDraw& packet) override
+    {
+        m_gl.drawInstanced(packet.mesh.value, packet.instances, packet.color);
+    }
+    void draw(const ColliderDraw& packet) override
+    {
+        m_gl.drawColliders(packet.mesh.value, packet.instances, packet.color, packet.alpha);
+    }
+    void draw(const WireframeDraw& packet) override
+    {
+        m_gl.drawTerrainWireframe(packet.mesh.value, packet.color, packet.alpha);
+    }
+    void drawSky() override { m_gl.drawSky(); }
+
+private:
+    GlRenderer m_gl;
+    Environment m_environment;
+};
+
+} // namespace
+
+std::expected<std::unique_ptr<Renderer>, AssetError> createRenderer(RenderBackend backend)
+{
+    switch (backend) {
+    case RenderBackend::OpenGL:
+        return std::unique_ptr<Renderer>{std::make_unique<GlBackend>()};
+    case RenderBackend::Vulkan:
+        return std::unexpected(AssetError{AssetError::Kind::Unsupported,
+            "Vulkan renderer is not implemented yet"});
+    }
+    return std::unexpected(AssetError{AssetError::Kind::Unsupported, "Unknown renderer backend"});
 }
 
 } // namespace engine

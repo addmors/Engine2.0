@@ -22,7 +22,33 @@ int main(int argc, char* argv[]) try
 
     std::println("=== candy: Engine 2.0 (M0 skeleton) ===");
     engine::Log::init("candy");
-    engine::Log::info("starting (selftest: {})", selftest);
+    std::string_view renderer = "gl";
+    for (size_t index = 0; index < args.size(); ++index) {
+        const std::string_view argument{args[index]};
+        std::string_view value;
+        if (argument == "--renderer") {
+            if (index + 1 >= args.size()
+                || std::string_view{args[index + 1]}.starts_with("--")) {
+                engine::Log::error("--renderer requires a value (gl, opengl, or vulkan)");
+                return 1;
+            }
+            value = args[++index];
+        } else if (argument.starts_with("--renderer=")) {
+            value = argument.substr(std::string_view{"--renderer="}.size());
+        } else {
+            continue;
+        }
+        if (value == "vulkan") {
+            engine::Log::error("Vulkan renderer is not available yet");
+            return 1;
+        }
+        if (value != "gl" && value != "opengl") {
+            engine::Log::error("Unknown renderer '{}'; expected gl, opengl, or vulkan", value);
+            return 1;
+        }
+        renderer = value;
+    }
+    engine::Log::info("starting (selftest: {}, renderer: {})", selftest, renderer);
 
     if (selftest && !selftest::runHeadless()) {
         engine::Log::error("selftest failed");

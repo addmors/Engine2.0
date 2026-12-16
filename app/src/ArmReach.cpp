@@ -11,7 +11,7 @@
 
 #include <engine/assets/Animator.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
-#include <engine/renderers/gl/GlRenderer.hpp>
+#include <engine/renderers/Renderer.hpp>
 #include <engine/scene/Camera.hpp>
 
 #include "ArmReach.hpp"
@@ -155,7 +155,7 @@ void ArmReach::drawPanel()
     ImGui::End();
 }
 
-void ArmReach::drawDebug(engine::GlRenderer& renderer, const uint32_t sphereMesh) const
+void ArmReach::drawDebug(engine::Renderer& renderer, const engine::MeshHandle sphereMesh) const
 {
     const IkTuning& ik = m_tuning;
     if (!ik.drawDebug || !ik.hasTarget) {
@@ -163,11 +163,11 @@ void ArmReach::drawDebug(engine::GlRenderer& renderer, const uint32_t sphereMesh
     }
     glm::mat4 desiredMark
         = glm::scale(glm::translate(glm::mat4{1.0F}, ik.desiredTarget), glm::vec3{0.03F});
-    renderer.drawInstanced(sphereMesh, std::span{&desiredMark, 1}, {0.2F, 0.9F, 0.3F});
+    renderer.draw(engine::InstancedDraw{sphereMesh, {desiredMark}, {0.2F, 0.9F, 0.3F}});
     if (ik.clamped) {
         glm::mat4 clampedMark
             = glm::scale(glm::translate(glm::mat4{1.0F}, ik.clampedTarget), glm::vec3{0.05F});
-        renderer.drawInstanced(sphereMesh, std::span{&clampedMark, 1}, {1.0F, 0.25F, 0.15F});
+        renderer.draw(engine::InstancedDraw{sphereMesh, {clampedMark}, {1.0F, 0.25F, 0.15F}});
     }
 }
 
