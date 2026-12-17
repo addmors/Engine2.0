@@ -43,3 +43,4 @@ artifacts/vulkan-stage3/
 
 # Local stage 5 render comparisons and validation helpers.
 artifacts/vulkan-stage5/
+artifacts/vulkan-stage6/

@@ -4,6 +4,7 @@
 #include <exception>
 #include <filesystem>
 #include <engine/renderers/StaticSceneFixture.hpp>
+#include <engine/renderers/SkinnedSceneFixture.hpp>
 #include <print>
 #include <ranges>
 #include <span>
@@ -55,12 +56,13 @@ int main(int argc, char* argv[]) try
         engine::Log::error("--vulkan-smoke requires --renderer=vulkan");
         return 1;
     }
-    if (staticScene) {
+    const bool skinnedScene = std::ranges::find(args, std::string_view{"--skinned-scene"}) != args.end();
+    if (staticScene || skinnedScene) {
         engine::WindowDesc desc;
         desc.width = 960;
         desc.height = 540;
         desc.resizable = true;
-        desc.title = "candy [static scene]";
+        desc.title = skinnedScene ? "candy [skinned scene]" : "candy [static scene]";
         desc.api = renderer == "vulkan" ? engine::WindowApi::Vulkan : engine::WindowApi::OpenGL;
         engine::Window window{desc};
         std::unique_ptr<engine::Renderer> graphics;
@@ -72,9 +74,13 @@ int main(int argc, char* argv[]) try
             graphics = std::move(*result);
         }
         if (auto result = graphics->init(); !result) { throw std::runtime_error(result.error().message); }
-        const auto fixture = engine::uploadStaticSceneFixture(*graphics);
+        std::unique_ptr<engine::SkinnedSceneFixture> skin;
+        engine::StaticSceneFixture fixture;
+        if (skinnedScene) { skin = std::make_unique<engine::SkinnedSceneFixture>(*graphics); }
+        else { fixture = engine::uploadStaticSceneFixture(*graphics); }
+        if (skin && selftest && renderer == "vulkan") { skin->validateRejectedDraws(*graphics); }
         unsigned frame = 0;
-        while (!window.shouldClose() && (!selftest || frame < 120)) {
+        while (!window.shouldClose() && (!selftest || frame < (skin ? 160U : 120U))) {
             engine::Window::pollEvents();
             if (window.keyPressed(GLFW_KEY_ESCAPE)) { window.requestClose(); }
             const auto [width, height] = window.framebufferSize();
@@ -83,22 +89,35 @@ int main(int argc, char* argv[]) try
                 continue;
             }
             graphics->resize(width, height);
-            graphics->beginFrame(engine::staticSceneEnvironment(static_cast<float>(width) / static_cast<float>(height)));
+            graphics->beginFrame(skin ? skin->environment(static_cast<float>(width) / static_cast<float>(height)) : engine::staticSceneEnvironment(static_cast<float>(width) / static_cast<float>(height)));
             graphics->beginMainPass();
-            engine::drawStaticSceneFixture(*graphics, fixture);
+            if (skin) { skin->draw(*graphics, frame); } else { engine::drawStaticSceneFixture(*graphics, fixture); }
             graphics->endMainPass();
-            if (selftest && renderer != "vulkan" && frame == 10) {
+            if (selftest && skin && (frame == 10 || frame == 40 || frame == 70 || frame == 100)) {
+                std::filesystem::create_directories("artifacts/vulkan-stage6");
+                const std::string path = std::string{"artifacts/vulkan-stage6/skin-"}
+                    + (renderer == "vulkan" ? "vulkan-" : "gl-") + std::to_string(frame) + ".png";
+                if (renderer == "vulkan") { engine::requestVulkanValidationCapture(*graphics, path); }
+                else if (!graphics->saveScreenshot(path)) { return 1; }
+            }
+            if (selftest && !skin && renderer != "vulkan" && frame == 10) {
                 std::filesystem::create_directories("artifacts/vulkan-stage5");
                 if (!graphics->saveScreenshot("artifacts/vulkan-stage5/static-gl.png")) { return 1; }
             }
             graphics->present(window);
+            if (selftest && skin) {
+                if (frame == 120) { glfwSetWindowSize(window.handle(), 800, 600); }
+                if (frame == 130) { glfwIconifyWindow(window.handle()); engine::Window::pollEvents(); glfwRestoreWindow(window.handle()); }
+                if (frame == 140) { glfwSetWindowSize(window.handle(), 960, 540); }
+            }
             ++frame;
         }
+        if (skin && renderer == "vulkan" && !engine::finishVulkanValidation(*graphics)) { return 1; }
         return 0;
     }
     if (renderer == "vulkan") {
         if (!smoke && !selftest) {
-            engine::Log::error("Vulkan supports static scenes only; use --static-scene, --vulkan-smoke or --selftest");
+            engine::Log::error("Use --static-scene, --skinned-scene, --vulkan-smoke or --selftest for Vulkan");
             return 1;
         }
         if (selftest && !selftest::runHeadless()) {

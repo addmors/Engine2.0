@@ -22,6 +22,7 @@
 #include <fstream>
 #include <filesystem>
 #include <cstring>
+#include <cmath>
 #include <stb_image_write.h>
 #include <limits>
 #include <memory>
@@ -86,17 +87,19 @@ struct alignas(16) SceneUniform {
 struct DrawConstants {
     glm::mat4 model{1.0F};
     glm::vec4 color{1.0F};
-    uint32_t terrain{}, instanced{}, pad0{}, pad1{};
+    uint32_t terrain{}, instanced{}, skinned{}, boneOffset{};
 };
 static_assert(sizeof(SceneUniform) == 128 && sizeof(DrawConstants) == 96);
 static_assert(offsetof(SceneUniform, camera) == 64 && offsetof(SceneUniform, ambient) == 112);
 static_assert(offsetof(DrawConstants, color) == 64 && offsetof(DrawConstants, terrain) == 80
-    && offsetof(DrawConstants, instanced) == 84);
+    && offsetof(DrawConstants, instanced) == 84 && offsetof(DrawConstants, skinned) == 88
+    && offsetof(DrawConstants, boneOffset) == 92);
 struct Packet {
     MeshHandle mesh;
     DrawConstants constants;
     std::array<TextureHandle, 5> textures{};
     std::vector<glm::mat4> instances;
+    std::vector<glm::mat4> bones;
     vk::DescriptorSet descriptor;
     uint32_t firstInstance{};
 };
@@ -171,6 +174,10 @@ public:
         if (m_instance.instance != VK_NULL_HANDLE) {
             vkb::destroy_instance(m_instance);
         }
+        if (&m_validation == &m_ownedValidation) {
+            Log::info("Vulkan renderer shutdown: {} validation errors, {} warnings",
+                m_validation.errors.load(), m_validation.warnings.load());
+        }
     }
 
     std::expected<void, AssetError> init() override
@@ -181,9 +188,23 @@ public:
     void resize(int width, int height) override { m_dirty = m_dirty || width != m_width || height != m_height; }
     MeshHandle uploadMesh(const Mesh& mesh) override
     {
+        int maxBone = -1;
+        for (const auto& vertex : mesh.vertices) {
+            for (size_t i = 0; i < 4; ++i) {
+                const auto weight = vertex.boneWeights[i];
+                if (!std::isfinite(weight) || weight < 0.0F) {
+                    throw std::runtime_error("Invalid Vulkan bone weight");
+                }
+                if (weight == 0.0F) { continue; }
+                const auto id = vertex.boneIds[i];
+                if (id < 0 || id >= 128) { throw std::runtime_error("Invalid Vulkan bone ID"); }
+                maxBone = std::max(maxBone, id);
+            }
+        }
         auto command = beginUpload();
         m_meshes.push_back(m_resources->uploadMesh(mesh, command, m_uploadStaging));
         endUpload(command);
+        m_meshMaxBone.push_back(maxBone);
         return {static_cast<uint32_t>(m_meshes.size())};
     }
     TextureHandle createTextureFromFile(const std::string& path, bool srgb) override
@@ -223,7 +244,25 @@ public:
         Packet packet; packet.mesh = value.mesh; packet.textures = value.textures;
         packet.constants.terrain = 1; m_packets.push_back(std::move(packet));
     }
-    void draw(const SkinnedDraw&) override { throw std::runtime_error("Vulkan skinning requires stage 6"); }
+    void draw(const SkinnedDraw& value) override
+    {
+        if (!value.mesh || value.mesh.value > m_meshes.size()
+            || value.bones.empty() || value.bones.size() > 128
+            || m_meshMaxBone[value.mesh.value - 1] >= static_cast<int>(value.bones.size())) {
+            throw std::runtime_error("Invalid Vulkan skinned mesh/palette range");
+        }
+        for (const auto& bone : value.bones) {
+            for (int c = 0; c < 4; ++c) {
+                for (int r = 0; r < 4; ++r) {
+                    if (!std::isfinite(bone[c][r])) { throw std::runtime_error("Non-finite Vulkan bone matrix"); }
+                }
+            }
+        }
+        Packet packet; packet.mesh = value.mesh; packet.constants.model = value.model;
+        packet.constants.skinned = 1; packet.bones = value.bones;
+        std::copy(value.textures.begin(), value.textures.end(), packet.textures.begin());
+        m_packets.push_back(std::move(packet));
+    }
     void draw(const ColliderDraw&) override { throw std::runtime_error("Vulkan colliders require stage 7"); }
     void draw(const WireframeDraw&) override { throw std::runtime_error("Vulkan wireframe requires stage 7"); }
     void drawSky() override { throw std::runtime_error("Vulkan sky requires stage 7"); }
@@ -300,6 +339,8 @@ public:
         failAfter("swapchain");
     }
 
+    void requestCapture(const std::string& path) { m_capturePath = path; }
+    bool validationPassed() { waitIdle(); return m_validation.errors == 0; }
     bool draw()
     {
         const auto [width, height] = m_window.framebufferSize();
@@ -476,6 +517,9 @@ private:
     }
     void prepareFrame(Frame& frame)
     {
+        if (m_packets.size() > 1024) { throw std::runtime_error("Vulkan frame exceeds 1024 draws"); }
+        const auto maxMatrices = vk::PhysicalDevice{m_device.physical_device.physical_device}
+            .getProperties().limits.maxStorageBufferRange / sizeof(glm::mat4);
         // Input projections retain OpenGL clip space for the shared CPU frustum.
         // Convert only the GPU projection: [-w,w] -> [0,w], Y down.
         glm::mat4 clip{1.0F}; clip[1][1] = -1; clip[2][2] = 0.5F; clip[3][2] = 0.5F;
@@ -486,8 +530,15 @@ private:
         std::vector<glm::mat4> instances{glm::mat4{1}};
         for (auto& packet : m_packets) {
             if (!packet.mesh || packet.mesh.value > m_meshes.size()) { throw std::runtime_error("Invalid Vulkan mesh handle"); }
+            if (packet.instances.size() > maxMatrices || packet.bones.size() > maxMatrices
+                || instances.size() > maxMatrices - packet.instances.size()
+                || instances.size() + packet.instances.size() > maxMatrices - packet.bones.size()) {
+                throw std::runtime_error("Vulkan draw matrix storage limit exceeded");
+            }
             packet.firstInstance = static_cast<uint32_t>(instances.size());
             instances.insert(instances.end(), packet.instances.begin(), packet.instances.end());
+            packet.constants.boneOffset = static_cast<uint32_t>(instances.size());
+            instances.insert(instances.end(), packet.bones.begin(), packet.bones.end());
         }
         const auto bytes = std::as_bytes(std::span{instances});
         if (bytes.size() > vk::PhysicalDevice{m_device.physical_device.physical_device}.getProperties().limits.maxStorageBufferRange) {
@@ -498,7 +549,6 @@ private:
         }
         m_resources->write(frame.storage, bytes);
         m_vkDevice.resetDescriptorPool(*frame.descriptors);
-        if (m_packets.size() > 1024) { throw std::runtime_error("Vulkan frame exceeds 1024 draws"); }
         for (auto& packet : m_packets) {
             packet.descriptor = m_vkDevice.allocateDescriptorSets(vk::DescriptorSetAllocateInfo{}
                 .setDescriptorPool(*frame.descriptors).setSetLayouts(*m_descriptorLayout)).front();
@@ -507,7 +557,7 @@ private:
             std::array<vk::DescriptorImageInfo,5> images;
             for (size_t i=0; i<images.size(); ++i) {
                 const auto handle = packet.textures[i].value;
-                if (handle > m_textures.size() || (packet.constants.terrain && !handle)) { throw std::runtime_error("Invalid Vulkan texture handle"); }
+                if (handle > m_textures.size() || ((packet.constants.terrain || (packet.constants.skinned && i < 3)) && !handle)) { throw std::runtime_error("Invalid Vulkan texture handle"); }
                 images[i] = vk::DescriptorImageInfo{*m_sampler,*m_textures[handle ? handle-1 : 0].view,vk::ImageLayout::eShaderReadOnlyOptimal};
             }
             const std::array writes{
@@ -533,12 +583,14 @@ private:
         if (m_swapchain->bootstrap.image_format == VK_FORMAT_B8G8R8A8_UNORM) {
             for (size_t i=0; i<pixels.size(); i+=4) { std::swap(pixels[i],pixels[i+2]); }
         }
-        std::filesystem::create_directories("artifacts/vulkan-stage5");
-        if (!stbi_write_png("artifacts/vulkan-stage5/static-vulkan.png", static_cast<int>(extent.width),
+        const auto path = m_capturePath.empty() ? std::string{"artifacts/vulkan-stage5/static-vulkan.png"} : m_capturePath;
+        std::filesystem::create_directories(std::filesystem::path{path}.parent_path());
+        if (!stbi_write_png(path.c_str(), static_cast<int>(extent.width),
                 static_cast<int>(extent.height), 4, pixels.data(), static_cast<int>(extent.width)*4)) {
             throw std::runtime_error("Validation capture PNG failed");
         }
-        Log::info("Static validation capture saved: artifacts/vulkan-stage5/static-vulkan.png");
+        Log::info("Validation capture saved: {}", path);
+        m_capturePath.clear();
     }
 
     void recreate()
@@ -598,7 +650,10 @@ private:
         const std::array attributes{
             vk::VertexInputAttributeDescription{0, 0, vk::Format::eR32G32B32Sfloat, offsetof(Vertex, position)},
             vk::VertexInputAttributeDescription{1, 0, vk::Format::eR32G32Sfloat, offsetof(Vertex, uv)},
-            vk::VertexInputAttributeDescription{2, 0, vk::Format::eR32G32B32Sfloat, offsetof(Vertex, normal)}};
+            vk::VertexInputAttributeDescription{2, 0, vk::Format::eR32G32B32Sfloat, offsetof(Vertex, normal)},
+            vk::VertexInputAttributeDescription{3, 0, vk::Format::eR32G32B32Sfloat, offsetof(Vertex, tangent)},
+            vk::VertexInputAttributeDescription{4, 0, vk::Format::eR32G32B32A32Sint, offsetof(Vertex, boneIds)},
+            vk::VertexInputAttributeDescription{5, 0, vk::Format::eR32G32B32A32Sfloat, offsetof(Vertex, boneWeights)}};
         const auto vertexInput = vk::PipelineVertexInputStateCreateInfo{}
             .setVertexBindingDescriptions(binding).setVertexAttributeDescriptions(attributes);
         const auto assembly = vk::PipelineInputAssemblyStateCreateInfo{}.setTopology(vk::PrimitiveTopology::eTriangleList);
@@ -680,7 +735,7 @@ private:
         }
         command.endRendering();
         // A single automated validation capture; the public screenshot API belongs to stage 8.
-        const bool capture = m_automated && frames == 10;
+        const bool capture = !m_capturePath.empty() || (m_automated && frames == 10);
         if (capture) {
             m_captureBuffer = m_resources->buffer(static_cast<vk::DeviceSize>(extent.width)*extent.height*4,
                 vk::BufferUsageFlagBits::eTransferDst, true);
@@ -709,6 +764,7 @@ private:
     Window& m_window;
     Validation m_ownedValidation;
     Validation& m_validation;
+    std::vector<int> m_meshMaxBone;
     vkb::Instance m_instance;
     VkSurfaceKHR m_surface = VK_NULL_HANDLE;
     vkb::Device m_device;
@@ -716,6 +772,7 @@ private:
     vk::Queue m_graphics;
     vk::Queue m_present;
     uint32_t m_graphicsFamily = 0;
+    std::string m_capturePath;
     VulkanBuffer m_captureBuffer;
     std::vector<VulkanBuffer> m_uploadStaging;
     std::vector<VulkanMesh> m_meshes;
@@ -739,6 +796,16 @@ private:
 std::unique_ptr<Renderer> createVulkanRenderer(Window& window)
 {
     return std::make_unique<VulkanBackend>(window);
+}
+
+void requestVulkanValidationCapture(Renderer& renderer, const std::string& path)
+{
+    dynamic_cast<VulkanBackend&>(renderer).requestCapture(path);
+}
+
+bool finishVulkanValidation(Renderer& renderer)
+{
+    return dynamic_cast<VulkanBackend&>(renderer).validationPassed();
 }
 
 bool runVulkanSmoke(Window& window, bool automated)

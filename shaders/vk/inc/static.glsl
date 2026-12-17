@@ -11,5 +11,6 @@ layout(push_constant, std430) uniform Draw {
     vec4 color;
     uint terrain;
     uint instanced;
-    uvec2 padding;
+    uint skinned;
+    uint boneOffset;
 } draw;

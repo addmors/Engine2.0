@@ -6,6 +6,7 @@ layout(set = 0, binding = 1) uniform sampler2D textures[5];
 layout(location = 0) in vec3 worldPosition;
 layout(location = 1) in vec3 worldNormal;
 layout(location = 2) in vec2 textureUV;
+layout(location = 3) in vec3 worldTangent;
 layout(location = 0) out vec4 fragColor;
 
 void main()
@@ -21,12 +22,20 @@ void main()
             + texture(textures[4], tiled).rgb * blend.b;
     }
     vec3 n = normalize(worldNormal);
+    if (draw.skinned != 0) {
+        albedo = texture(textures[0], textureUV).rgb;
+        if (textureUV.x >= 0.0 && textureSize(textures[1], 0).x > 1) {
+            vec3 sampled = texture(textures[1], textureUV).xyz * 2.0 - 1.0;
+            vec3 t = normalize(worldTangent - n * dot(worldTangent, n));
+            n = normalize(t * sampled.x + cross(n, t) * sampled.y + n * sampled.z);
+        }
+    }
     vec3 lightDirection = normalize(-environment.sunDirection.xyz);
     float diffuse = max(dot(n, lightDirection), 0.0);
     vec3 viewDirection = normalize(environment.camera.xyz - worldPosition);
     vec3 halfway = normalize(lightDirection + viewDirection);
-    float shininess = draw.terrain != 0 ? 16.0 : 32.0;
-    float strength = draw.terrain != 0 ? 0.02 : 0.15;
+    float shininess = draw.skinned != 0 ? 24.0 : (draw.terrain != 0 ? 16.0 : 32.0);
+    float strength = draw.skinned != 0 ? texture(textures[2], textureUV).r : (draw.terrain != 0 ? 0.02 : 0.15);
     float specular = pow(max(dot(n, halfway), 0.0), shininess) * strength;
     fragColor = vec4(albedo * (environment.ambient.rgb + environment.sunColor.rgb * diffuse)
         + environment.sunColor.rgb * specular, 1.0);

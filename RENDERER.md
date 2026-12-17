@@ -149,8 +149,8 @@ remain subsequent migration stages; this test does not certify scene parity.
 `createVulkanRenderer(window)` returns the window-bound implementation of the
 shared Renderer interface. The window must outlive it; call init before uploads.
 MeshDraw, InstancedDraw and TerrainDraw use the same owning CPU packets as GL.
-Skinned meshes, shadows, sky, overlays, UI and the public screenshot API remain
-future stages and are rejected explicitly. The full Game scene is still GL-only.
+Shadows, sky, overlays, UI and the public screenshot API remain
+future stages and are rejected explicitly. Skinned meshes are supported from stage 6. The full Game scene is still GL-only.
 
 Run the shared static fixture (Escape or close exits):
 
@@ -192,3 +192,51 @@ remain between CPU-generated Vulkan mips and GL driver mips; geometry, winding,
 materials and depth agree. Captures, comparison data and logs are local ignored
 artifacts under artifacts/vulkan-stage5/. Two pre-existing overlay layer API
 version warnings remain; synchronization validation reports zero errors.
+
+
+## Stage 6 skinning
+
+SkinnedDraw uses the shared graphics pipeline with a skinning branch and three
+material maps (sRGB albedo, linear normal and specular). Integer bone IDs and
+weights use the shared Vertex layout. Normals and tangents follow the GL skinning
+math, including the model inverse-transpose and tangent-space normal mapping.
+Lighting matches GL with shadows disabled, as shadows belong to stage 7.
+
+Each queued draw owns its palette. Its matrices occupy a separate range of the
+current frame's std430 matrix storage; push constants at offsets 88 and 92 carry
+the skinning flag and palette matrix offset. Copies and descriptor updates happen
+only after the frame fence. Different objects and frames cannot overwrite each
+other's palettes. The 128-bone limit matches GL; active IDs, palette ranges,
+nonfinite/negative weights, nonfinite matrices and maxStorageBufferRange are
+checked before GPU access. Zero-weight IDs may retain the -1 sentinel and are
+never indexed by the Vulkan shader. Unweighted vertices use identity skinning.
+Animator, IK and ragdoll continue to produce the common CPU palette without
+changes to their algorithms.
+
+
+Run the same animated fixture on both backends:
+
+```powershell
+.\build\debug\app\Debug\candy.exe --selftest --skinned-scene --renderer=gl
+.\build\debug\app\Debug\candy.exe --selftest --skinned-scene --renderer=vulkan
+```
+
+Without --selftest the fixture remains interactive until Escape or close. The
+selftest runs 160 frames with fixed 1/60 s pose/physics steps. It captures bind,
+walking, arm IK and ragdoll at frames 10/40/70/100, each with a second independent
+walking animator. After queuing the first draw, it overwrites caller palette
+storage to exercise ownership. Vulkan additionally rejects empty/oversize and
+out-of-range palettes, invalid active bone IDs, negative/NaN weights and NaN
+matrices. Resize/minimize/restore follows the captures. This fixture intentionally
+omits shadows, sky, overlays and UI from subsequent stages.
+
+Stage 6 debug build, both full backend selftests and both skinned fixtures passed
+on RTX 4080. Synchronization validation and shutdown reported zero errors, with
+the same two external overlay layer warnings. Original GL baseline hashes match.
+All four GL/Vulkan pose captures have silhouette IoU 1.0; maximum mean RGB channel
+error is 0.0391/255. At most 0.077% of pixels differ by more than 8 in a channel,
+with sparse texture-filtering differences (maximum 78/255). Local ignored
+artifacts: artifacts/vulkan-stage6/{skin-*.png,diff-*-x4.png,comparison.json,
+compare.py,poses.png,*.log}. The comparison script uses Pillow. Public Vulkan
+screenshot/UI integration remains in stage 8; validation captures use the
+existing fence-waiting readback path.
