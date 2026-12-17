@@ -4,6 +4,9 @@ layout(set = 0, binding = 0, std140) uniform Environment {
     vec4 sunDirection;
     vec4 sunColor;
     vec4 ambient;
+    mat4 lightViewProjection;
+    vec4 shadowParams;
+    mat4 inverseViewProjection;
 } environment;
 
 layout(push_constant, std430) uniform Draw {

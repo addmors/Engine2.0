@@ -1,6 +1,6 @@
 # План перехода Candy на Vulkan
 
-Статус: пункты 1–6 завершены. Пункт 7 не начат.
+Статус: пункты 1–7 завершены. Пункт 8 не начат.
 
 ## Правила
 - «Выполни пункт N» разрешает только этот этап и проверки. Следующий этап требует отдельной команды.
@@ -73,7 +73,7 @@ Render graph, bindless, async compute, GPU culling и многопоточная
 Готово: позы/масштаб как в GL, палитры независимы, validation чист.
 
 ## 7. Тени, небо, overlays
-Статус: не начат. Зависимости: 6.
+Статус: завершён. Зависимости: 6.
 - Shadow pass для terrain/static/instanced/skinned.
 - Безопасные shadow attachments, depth-write -> shader-read; projection/UV/comparison/bias.
 - Процедурное небо, collider x-ray blending/depth/write.
@@ -136,3 +136,11 @@ Render graph, bindless, async compute, GPU culling и многопоточная
 - Проверки/результаты: debug --target candy и отдельная сборка engine — exit 0; новый код без compiler warnings, сохраняются внешние Bullet C4127 и прежние linker warnings. Полные --selftest --renderer=gl и --renderer=vulkan — exit 0; четыре baseline SHA-256 совпадают с BASELINE.md. Vulkan WSI smoke: 181 кадр, 5 swapchain, 20 suspended/minimized, 2 restore, 2 deferred retirement, 0 validation errors. --selftest --skinned-scene для GL/Vulkan — exit 0, 160 кадров, resize/minimize/restore; Vulkan synchronization validation и shutdown — 0 errors. Негативные проверки empty/129 palette, IDs -1/128, выход ID за фактическую палитру, negative/NaN weights и NaN matrix прошли. Кадры четырёх фаз просмотрены и сравнены: silhouette IoU 1.0 во всех, максимальная средняя ошибка канала 0.0391/255, доля пикселей с ошибкой >8 не более 0.077%, максимум 78 (редкие различия фильтрации текстур). compare.py с допусками прошёл; git diff --check — без ошибок пробелов.
 - Артефакты: artifacts/vulkan-stage6/{build,backend-build,gl-selftest,vulkan-selftest,skinned-gl,skinned-vulkan}.log; skin-{gl,vulkan}-{10,40,70,100}.png, diff-*-x4.png, comparison.json, compare.py, poses.png — локальные ignored, бинарники в git не добавлялись. Документация: RENDERER.md. Коммиты не создавались.
 - Ограничения: полная Game-сцена, тени, небо, overlays, UI и публичный Vulkan screenshot API остаются в пунктах 7–8. Проверочная сцена использует фиксированный шаг и раннюю ragdoll-позу; длительная физика проверяется существующими CPU selftests. Сохраняются два предупреждения внешних VK_LAYER_OW_OVERLAY / VK_LAYER_OW_OBS_HOOK об API 1.2. Допуски учитывают прежнее различие CPU mipmaps Vulkan / GL driver mipmaps; побайтовый паритет не требуется. Windows iconify не гарантирует framebuffer 0x0, OUT_OF_DATE/SUBOPTIMAL отдельно не инжектировались.
+
+
+### Пункт 7 / 2026-12-18 — завершён
+- Статус: завершён; пункт 8 не начат.
+- Изменения: shadow pass для terrain/static/instanced/skinned; отдельные D32 2048x2048 attachments каждого frame context с повторным использованием после fence и depth-write → shader-read barriers. Локальная конверсия light projection Y/depth, front culling, linear sampling с white border, PCF 3x3 и bias 0.0015 согласованы с GL. Процедурное небо; collider x-ray с alpha blending без depth test/write; wireframe с less-depth без записи глубины. fillModeNonSolid проверяется и включается при поддержке, иначе indexed line list; CANDY_VK_FORCE_LINES=1 проверяет fallback. UBO 272 байта с CPU/GLSL offsets. Общая --passes-scene: terrain, static, два instance batches, две палитры bind/walk/IK/ragdoll, overlays; shadow/main используют одну позу без двойного обновления анимации.
+- Проверки/результаты: debug --target candy — exit 0, новый код без compiler warnings; прежние внешние Bullet C4127 и linker warnings сохранены. Полные --selftest --renderer=gl и --renderer=vulkan — exit 0; четыре baseline SHA-256 совпали с BASELINE.md. Vulkan smoke: 181 кадр, 5 swapchain, 20 suspended/minimized, 2 restore, 2 deferred retirement, 0 validation errors. --selftest --passes-scene для GL/Vulkan и forced-line Vulkan — exit 0, по 160 кадров с resize/minimize/restore; synchronization validation и shutdown — 0 errors. Fault injection после resources/swapchain — ожидаемый exit 1, 0 validation errors. Четыре пары кадров просмотрены: максимальная средняя ошибка канала 1.574/255, доля пикселей с ошибкой >8 не более 1.468%, средняя ошибка неба <0.001/255; compare.py с допусками из RENDERER.md прошёл. Независимое ревью lifetime/features/barriers/sky descriptors не выявило существенных ошибок. git diff --check — без ошибок пробелов.
+- Артефакты: artifacts/vulkan-stage7/{build,passes-gl,passes-vulkan,passes-lines,gl-selftest,vulkan-selftest,fail-resources,fail-swapchain}.log; passes-{gl,vulkan,lines}-{10,40,70,100}.png, diff-*-x4.png, comparison.json, compare.py — локальные ignored. Документация: RENDERER.md. Бинарники в git не добавлялись, коммиты не создавались.
+- Ограничения/допустимые отличия: GL drawMesh отвязывает shadow texture unit 8 в main, поэтому обычные MeshDraw теряют прямое освещение; Vulkan использует реальную карту, освещённые грани намеренно ярче. GL-эталон не менялся. Сохраняются различия terrain mipmaps CPU/driver и покрытия линий/depth precision (редкие максимумы ошибки 228/255 на рёбрах). Line fallback показывает обратные рёбра и может повторно смешивать общие рёбра. Требуется linear sampling D32, отсутствие поддержки даёт явную ошибку. Два прежних предупреждения внешних overlay layers API 1.2/1.4 сохранены. Windows iconify не гарантирует framebuffer 0x0; OUT_OF_DATE/SUBOPTIMAL отдельно не инжектировались. UI, публичный Vulkan screenshot API и интеграция полной Game остаются в пункте 8.

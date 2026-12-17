@@ -57,12 +57,13 @@ int main(int argc, char* argv[]) try
         return 1;
     }
     const bool skinnedScene = std::ranges::find(args, std::string_view{"--skinned-scene"}) != args.end();
-    if (staticScene || skinnedScene) {
+    const bool passesScene = std::ranges::find(args, std::string_view{"--passes-scene"}) != args.end();
+    if (staticScene || skinnedScene || passesScene) {
         engine::WindowDesc desc;
         desc.width = 960;
         desc.height = 540;
         desc.resizable = true;
-        desc.title = skinnedScene ? "candy [skinned scene]" : "candy [static scene]";
+        desc.title = passesScene ? "candy [passes scene]" : skinnedScene ? "candy [skinned scene]" : "candy [static scene]";
         desc.api = renderer == "vulkan" ? engine::WindowApi::Vulkan : engine::WindowApi::OpenGL;
         engine::Window window{desc};
         std::unique_ptr<engine::Renderer> graphics;
@@ -76,8 +77,8 @@ int main(int argc, char* argv[]) try
         if (auto result = graphics->init(); !result) { throw std::runtime_error(result.error().message); }
         std::unique_ptr<engine::SkinnedSceneFixture> skin;
         engine::StaticSceneFixture fixture;
-        if (skinnedScene) { skin = std::make_unique<engine::SkinnedSceneFixture>(*graphics); }
-        else { fixture = engine::uploadStaticSceneFixture(*graphics); }
+        if (skinnedScene || passesScene) { skin = std::make_unique<engine::SkinnedSceneFixture>(*graphics); }
+        if (!skin || passesScene) { fixture = engine::uploadStaticSceneFixture(*graphics); }
         if (skin && selftest && renderer == "vulkan") { skin->validateRejectedDraws(*graphics); }
         unsigned frame = 0;
         while (!window.shouldClose() && (!selftest || frame < (skin ? 160U : 120U))) {
@@ -89,11 +90,37 @@ int main(int argc, char* argv[]) try
                 continue;
             }
             graphics->resize(width, height);
-            graphics->beginFrame(skin ? skin->environment(static_cast<float>(width) / static_cast<float>(height)) : engine::staticSceneEnvironment(static_cast<float>(width) / static_cast<float>(height)));
+            graphics->beginFrame(skin && !passesScene ? skin->environment(static_cast<float>(width) / static_cast<float>(height)) : engine::staticSceneEnvironment(static_cast<float>(width) / static_cast<float>(height)));
+            if (passesScene) {
+                const auto light = glm::ortho(-35.0F, 35.0F, -35.0F, 35.0F, 0.1F, 120.0F)
+                    * glm::lookAt(glm::vec3{-25, 60, -15}, glm::vec3{0}, glm::vec3{0,1,0});
+                graphics->beginShadowPass(light);
+                engine::drawStaticSceneFixture(*graphics, fixture);
+                skin->draw(*graphics, frame);
+                graphics->endShadowPass();
+            }
             graphics->beginMainPass();
-            if (skin) { skin->draw(*graphics, frame); } else { engine::drawStaticSceneFixture(*graphics, fixture); }
+            if (passesScene) { graphics->drawSky(); engine::drawStaticSceneFixture(*graphics, fixture); }
+            if (skin) { skin->draw(*graphics, frame, !passesScene); } else { engine::drawStaticSceneFixture(*graphics, fixture); }
             graphics->endMainPass();
-            if (selftest && skin && (frame == 10 || frame == 40 || frame == 70 || frame == 100)) {
+            if (passesScene) {
+                graphics->beginOverlayPass();
+                if (frame >= 30) {
+                    graphics->draw(engine::ColliderDraw{fixture.box,
+                        {glm::translate(glm::mat4{1}, {0,2,0}) * glm::scale(glm::mat4{1}, glm::vec3{1.2F})},
+                        {0.1F,0.9F,1.0F}, 0.35F});
+                }
+                if (frame >= 60) { graphics->draw(engine::WireframeDraw{fixture.terrain.mesh, {1,1,0}, 0.7F}); }
+                graphics->endOverlayPass();
+            }
+            if (selftest && passesScene && (frame == 10 || frame == 40 || frame == 70 || frame == 100)) {
+                std::filesystem::create_directories("artifacts/vulkan-stage7");
+                const std::string path = std::string{"artifacts/vulkan-stage7/passes-"}
+                    + (renderer == "vulkan" ? "vulkan-" : "gl-") + std::to_string(frame) + ".png";
+                if (renderer == "vulkan") { engine::requestVulkanValidationCapture(*graphics, path); }
+                else if (!graphics->saveScreenshot(path)) { return 1; }
+            }
+            if (selftest && skin && !passesScene && (frame == 10 || frame == 40 || frame == 70 || frame == 100)) {
                 std::filesystem::create_directories("artifacts/vulkan-stage6");
                 const std::string path = std::string{"artifacts/vulkan-stage6/skin-"}
                     + (renderer == "vulkan" ? "vulkan-" : "gl-") + std::to_string(frame) + ".png";

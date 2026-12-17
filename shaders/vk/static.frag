@@ -3,6 +3,7 @@
 #include "inc/static.glsl"
 
 layout(set = 0, binding = 1) uniform sampler2D textures[5];
+layout(set = 0, binding = 2) uniform sampler2D shadowMap;
 layout(location = 0) in vec3 worldPosition;
 layout(location = 1) in vec3 worldNormal;
 layout(location = 2) in vec2 textureUV;
@@ -37,6 +38,22 @@ void main()
     float shininess = draw.skinned != 0 ? 24.0 : (draw.terrain != 0 ? 16.0 : 32.0);
     float strength = draw.skinned != 0 ? texture(textures[2], textureUV).r : (draw.terrain != 0 ? 0.02 : 0.15);
     float specular = pow(max(dot(n, halfway), 0.0), shininess) * strength;
-    fragColor = vec4(albedo * (environment.ambient.rgb + environment.sunColor.rgb * diffuse)
-        + environment.sunColor.rgb * specular, 1.0);
+    float visibility = 1.0;
+    if (environment.shadowParams.x > 0.5) {
+        vec4 light = environment.lightViewProjection * vec4(worldPosition, 1.0);
+        vec3 projected = light.xyz / light.w;
+        projected.xy = projected.xy * 0.5 + 0.5;
+        if (projected.z <= 1.0) {
+            visibility = 0.0;
+            for (int x = -1; x <= 1; ++x) {
+                for (int y = -1; y <= 1; ++y) {
+                    float depth = texture(shadowMap, projected.xy + vec2(x,y) * environment.shadowParams.y).r;
+                    visibility += projected.z - 0.0015 > depth ? 0.0 : 1.0;
+                }
+            }
+            visibility /= 9.0;
+        }
+    }
+    fragColor = vec4(albedo * (environment.ambient.rgb + environment.sunColor.rgb * diffuse * visibility)
+        + environment.sunColor.rgb * specular * visibility, 1.0);
 }

@@ -1,0 +1,12 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "inc/static.glsl"
+layout(location = 0) in vec3 position;
+layout(set = 0, binding = 3, std430) readonly buffer Instances {
+    mat4 models[];
+} instances;
+void main()
+{
+    mat4 model = draw.instanced != 0 ? instances.models[gl_InstanceIndex] : draw.model;
+    gl_Position = environment.viewProjection * model * vec4(position, 1.0);
+}

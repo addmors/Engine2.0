@@ -240,3 +240,58 @@ artifacts: artifacts/vulkan-stage6/{skin-*.png,diff-*-x4.png,comparison.json,
 compare.py,poses.png,*.log}. The comparison script uses Pillow. Public Vulkan
 screenshot/UI integration remains in stage 8; validation captures use the
 existing fence-waiting readback path.
+
+
+## Stage 7 shadows, sky and overlays
+
+```powershell
+.\build\debug\app\Debug\candy.exe --selftest --passes-scene --renderer=gl
+.\build\debug\app\Debug\candy.exe --selftest --passes-scene --renderer=vulkan
+# Exercise the indexed-line fallback even on devices supporting polygon lines:
+$env:CANDY_VK_FORCE_LINES = '1'
+.\build\debug\app\Debug\candy.exe --selftest --passes-scene --renderer=vulkan
+Remove-Item Env:CANDY_VK_FORCE_LINES
+```
+
+The fixture runs 160 frames with static meshes, two instance batches, terrain,
+and two independently animated avatars (bind/walk/IK/ragdoll). Animation advances
+once before shadow submission; main consumes the same pose. Captures at
+10/40/70/100 add collider x-ray after frame 30 and terrain wireframe after 60.
+Resize to 800x600, minimize/restore and return to 960x540 follow the captures.
+Without --selftest it runs until Escape or window close.
+
+Vulkan records shadow, main and overlays in submission order. Each frame context
+owns a 2048x2048 D32 shadow image, reused after its fence, with explicit
+attachment-write to fragment-read barriers. Light projection uses the same local
+Y/depth conversion as the camera. Front-face shadow culling, linear depth
+sampling with white border, manual 3x3 PCF (2/2048 spacing) and 0.0015 comparison
+bias match GL. D32 sampled-image linear filtering is required and checked.
+The ordinary descriptor layout includes a separate shadow sampler; the shared
+UBO is 272 bytes with asserted CPU offsets.
+
+Sky is a fullscreen triangle with depth test/write disabled. Collider solids use
+source-alpha blending and no depth test/write. Wireframe uses less-depth testing,
+no depth writes, and the same blending. The device's fillModeNonSolid feature is
+queried and enabled only when supported; otherwise uploaded triangle edges are
+drawn as an indexed line list. The fallback also shows back-facing edges and
+can blend shared edges more than once; its rasterization can differ from polygon
+wireframe. Edge buffers are allocated only for the fallback.
+
+Validation on RTX 4080: debug candy build, both full backend selftests, both
+passes fixtures and forced-line fixture passed. Synchronization validation and
+shutdown reported zero errors. Partial-init faults after resources/swapchain
+returned the expected exit 1 with zero validation errors. The two existing
+external overlay layer API-version warnings remain. Four GL baseline hashes
+are unchanged. Captures and comparison helpers are local and ignored under
+artifacts/vulkan-stage7/; compare.py uses Pillow and checks whole-frame mean
+channel error <2/255, pixels with channel error >8 below 2%, and sky mean error
+<0.05/255. Observed maximum mean channel error is 1.574/255, >8 pixel fraction
+1.468%, and sky mean error below 0.001/255. Sparse maxima reach 228 at line edges.
+
+An explicit reference difference: GL drawMesh binds texture unit 8 to zero in
+the main pass, so ordinary MeshDraw surfaces sample an unbound shadow texture
+and lose direct lighting. Vulkan samples the actual shadow map for these draws;
+those lit faces are intentionally brighter. GL remains unchanged as the reference.
+Other observed differences are terrain mip filtering (CPU versus driver mipmaps)
+and line coverage/depth precision. Public screenshots, UI and full Game integration
+remain outside this fixture and belong to stage 8.

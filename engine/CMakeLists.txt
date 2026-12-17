@@ -72,7 +72,7 @@ target_link_libraries(engine PRIVATE Vulkan::Vulkan vk-bootstrap::vk-bootstrap
     GPUOpen::VulkanMemoryAllocator)
 
 set(candy_vk_shader_outputs)
-foreach(shader triangle.vert triangle.frag static.vert static.frag)
+foreach(shader triangle.vert triangle.frag static.vert static.frag sky.vert sky.frag overlay.vert overlay.frag shadow.vert)
     set(shader_source "${CMAKE_SOURCE_DIR}/shaders/vk/${shader}")
     set(shader_output "${CMAKE_CURRENT_BINARY_DIR}/shaders/${shader}.spv")
     add_custom_command(OUTPUT "${shader_output}"

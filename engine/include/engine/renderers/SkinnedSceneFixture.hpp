@@ -85,24 +85,27 @@ public:
         return result;
     }
 
-    void draw(Renderer& renderer, unsigned frame)
+    void draw(Renderer& renderer, unsigned frame, bool advance = true)
     {
         const glm::mat4 left = glm::translate(glm::mat4{1}, {-2.2F,0,0}) * fit;
         const glm::mat4 right = glm::translate(glm::mat4{1}, {2.2F,0,0}) * fit;
-        if (frame == 30) { first->play(2); }
-        if (frame >= 30 && frame < 90) { first->update(1.0F/60.0F); }
-        second->update(1.0F/60.0F);
-        if (frame >= 60 && frame < 90) {
-            auto pose = first->snapshotPose();
-            const auto wrist = glm::vec3{left * first->nodeGlobalTransform(ik.chain().end) * glm::vec4{0,0,0,1}};
-            ik.solve(*first, left, wrist + glm::vec3{0.6F,0.5F,0.3F}, 1.0F, pose);
-            first->commitPose(pose);
+        // Shadow and main must consume exactly the same pose.
+        if (advance) {
+            if (frame == 30) { first->play(2); }
+            if (frame >= 30 && frame < 90) { first->update(1.0F/60.0F); }
+            second->update(1.0F/60.0F);
+            if (frame >= 60 && frame < 90) {
+                auto pose = first->snapshotPose();
+                const auto wrist = glm::vec3{left * first->nodeGlobalTransform(ik.chain().end) * glm::vec4{0,0,0,1}};
+                ik.solve(*first, left, wrist + glm::vec3{0.6F,0.5F,0.3F}, 1.0F, pose);
+                first->commitPose(pose);
+            }
+            if (frame == 90) {
+                ragdoll = std::make_unique<Ragdoll>(physics, *first, left, false);
+                if (!ragdoll->valid()) { throw std::runtime_error("Skinned fixture ragdoll failed"); }
+            }
+            if (frame >= 90) { physics.step(1.0F/60.0F); ragdoll->update(); }
         }
-        if (frame == 90) {
-            ragdoll = std::make_unique<Ragdoll>(physics, *first, left, false);
-            if (!ragdoll->valid()) { throw std::runtime_error("Skinned fixture ragdoll failed"); }
-        }
-        if (frame >= 90) { physics.step(1.0F/60.0F); ragdoll->update(); }
         for (auto mesh : meshes) {
             const auto a = first->bonePalette();
             SkinnedDraw owned{mesh, left, textures, {a.begin(), a.end()}};
