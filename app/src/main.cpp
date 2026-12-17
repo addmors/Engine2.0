@@ -2,6 +2,8 @@
 // (log, window, input, ImGui) and delegates: --selftest runs the test suites
 // (SelfTest.cpp), otherwise the interactive scene runs (Game.cpp).
 #include <exception>
+#include <filesystem>
+#include <engine/renderers/StaticSceneFixture.hpp>
 #include <print>
 #include <ranges>
 #include <span>
@@ -21,6 +23,7 @@ int main(int argc, char* argv[]) try
     const std::span<char*> args{argv + 1, argv + argc};
     const bool selftest = std::ranges::find(args, std::string_view{"--selftest"}) != args.end();
     const bool smoke = std::ranges::find(args, std::string_view{"--vulkan-smoke"}) != args.end();
+    const bool staticScene = std::ranges::find(args, std::string_view{"--static-scene"}) != args.end();
 
     std::println("=== candy: Engine 2.0 (M0 skeleton) ===");
     engine::Log::init("candy");
@@ -52,9 +55,50 @@ int main(int argc, char* argv[]) try
         engine::Log::error("--vulkan-smoke requires --renderer=vulkan");
         return 1;
     }
+    if (staticScene) {
+        engine::WindowDesc desc;
+        desc.width = 960;
+        desc.height = 540;
+        desc.resizable = true;
+        desc.title = "candy [static scene]";
+        desc.api = renderer == "vulkan" ? engine::WindowApi::Vulkan : engine::WindowApi::OpenGL;
+        engine::Window window{desc};
+        std::unique_ptr<engine::Renderer> graphics;
+        if (renderer == "vulkan") {
+            graphics = engine::createVulkanRenderer(window);
+        } else {
+            auto result = engine::createRenderer(engine::RenderBackend::OpenGL);
+            if (!result) { throw std::runtime_error(result.error().message); }
+            graphics = std::move(*result);
+        }
+        if (auto result = graphics->init(); !result) { throw std::runtime_error(result.error().message); }
+        const auto fixture = engine::uploadStaticSceneFixture(*graphics);
+        unsigned frame = 0;
+        while (!window.shouldClose() && (!selftest || frame < 120)) {
+            engine::Window::pollEvents();
+            if (window.keyPressed(GLFW_KEY_ESCAPE)) { window.requestClose(); }
+            const auto [width, height] = window.framebufferSize();
+            if (width <= 0 || height <= 0 || glfwGetWindowAttrib(window.handle(), GLFW_ICONIFIED)) {
+                glfwWaitEventsTimeout(0.02);
+                continue;
+            }
+            graphics->resize(width, height);
+            graphics->beginFrame(engine::staticSceneEnvironment(static_cast<float>(width) / static_cast<float>(height)));
+            graphics->beginMainPass();
+            engine::drawStaticSceneFixture(*graphics, fixture);
+            graphics->endMainPass();
+            if (selftest && renderer != "vulkan" && frame == 10) {
+                std::filesystem::create_directories("artifacts/vulkan-stage5");
+                if (!graphics->saveScreenshot("artifacts/vulkan-stage5/static-gl.png")) { return 1; }
+            }
+            graphics->present(window);
+            ++frame;
+        }
+        return 0;
+    }
     if (renderer == "vulkan") {
         if (!smoke && !selftest) {
-            engine::Log::error("Vulkan scene renderer is not available; use --vulkan-smoke or --selftest");
+            engine::Log::error("Vulkan supports static scenes only; use --static-scene, --vulkan-smoke or --selftest");
             return 1;
         }
         if (selftest && !selftest::runHeadless()) {
@@ -63,7 +107,7 @@ int main(int argc, char* argv[]) try
         engine::WindowDesc vkDesc;
         vkDesc.width = 960;
         vkDesc.height = 540;
-        vkDesc.title = "candy [Vulkan resources]";
+        vkDesc.title = "candy [Vulkan static scene]";
         vkDesc.api = engine::WindowApi::Vulkan;
         vkDesc.resizable = true;
         engine::Window vkWindow{vkDesc};

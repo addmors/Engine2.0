@@ -540,7 +540,7 @@ std::expected<std::unique_ptr<Renderer>, AssetError> createRenderer(RenderBacken
         return std::unique_ptr<Renderer>{std::make_unique<GlBackend>()};
     case RenderBackend::Vulkan:
         return std::unexpected(AssetError{AssetError::Kind::Unsupported,
-            "Vulkan renderer is not implemented yet"});
+            "Vulkan requires a bound window; use createVulkanRenderer(window)"});
     }
     return std::unexpected(AssetError{AssetError::Kind::Unsupported, "Unknown renderer backend"});
 }

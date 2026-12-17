@@ -25,6 +25,8 @@ enum class RenderBackend { OpenGL, Vulkan };
 
 struct Environment {
     glm::mat4 view{1.0F};
+    // OpenGL clip depth [-w,w], also used by shared CPU frustum extraction.
+    // Backends convert only the GPU projection; do not change global GLM clip settings.
     glm::mat4 projection{1.0F};
     glm::vec3 cameraPosition{0.0F};
     glm::vec3 sunDirection{0.4F, -1.0F, 0.2F}; // Pointing from the sun.

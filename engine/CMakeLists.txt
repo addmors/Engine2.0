@@ -72,13 +72,14 @@ target_link_libraries(engine PRIVATE Vulkan::Vulkan vk-bootstrap::vk-bootstrap
     GPUOpen::VulkanMemoryAllocator)
 
 set(candy_vk_shader_outputs)
-foreach(stage vert frag)
-    set(shader_source "${CMAKE_SOURCE_DIR}/shaders/vk/triangle.${stage}")
-    set(shader_output "${CMAKE_CURRENT_BINARY_DIR}/shaders/triangle.${stage}.spv")
+foreach(shader triangle.vert triangle.frag static.vert static.frag)
+    set(shader_source "${CMAKE_SOURCE_DIR}/shaders/vk/${shader}")
+    set(shader_output "${CMAKE_CURRENT_BINARY_DIR}/shaders/${shader}.spv")
     add_custom_command(OUTPUT "${shader_output}"
         COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/shaders"
-        COMMAND Vulkan::glslc --target-env=vulkan1.4 "${shader_source}" -o "${shader_output}"
-        DEPENDS "${shader_source}"
+        COMMAND Vulkan::glslc --target-env=vulkan1.4 -I "${CMAKE_SOURCE_DIR}/shaders/vk"
+            "${shader_source}" -o "${shader_output}"
+        DEPENDS "${shader_source}" "${CMAKE_SOURCE_DIR}/shaders/vk/inc/static.glsl"
         VERBATIM)
     list(APPEND candy_vk_shader_outputs "${shader_output}")
 endforeach()

@@ -4,6 +4,10 @@
 #include <VkBootstrap.h>
 #include "engine/renderers/vk/VulkanResources.hpp"
 #include <cstddef>
+#include "engine/renderers/Renderer.hpp"
+#include "engine/assets/Image.hpp"
+#include "engine/renderers/StaticSceneFixture.hpp"
+#include <glm/gtc/matrix_transform.hpp>
 #include "engine/assets/Mesh.hpp"
 
 #include "engine/renderers/vk/VulkanSmoke.hpp"
@@ -16,6 +20,9 @@
 #include <chrono>
 #include <cstdlib>
 #include <fstream>
+#include <filesystem>
+#include <cstring>
+#include <stb_image_write.h>
 #include <limits>
 #include <memory>
 #include <stdexcept>
@@ -72,10 +79,31 @@ void failAfter(const char* stage)
 
 static_assert(std::is_standard_layout_v<Vertex>);
 
+struct alignas(16) SceneUniform {
+    glm::mat4 viewProjection;
+    glm::vec4 camera, sunDirection, sunColor, ambient;
+};
+struct DrawConstants {
+    glm::mat4 model{1.0F};
+    glm::vec4 color{1.0F};
+    uint32_t terrain{}, instanced{}, pad0{}, pad1{};
+};
+static_assert(sizeof(SceneUniform) == 128 && sizeof(DrawConstants) == 96);
+static_assert(offsetof(SceneUniform, camera) == 64 && offsetof(SceneUniform, ambient) == 112);
+static_assert(offsetof(DrawConstants, color) == 64 && offsetof(DrawConstants, terrain) == 80
+    && offsetof(DrawConstants, instanced) == 84);
+struct Packet {
+    MeshHandle mesh;
+    DrawConstants constants;
+    std::array<TextureHandle, 5> textures{};
+    std::vector<glm::mat4> instances;
+    vk::DescriptorSet descriptor;
+    uint32_t firstInstance{};
+};
 struct Frame {
     VulkanBuffer uniform;
     VulkanBuffer storage;
-    vk::DescriptorSet descriptor;
+    vk::UniqueDescriptorPool descriptors;
     std::vector<VulkanBuffer> retired;
     vk::UniqueCommandPool pool;
     vk::UniqueCommandBuffer command;
@@ -108,18 +136,20 @@ struct Swapchain {
     }
 };
 
-class Smoke final {
+class VulkanBackend final : public Renderer {
 public:
-    Smoke(Window& window, Validation& validation) : m_window(window), m_validation(validation) {}
-    ~Smoke()
+    VulkanBackend(Window& window, Validation& validation) : m_window(window), m_validation(validation) {}
+    explicit VulkanBackend(Window& window) : m_window(window), m_validation(m_ownedValidation) {}
+    ~VulkanBackend()
     {
         if (m_device.device != VK_NULL_HANDLE) {
             // Also used on exception paths; never wait idle in the frame loop.
             try { waitIdle(); } catch (const std::exception& e) { Log::error("Vulkan shutdown: {}", e.what()); }
             m_swapchain.reset();
+            m_captureBuffer.reset();
             m_uploadStaging.clear();
-            m_mesh = {};
-            m_descriptorPool.reset();
+            m_meshes.clear();
+            for (auto& frame : m_frames) { frame.descriptors.reset(); }
             m_sampler.reset();
             for (auto& texture : m_textures) { texture.reset(); }
             for (auto& frame : m_frames) {
@@ -143,8 +173,64 @@ public:
         }
     }
 
+    std::expected<void, AssetError> init() override
+    {
+        try { init(false); return {}; }
+        catch (const std::exception& e) { return std::unexpected(AssetError{AssetError::Kind::Unknown, e.what()}); }
+    }
+    void resize(int width, int height) override { m_dirty = m_dirty || width != m_width || height != m_height; }
+    MeshHandle uploadMesh(const Mesh& mesh) override
+    {
+        auto command = beginUpload();
+        m_meshes.push_back(m_resources->uploadMesh(mesh, command, m_uploadStaging));
+        endUpload(command);
+        return {static_cast<uint32_t>(m_meshes.size())};
+    }
+    TextureHandle createTextureFromFile(const std::string& path, bool srgb) override
+    {
+        const auto image = loadImage(path, 4);
+        if (!image) { throw std::runtime_error(image.error().message); }
+        auto command = beginUpload();
+        m_textures.push_back(m_resources->uploadTexture(m_vkDevice, command,
+            static_cast<uint32_t>(image->width), static_cast<uint32_t>(image->height), image->pixels, srgb, m_uploadStaging));
+        endUpload(command);
+        return {static_cast<uint32_t>(m_textures.size())};
+    }
+    void beginFrame(const Environment& environment) override { m_environment = environment; m_packets.clear(); }
+    void beginMainPass() override {}
+    void endMainPass() override {}
+    void beginShadowPass(const glm::mat4&) override { throw std::runtime_error("Vulkan shadows require stage 7"); }
+    void endShadowPass() override {}
+    void beginOverlayPass() override { throw std::runtime_error("Vulkan overlays require stage 7"); }
+    void endOverlayPass() override {}
+    void renderUi(Ui&) override { throw std::runtime_error("Vulkan UI requires stage 8"); }
+    bool saveScreenshot(const std::string&) override { return false; }
+    void present(Window&) override { (void)draw(); }
+    void draw(const MeshDraw& value) override
+    {
+        Packet packet; packet.mesh = value.mesh; packet.constants.model = value.model;
+        packet.constants.color = glm::vec4{value.color, 1}; m_packets.push_back(std::move(packet));
+    }
+    void draw(const InstancedDraw& value) override
+    {
+        if (value.instances.empty()) { return; }
+        Packet packet; packet.mesh = value.mesh; packet.instances = value.instances;
+        packet.constants.instanced = 1; packet.constants.color = glm::vec4{value.color, 1};
+        m_packets.push_back(std::move(packet));
+    }
+    void draw(const TerrainDraw& value) override
+    {
+        Packet packet; packet.mesh = value.mesh; packet.textures = value.textures;
+        packet.constants.terrain = 1; m_packets.push_back(std::move(packet));
+    }
+    void draw(const SkinnedDraw&) override { throw std::runtime_error("Vulkan skinning requires stage 6"); }
+    void draw(const ColliderDraw&) override { throw std::runtime_error("Vulkan colliders require stage 7"); }
+    void draw(const WireframeDraw&) override { throw std::runtime_error("Vulkan wireframe requires stage 7"); }
+    void drawSky() override { throw std::runtime_error("Vulkan sky requires stage 7"); }
+
     void init(bool automated)
     {
+        m_automated = automated;
         m_waitTimeout = automated ? 5'000'000'000ULL : forever;
         if (glfwGetWindowAttrib(m_window.handle(), GLFW_CLIENT_API) != GLFW_NO_API) {
             throw std::runtime_error("Vulkan smoke requires a GLFW_NO_API window");
@@ -179,7 +265,8 @@ public:
         const auto features = vk::PhysicalDeviceVulkan13Features{}.setDynamicRendering(true).setSynchronization2(true);
         const auto maintenance = vk::PhysicalDeviceSwapchainMaintenance1FeaturesEXT{}.setSwapchainMaintenance1(true);
         const auto physical = checked(vkb::PhysicalDeviceSelector{m_instance}.set_surface(m_surface)
-            .set_minimum_version(1, 4).set_required_features_13(features)
+            .set_minimum_version(1, 4).set_required_features(vk::PhysicalDeviceFeatures{}.setSamplerAnisotropy(true))
+            .set_required_features_13(features)
             .add_required_extension(VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME)
             .add_required_extension_features(maintenance).select(),
             "Vulkan device (1.4, dynamic rendering, synchronization2, swapchain maintenance1)");
@@ -203,7 +290,7 @@ public:
             frame.acquired = m_vkDevice.createSemaphoreUnique({});
             frame.complete = m_vkDevice.createFenceUnique(vk::FenceCreateInfo{}.setFlags(vk::FenceCreateFlagBits::eSignaled));
             name(*frame.pool, "smoke frame command pool");
-            name(*frame.command, "smoke triangle commands");
+            name(*frame.command, "static scene commands");
             name(*frame.acquired, "smoke acquired image");
             name(*frame.complete, "smoke frame complete");
         }
@@ -228,20 +315,12 @@ public:
         wait(*frame.complete);
         retired += static_cast<unsigned>(frame.retired.size());
         frame.retired.clear();
-        const std::array<float, 4> tint{1.0f, 0.9f + static_cast<float>(frames % 10) * 0.01f, 1.0f, 1.0f};
-        m_resources->write(frame.uniform, std::as_bytes(std::span{tint}));
-        if (frames == 35 || frames == 95) {
-            // The other frame can still be executing: retire its buffer with its fence.
+        if (m_automated && (frames == 35 || frames == 95)) {
             auto& other = m_frames[(m_frame + 1) % m_frames.size()];
             other.retired.push_back(std::move(other.storage));
-            other.storage = m_resources->buffer(16, vk::BufferUsageFlagBits::eStorageBuffer, true);
-            const std::array<float, 4> value{1, 1, 1, 1};
-            m_resources->write(other.storage, std::as_bytes(std::span{value}));
-            // Its descriptor is updated only when its fence is signaled, below.
+            // Descriptors continue to reference the retained allocation until its fence.
         }
-        const auto storageInfo = vk::DescriptorBufferInfo{frame.storage.buffer, 0, 16};
-        m_vkDevice.updateDescriptorSets(vk::WriteDescriptorSet{}.setDstSet(frame.descriptor)
-            .setDstBinding(3).setDescriptorType(vk::DescriptorType::eStorageBuffer).setBufferInfo(storageInfo), {});
+        prepareFrame(frame);
         uint32_t image = 0;
         vk::Result acquired;
         try {
@@ -273,6 +352,11 @@ public:
         const auto commandInfo = vk::CommandBufferSubmitInfo{}.setCommandBuffer(*frame.command);
         m_graphics.submit2(vk::SubmitInfo2{}.setWaitSemaphoreInfos(waitInfo)
             .setCommandBufferInfos(commandInfo).setSignalSemaphoreInfos(signalInfo), *frame.complete);
+        if (m_captureBuffer.buffer) {
+            wait(*frame.complete);
+            saveValidationCapture();
+            m_captureBuffer.reset();
+        }
         const vk::SwapchainKHR swapchain{m_swapchain->bootstrap.swapchain};
         const vk::Fence presentFence = *m_swapchain->presented[image];
         const auto fences = vk::SwapchainPresentFenceInfoEXT{}.setFences(presentFence);
@@ -348,69 +432,113 @@ private:
         return m_vkDevice.createShaderModuleUnique(vk::ShaderModuleCreateInfo{}.setCode(words));
     }
 
+    vk::CommandBuffer beginUpload()
+    {
+        auto& frame = m_frames[0];
+        wait(*frame.complete);
+        m_vkDevice.resetCommandPool(*frame.pool);
+        auto command = *frame.command;
+        command.begin(vk::CommandBufferBeginInfo{}.setFlags(vk::CommandBufferUsageFlagBits::eOneTimeSubmit));
+        return command;
+    }
+    void endUpload(vk::CommandBuffer command)
+    {
+        command.end();
+        auto& frame = m_frames[0];
+        m_vkDevice.resetFences(*frame.complete);
+        const auto info = vk::CommandBufferSubmitInfo{}.setCommandBuffer(command);
+        m_graphics.submit2(vk::SubmitInfo2{}.setCommandBufferInfos(info), *frame.complete);
+        wait(*frame.complete);
+        m_uploadStaging.clear();
+    }
     void initResources()
     {
         const std::array bindings{
-            vk::DescriptorSetLayoutBinding{0, vk::DescriptorType::eUniformBuffer, 1, vk::ShaderStageFlagBits::eFragment},
-            vk::DescriptorSetLayoutBinding{1, vk::DescriptorType::eCombinedImageSampler, 1, vk::ShaderStageFlagBits::eFragment},
-            vk::DescriptorSetLayoutBinding{2, vk::DescriptorType::eCombinedImageSampler, 1, vk::ShaderStageFlagBits::eFragment},
-            vk::DescriptorSetLayoutBinding{3, vk::DescriptorType::eStorageBuffer, 1, vk::ShaderStageFlagBits::eFragment}};
+            vk::DescriptorSetLayoutBinding{0, vk::DescriptorType::eUniformBuffer, 1, vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment},
+            vk::DescriptorSetLayoutBinding{1, vk::DescriptorType::eCombinedImageSampler, 5, vk::ShaderStageFlagBits::eFragment},
+            vk::DescriptorSetLayoutBinding{3, vk::DescriptorType::eStorageBuffer, 1, vk::ShaderStageFlagBits::eVertex}};
         m_descriptorLayout = m_vkDevice.createDescriptorSetLayoutUnique(vk::DescriptorSetLayoutCreateInfo{}.setBindings(bindings));
-        const std::array sizes{vk::DescriptorPoolSize{vk::DescriptorType::eUniformBuffer, 2},
-            vk::DescriptorPoolSize{vk::DescriptorType::eCombinedImageSampler, 4},
-            vk::DescriptorPoolSize{vk::DescriptorType::eStorageBuffer, 2}};
-        m_descriptorPool = m_vkDevice.createDescriptorPoolUnique(vk::DescriptorPoolCreateInfo{}.setMaxSets(2).setPoolSizes(sizes));
         m_sampler = m_vkDevice.createSamplerUnique(vk::SamplerCreateInfo{}.setMagFilter(vk::Filter::eLinear)
-            .setMinFilter(vk::Filter::eLinear).setMipmapMode(vk::SamplerMipmapMode::eLinear).setMaxLod(2));
-        const std::array<uint32_t,16> pixels{
-            0xff3030ff,0xff30ff30,0xffff3030,0xffffffff,0xff30ff30,0xffff3030,0xffffffff,0xff3030ff,
-            0xffff3030,0xffffffff,0xff3030ff,0xff30ff30,0xffffffff,0xff3030ff,0xff30ff30,0xffff3030};
-        auto& frame = m_frames[0];
-        auto command = *frame.command;
-        command.begin(vk::CommandBufferBeginInfo{}.setFlags(vk::CommandBufferUsageFlagBits::eOneTimeSubmit));
-        Mesh mesh;
-        mesh.vertices.resize(3);
-        mesh.vertices[0].position = {0.0f, -0.65f, 0.5f}; mesh.vertices[0].uv = {0.5f, 0.0f};
-        mesh.vertices[1].position = {0.65f, 0.65f, 0.5f}; mesh.vertices[1].uv = {1.0f, 1.0f};
-        mesh.vertices[2].position = {-0.65f, 0.65f, 0.5f}; mesh.vertices[2].uv = {0.0f, 1.0f};
-        mesh.indices = {0,1,2};
-
-        m_mesh = m_resources->uploadMesh(mesh, command, m_uploadStaging);
-        for (size_t i = 0; i < m_textures.size(); ++i) {
-            const auto format = i == 0 ? vk::Format::eR8G8B8A8Srgb : vk::Format::eR8G8B8A8Unorm;
-            const auto features = vk::PhysicalDevice{m_device.physical_device.physical_device}.getFormatProperties(format);
-            if (!(features.optimalTilingFeatures & vk::FormatFeatureFlagBits::eSampledImageFilterLinear)) {
-                throw std::runtime_error("Linear texture filtering unsupported");
-            }
-            m_textures[i] = m_resources->uploadTexture(m_vkDevice, command, 4, 4,
-                std::span{reinterpret_cast<const uint8_t*>(pixels.data()), sizeof(pixels)}, i == 0, m_uploadStaging);
+            .setMinFilter(vk::Filter::eLinear).setMipmapMode(vk::SamplerMipmapMode::eLinear)
+            .setAnisotropyEnable(true).setMaxAnisotropy(vk::PhysicalDevice{m_device.physical_device.physical_device}.getProperties().limits.maxSamplerAnisotropy)
+            .setAddressModeU(vk::SamplerAddressMode::eRepeat).setAddressModeV(vk::SamplerAddressMode::eRepeat).setMaxLod(VK_LOD_CLAMP_NONE));
+        for (auto& frame : m_frames) {
+            frame.uniform = m_resources->buffer(sizeof(SceneUniform), vk::BufferUsageFlagBits::eUniformBuffer, true);
+            const std::array sizes{vk::DescriptorPoolSize{vk::DescriptorType::eUniformBuffer, 1024},
+                vk::DescriptorPoolSize{vk::DescriptorType::eCombinedImageSampler, 5120},
+                vk::DescriptorPoolSize{vk::DescriptorType::eStorageBuffer, 1024}};
+            frame.descriptors = m_vkDevice.createDescriptorPoolUnique(vk::DescriptorPoolCreateInfo{}.setMaxSets(1024).setPoolSizes(sizes));
         }
-        command.end();
-        m_vkDevice.resetFences(*frame.complete);
-        const auto commandInfo = vk::CommandBufferSubmitInfo{}.setCommandBuffer(command);
-        m_graphics.submit2(vk::SubmitInfo2{}.setCommandBufferInfos(commandInfo), *frame.complete);
-        wait(*frame.complete);
-        m_uploadStaging.clear();
-        m_vkDevice.resetCommandPool(*frame.pool);
-        for (auto& current : m_frames) {
-            current.uniform = m_resources->buffer(16, vk::BufferUsageFlagBits::eUniformBuffer, true);
-            current.storage = m_resources->buffer(16, vk::BufferUsageFlagBits::eStorageBuffer, true);
-            const std::array<float,4> value{1,1,1,1};
-            m_resources->write(current.storage, std::as_bytes(std::span{value}));
-            current.descriptor = m_vkDevice.allocateDescriptorSets(vk::DescriptorSetAllocateInfo{}
-                .setDescriptorPool(*m_descriptorPool).setSetLayouts(*m_descriptorLayout)).front();
-            // Each frame owns separate allocations; offset zero satisfies every UBO/SSBO alignment.
-            const auto uniform = vk::DescriptorBufferInfo{current.uniform.buffer,0,16};
-            const auto storage = vk::DescriptorBufferInfo{current.storage.buffer,0,16};
-            const auto srgb = vk::DescriptorImageInfo{*m_sampler,*m_textures[0].view,vk::ImageLayout::eShaderReadOnlyOptimal};
-            const auto linear = vk::DescriptorImageInfo{*m_sampler,*m_textures[1].view,vk::ImageLayout::eShaderReadOnlyOptimal};
+        auto command = beginUpload();
+        const std::array<uint8_t, 4> white{255,255,255,255};
+        m_textures.push_back(m_resources->uploadTexture(m_vkDevice, command, 1, 1, white, false, m_uploadStaging));
+        endUpload(command);
+    }
+    void prepareFrame(Frame& frame)
+    {
+        // Input projections retain OpenGL clip space for the shared CPU frustum.
+        // Convert only the GPU projection: [-w,w] -> [0,w], Y down.
+        glm::mat4 clip{1.0F}; clip[1][1] = -1; clip[2][2] = 0.5F; clip[3][2] = 0.5F;
+        const SceneUniform uniform{clip * m_environment.projection * m_environment.view,
+            glm::vec4{m_environment.cameraPosition,1}, glm::vec4{m_environment.sunDirection,0},
+            glm::vec4{m_environment.sunColor,0}, glm::vec4{m_environment.ambient,0}};
+        m_resources->write(frame.uniform, std::as_bytes(std::span{&uniform, 1}));
+        std::vector<glm::mat4> instances{glm::mat4{1}};
+        for (auto& packet : m_packets) {
+            if (!packet.mesh || packet.mesh.value > m_meshes.size()) { throw std::runtime_error("Invalid Vulkan mesh handle"); }
+            packet.firstInstance = static_cast<uint32_t>(instances.size());
+            instances.insert(instances.end(), packet.instances.begin(), packet.instances.end());
+        }
+        const auto bytes = std::as_bytes(std::span{instances});
+        if (bytes.size() > vk::PhysicalDevice{m_device.physical_device.physical_device}.getProperties().limits.maxStorageBufferRange) {
+            throw std::runtime_error("Vulkan instance storage limit exceeded");
+        }
+        if (frame.storage.size < bytes.size()) {
+            frame.storage = m_resources->buffer(bytes.size(), vk::BufferUsageFlagBits::eStorageBuffer, true);
+        }
+        m_resources->write(frame.storage, bytes);
+        m_vkDevice.resetDescriptorPool(*frame.descriptors);
+        if (m_packets.size() > 1024) { throw std::runtime_error("Vulkan frame exceeds 1024 draws"); }
+        for (auto& packet : m_packets) {
+            packet.descriptor = m_vkDevice.allocateDescriptorSets(vk::DescriptorSetAllocateInfo{}
+                .setDescriptorPool(*frame.descriptors).setSetLayouts(*m_descriptorLayout)).front();
+            const auto ubo = vk::DescriptorBufferInfo{frame.uniform.buffer,0,sizeof(SceneUniform)};
+            const auto ssbo = vk::DescriptorBufferInfo{frame.storage.buffer,0,bytes.size()};
+            std::array<vk::DescriptorImageInfo,5> images;
+            for (size_t i=0; i<images.size(); ++i) {
+                const auto handle = packet.textures[i].value;
+                if (handle > m_textures.size() || (packet.constants.terrain && !handle)) { throw std::runtime_error("Invalid Vulkan texture handle"); }
+                images[i] = vk::DescriptorImageInfo{*m_sampler,*m_textures[handle ? handle-1 : 0].view,vk::ImageLayout::eShaderReadOnlyOptimal};
+            }
             const std::array writes{
-                vk::WriteDescriptorSet{}.setDstSet(current.descriptor).setDstBinding(0).setDescriptorType(vk::DescriptorType::eUniformBuffer).setBufferInfo(uniform),
-                vk::WriteDescriptorSet{}.setDstSet(current.descriptor).setDstBinding(1).setDescriptorType(vk::DescriptorType::eCombinedImageSampler).setImageInfo(srgb),
-                vk::WriteDescriptorSet{}.setDstSet(current.descriptor).setDstBinding(2).setDescriptorType(vk::DescriptorType::eCombinedImageSampler).setImageInfo(linear),
-                vk::WriteDescriptorSet{}.setDstSet(current.descriptor).setDstBinding(3).setDescriptorType(vk::DescriptorType::eStorageBuffer).setBufferInfo(storage)};
+                vk::WriteDescriptorSet{}.setDstSet(packet.descriptor).setDstBinding(0).setDescriptorType(vk::DescriptorType::eUniformBuffer).setBufferInfo(ubo),
+                vk::WriteDescriptorSet{}.setDstSet(packet.descriptor).setDstBinding(1).setDescriptorType(vk::DescriptorType::eCombinedImageSampler).setImageInfo(images),
+                vk::WriteDescriptorSet{}.setDstSet(packet.descriptor).setDstBinding(3).setDescriptorType(vk::DescriptorType::eStorageBuffer).setBufferInfo(ssbo)};
             m_vkDevice.updateDescriptorSets(writes, {});
         }
+    }
+
+    void saveValidationCapture()
+    {
+        const auto extent = m_swapchain->bootstrap.extent;
+        std::vector<uint8_t> pixels(static_cast<size_t>(m_captureBuffer.size));
+        void* mapped = nullptr;
+        if (vmaMapMemory(m_captureBuffer.allocator, m_captureBuffer.allocation, &mapped) != VK_SUCCESS) {
+            throw std::runtime_error("Validation capture map failed");
+        }
+        const auto invalidated = vmaInvalidateAllocation(m_captureBuffer.allocator, m_captureBuffer.allocation, 0, VK_WHOLE_SIZE);
+        if (invalidated == VK_SUCCESS) { std::memcpy(pixels.data(), mapped, pixels.size()); }
+        vmaUnmapMemory(m_captureBuffer.allocator, m_captureBuffer.allocation);
+        if (invalidated != VK_SUCCESS) { throw std::runtime_error("Validation capture invalidate failed"); }
+        if (m_swapchain->bootstrap.image_format == VK_FORMAT_B8G8R8A8_UNORM) {
+            for (size_t i=0; i<pixels.size(); i+=4) { std::swap(pixels[i],pixels[i+2]); }
+        }
+        std::filesystem::create_directories("artifacts/vulkan-stage5");
+        if (!stbi_write_png("artifacts/vulkan-stage5/static-vulkan.png", static_cast<int>(extent.width),
+                static_cast<int>(extent.height), 4, pixels.data(), static_cast<int>(extent.width)*4)) {
+            throw std::runtime_error("Validation capture PNG failed");
+        }
+        Log::info("Static validation capture saved: artifacts/vulkan-stage5/static-vulkan.png");
     }
 
     void recreate()
@@ -420,12 +548,18 @@ private:
         waitIdle();
         auto next = std::make_unique<Swapchain>();
         vkb::SwapchainBuilder builder{m_device};
+        // Match the reference GL framebuffer: shader output is stored without sRGB encoding.
+        builder.set_desired_format({VK_FORMAT_B8G8R8A8_UNORM, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR});
+        builder.add_image_usage_flags(VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
         builder.set_desired_extent(static_cast<uint32_t>(width), static_cast<uint32_t>(height))
             .set_desired_present_mode(VK_PRESENT_MODE_FIFO_KHR).set_desired_min_image_count(3);
         if (m_swapchain) { builder.set_old_swapchain(m_swapchain->bootstrap); }
         next->bootstrap = checked(builder.build(), "Vulkan swapchain");
         const auto images = checked(next->bootstrap.get_images(), "Vulkan swapchain images");
         const vk::Format format{next->bootstrap.image_format};
+        if (format != vk::Format::eB8G8R8A8Unorm && format != vk::Format::eR8G8B8A8Unorm) {
+            throw std::runtime_error("Reference GL color parity requires an UNORM swapchain");
+        }
         const auto properties = vk::PhysicalDevice{m_device.physical_device.physical_device}.getFormatProperties(format);
         if (!(properties.optimalTilingFeatures & vk::FormatFeatureFlagBits::eColorAttachment)) {
             throw std::runtime_error("Swapchain format does not support color attachments");
@@ -453,9 +587,10 @@ private:
                 vk::ImageAspectFlagBits::eDepth);
         }
         next->pendingPresent.resize(images.size(), false);
-        next->layout = m_vkDevice.createPipelineLayoutUnique(vk::PipelineLayoutCreateInfo{}.setSetLayouts(*m_descriptorLayout));
-        const auto vertex = shader("triangle.vert.spv");
-        const auto fragment = shader("triangle.frag.spv");
+        const auto push = vk::PushConstantRange{vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment,0,sizeof(DrawConstants)};
+        next->layout = m_vkDevice.createPipelineLayoutUnique(vk::PipelineLayoutCreateInfo{}.setSetLayouts(*m_descriptorLayout).setPushConstantRanges(push));
+        const auto vertex = shader("static.vert.spv");
+        const auto fragment = shader("static.frag.spv");
         const std::array stages{
             vk::PipelineShaderStageCreateInfo{}.setStage(vk::ShaderStageFlagBits::eVertex).setModule(*vertex).setPName("main"),
             vk::PipelineShaderStageCreateInfo{}.setStage(vk::ShaderStageFlagBits::eFragment).setModule(*fragment).setPName("main")};
@@ -463,13 +598,13 @@ private:
         const std::array attributes{
             vk::VertexInputAttributeDescription{0, 0, vk::Format::eR32G32B32Sfloat, offsetof(Vertex, position)},
             vk::VertexInputAttributeDescription{1, 0, vk::Format::eR32G32Sfloat, offsetof(Vertex, uv)},
-            vk::VertexInputAttributeDescription{2, 0, vk::Format::eR32G32B32A32Sint, offsetof(Vertex, boneIds)}};
+            vk::VertexInputAttributeDescription{2, 0, vk::Format::eR32G32B32Sfloat, offsetof(Vertex, normal)}};
         const auto vertexInput = vk::PipelineVertexInputStateCreateInfo{}
             .setVertexBindingDescriptions(binding).setVertexAttributeDescriptions(attributes);
         const auto assembly = vk::PipelineInputAssemblyStateCreateInfo{}.setTopology(vk::PrimitiveTopology::eTriangleList);
         const auto viewport = vk::PipelineViewportStateCreateInfo{}.setViewportCount(1).setScissorCount(1);
         const auto raster = vk::PipelineRasterizationStateCreateInfo{}.setPolygonMode(vk::PolygonMode::eFill)
-            .setCullMode(vk::CullModeFlagBits::eNone).setLineWidth(1.0f);
+            .setCullMode(vk::CullModeFlagBits::eBack).setFrontFace(vk::FrontFace::eCounterClockwise).setLineWidth(1.0f);
         const auto samples = vk::PipelineMultisampleStateCreateInfo{}.setRasterizationSamples(vk::SampleCountFlagBits::e1);
         const auto attachment = vk::PipelineColorBlendAttachmentState{}.setColorWriteMask(
             vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG |
@@ -486,8 +621,8 @@ private:
             .setPRasterizationState(&raster).setPMultisampleState(&samples).setPColorBlendState(&blend)
             .setPDynamicState(&dynamic).setPDepthStencilState(&depthState).setLayout(*next->layout);
         next->pipeline = m_vkDevice.createGraphicsPipelineUnique(nullptr, pipeline).value;
-        name(*next->pipeline, "smoke dynamic rendering triangle");
-        name(*next->layout, "smoke triangle pipeline layout");
+        name(*next->pipeline, "static scene pipeline");
+        name(*next->layout, "static scene pipeline layout");
         m_swapchain = std::move(next);
         m_width = width;
         m_height = height;
@@ -526,28 +661,53 @@ private:
         const auto color = vk::RenderingAttachmentInfo{}.setImageView(*m_swapchain->views[image])
             .setImageLayout(vk::ImageLayout::eColorAttachmentOptimal).setLoadOp(vk::AttachmentLoadOp::eClear)
             .setStoreOp(vk::AttachmentStoreOp::eStore)
-            .setClearValue(vk::ClearValue{vk::ClearColorValue{std::array{0.025f, 0.035f, 0.06f, 1.0f}}});
+            .setClearValue(vk::ClearValue{vk::ClearColorValue{std::array{0.18f, 0.30f, 0.48f, 1.0f}}});
         command.beginRendering(vk::RenderingInfo{}.setRenderArea(vk::Rect2D{{0, 0}, extent})
             .setLayerCount(1).setColorAttachments(color).setPDepthAttachment(&depth));
         command.bindPipeline(vk::PipelineBindPoint::eGraphics, *m_swapchain->pipeline);
         command.setViewport(0, vk::Viewport{0, 0, static_cast<float>(extent.width), static_cast<float>(extent.height), 0, 1});
         command.setScissor(0, vk::Rect2D{{0, 0}, extent});
         const vk::DeviceSize offset = 0;
-        command.bindVertexBuffers(0, m_mesh.vertices.buffer, offset);
-        command.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, *m_swapchain->layout, 0,
-            m_frames[m_frame].descriptor, {});
-        command.bindIndexBuffer(m_mesh.indices.buffer, 0, vk::IndexType::eUint32);
-        command.drawIndexed(m_mesh.indexCount, 1, 0, 0, 0);
+        for (const auto& packet : m_packets) {
+            const auto& mesh = m_meshes[packet.mesh.value-1];
+            command.bindVertexBuffers(0, mesh.vertices.buffer, offset);
+            command.bindIndexBuffer(mesh.indices.buffer, 0, vk::IndexType::eUint32);
+            command.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, *m_swapchain->layout, 0, packet.descriptor, {});
+            command.pushConstants(*m_swapchain->layout, vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment,
+                0, sizeof(DrawConstants), &packet.constants);
+            command.drawIndexed(mesh.indexCount, packet.constants.instanced ? static_cast<uint32_t>(packet.instances.size()) : 1,
+                0, 0, packet.constants.instanced ? packet.firstInstance : 0);
+        }
         command.endRendering();
-        barrier.setOldLayout(vk::ImageLayout::eColorAttachmentOptimal).setNewLayout(vk::ImageLayout::ePresentSrcKHR)
-            .setSrcStageMask(vk::PipelineStageFlagBits2::eColorAttachmentOutput)
-            .setSrcAccessMask(vk::AccessFlagBits2::eColorAttachmentWrite)
+        // A single automated validation capture; the public screenshot API belongs to stage 8.
+        const bool capture = m_automated && frames == 10;
+        if (capture) {
+            m_captureBuffer = m_resources->buffer(static_cast<vk::DeviceSize>(extent.width)*extent.height*4,
+                vk::BufferUsageFlagBits::eTransferDst, true);
+            barrier.setOldLayout(vk::ImageLayout::eColorAttachmentOptimal).setNewLayout(vk::ImageLayout::eTransferSrcOptimal)
+                .setSrcStageMask(vk::PipelineStageFlagBits2::eColorAttachmentOutput)
+                .setSrcAccessMask(vk::AccessFlagBits2::eColorAttachmentWrite)
+                .setDstStageMask(vk::PipelineStageFlagBits2::eTransfer).setDstAccessMask(vk::AccessFlagBits2::eTransferRead);
+            command.pipelineBarrier2(vk::DependencyInfo{}.setImageMemoryBarriers(barrier));
+            const auto copy = vk::BufferImageCopy{}.setImageSubresource(vk::ImageSubresourceLayers{vk::ImageAspectFlagBits::eColor,0,0,1})
+                .setImageExtent(vk::Extent3D{extent.width,extent.height,1});
+            command.copyImageToBuffer(m_swapchain->images[image], vk::ImageLayout::eTransferSrcOptimal, m_captureBuffer.buffer, copy);
+            const auto host = vk::BufferMemoryBarrier2{}.setBuffer(m_captureBuffer.buffer).setSize(VK_WHOLE_SIZE)
+                .setSrcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED).setDstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
+                .setSrcStageMask(vk::PipelineStageFlagBits2::eTransfer).setSrcAccessMask(vk::AccessFlagBits2::eTransferWrite)
+                .setDstStageMask(vk::PipelineStageFlagBits2::eHost).setDstAccessMask(vk::AccessFlagBits2::eHostRead);
+            command.pipelineBarrier2(vk::DependencyInfo{}.setBufferMemoryBarriers(host));
+        }
+        barrier.setOldLayout(capture ? vk::ImageLayout::eTransferSrcOptimal : vk::ImageLayout::eColorAttachmentOptimal).setNewLayout(vk::ImageLayout::ePresentSrcKHR)
+            .setSrcStageMask(capture ? vk::PipelineStageFlagBits2::eTransfer : vk::PipelineStageFlagBits2::eColorAttachmentOutput)
+            .setSrcAccessMask(capture ? vk::AccessFlagBits2::eTransferRead : vk::AccessFlagBits2::eColorAttachmentWrite)
             .setDstStageMask(vk::PipelineStageFlagBits2::eNone).setDstAccessMask(vk::AccessFlagBits2::eNone);
         command.pipelineBarrier2(vk::DependencyInfo{}.setImageMemoryBarriers(barrier));
         command.end();
     }
 
     Window& m_window;
+    Validation m_ownedValidation;
     Validation& m_validation;
     vkb::Instance m_instance;
     VkSurfaceKHR m_surface = VK_NULL_HANDLE;
@@ -556,12 +716,14 @@ private:
     vk::Queue m_graphics;
     vk::Queue m_present;
     uint32_t m_graphicsFamily = 0;
+    VulkanBuffer m_captureBuffer;
     std::vector<VulkanBuffer> m_uploadStaging;
-    VulkanMesh m_mesh;
+    std::vector<VulkanMesh> m_meshes;
+    std::vector<Packet> m_packets;
+    Environment m_environment;
     vk::UniqueDescriptorSetLayout m_descriptorLayout;
-    vk::UniqueDescriptorPool m_descriptorPool;
     vk::UniqueSampler m_sampler;
-    std::array<VulkanImage, 2> m_textures;
+    std::vector<VulkanImage> m_textures;
     std::unique_ptr<VulkanResources> m_resources;
     std::array<Frame, 2> m_frames;
     std::unique_ptr<Swapchain> m_swapchain;
@@ -569,9 +731,15 @@ private:
     int m_width = 0;
     int m_height = 0;
     bool m_dirty = false;
+    bool m_automated = false;
     uint64_t m_waitTimeout = forever;
 };
 } // namespace
+
+std::unique_ptr<Renderer> createVulkanRenderer(Window& window)
+{
+    return std::make_unique<VulkanBackend>(window);
+}
 
 bool runVulkanSmoke(Window& window, bool automated)
 {
@@ -579,8 +747,9 @@ bool runVulkanSmoke(Window& window, bool automated)
     bool passed = false;
     try {
         // Destruction and its validation messages are included in the result.
-        Smoke smoke{window, validation};
+        VulkanBackend smoke{window, validation};
         smoke.init(automated);
+        const auto fixture = uploadStaticSceneFixture(smoke);
         const auto started = std::chrono::steady_clock::now();
         unsigned step = 0;
         unsigned minimized = 0;
@@ -600,6 +769,9 @@ bool runVulkanSmoke(Window& window, bool automated)
                 if (glfwGetWindowAttrib(window.handle(), GLFW_ICONIFIED)) { ++minimized; }
                 if ((step == 80 || step == 160) && !glfwGetWindowAttrib(window.handle(), GLFW_ICONIFIED)) { ++restored; }
             }
+            const auto [width,height] = window.framebufferSize();
+            smoke.beginFrame(staticSceneEnvironment(static_cast<float>(width)/static_cast<float>(std::max(height,1))));
+            drawStaticSceneFixture(smoke, fixture);
             const bool drew = smoke.draw();
             if (!drew) { glfwWaitEventsTimeout(0.02); }
             if (automated && step >= 200 && smoke.frames >= 120) {

@@ -142,3 +142,53 @@ with zero validation errors. The four GL baseline SHA-256 values still match.
 Two existing external overlay-layer API-version warnings remain. Logs are in
 artifacts/vulkan-stage4/. Full scene rendering, ImGui and screenshot readback
 remain subsequent migration stages; this test does not certify scene parity.
+
+
+## Stage 5 static scene
+
+`createVulkanRenderer(window)` returns the window-bound implementation of the
+shared Renderer interface. The window must outlive it; call init before uploads.
+MeshDraw, InstancedDraw and TerrainDraw use the same owning CPU packets as GL.
+Skinned meshes, shadows, sky, overlays, UI and the public screenshot API remain
+future stages and are rejected explicitly. The full Game scene is still GL-only.
+
+Run the shared static fixture (Escape or close exits):
+
+```powershell
+.\build\debug\app\Debug\candy.exe --static-scene --renderer=gl
+.\build\debug\app\Debug\candy.exe --static-scene --renderer=vulkan
+```
+
+Add `--selftest` for 120 frames and automatic exit. The GL variant saves
+artifacts/vulkan-stage5/static-gl.png. `--selftest --renderer=vulkan` runs the
+headless suites followed by the static fixture with resize/minimize/restore,
+deferred buffer retirement and synchronization validation, saving its tenth
+frame to artifacts/vulkan-stage5/static-vulkan.png. This one-off validation
+capture waits for the graphics fence, invalidates host memory and converts BGRA
+to RGBA; Renderer::saveScreenshot is still unavailable until stage 8.
+
+UBO binding 0 is 128 bytes: viewProjection at 0, camera at 64, sunDirection at 80,
+sunColor at 96 and ambient at 112. Binding 1 contains five combined image samplers
+(blend/base/R/G/B); binding 3 is a std430 mat4 instance array. Push constants are
+96 bytes: model at 0, color at 64, terrain at 80 and instanced at 84. Static asserts
+check CPU offsets. Separate frame buffers and descriptor pools are reused only
+after their fence. Per-frame draws are capped at 1024 and instance bytes are
+checked against maxStorageBufferRange. Instance batches use separate firstInstance
+ranges. Vertex position/UV/normal use offsetof/sizeof of the shared Vertex.
+
+Environment projection keeps OpenGL clip depth for CPU culling. Vulkan applies
+Y inversion and depth conversion to [0,w] only in its GPU matrix, uses a positive
+viewport, CCW front faces, back-face culling and less-depth testing. The UNORM
+swapchain matches the existing GL framebuffer's lack of output sRGB encoding;
+texture sRGB decoding is unchanged. Anisotropy is required and enabled at the
+device maximum to match GL filtering. Automated capture also needs transfer-source
+swapchain usage. GLSL include files are explicit SPIR-V build dependencies.
+
+Debug candy and both backend selftests passed on RTX 4080. All four original GL
+baseline hashes match. The shared static frames were visually compared, including
+overlapping boxes, two instance batches, non-uniform scale, front/back triangles,
+near/far rejection and five-layer terrain. Small terrain filtering differences
+remain between CPU-generated Vulkan mips and GL driver mips; geometry, winding,
+materials and depth agree. Captures, comparison data and logs are local ignored
+artifacts under artifacts/vulkan-stage5/. Two pre-existing overlay layer API
+version warnings remain; synchronization validation reports zero errors.
