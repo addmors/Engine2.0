@@ -10,6 +10,7 @@
 #include <engine/core/Input.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/platform/Window.hpp>
+#include <engine/renderers/vk/VulkanSmoke.hpp>
 #include <engine/ui/Ui.hpp>
 
 #include "Game.hpp"
@@ -19,6 +20,7 @@ int main(int argc, char* argv[]) try
 {
     const std::span<char*> args{argv + 1, argv + argc};
     const bool selftest = std::ranges::find(args, std::string_view{"--selftest"}) != args.end();
+    const bool smoke = std::ranges::find(args, std::string_view{"--vulkan-smoke"}) != args.end();
 
     std::println("=== candy: Engine 2.0 (M0 skeleton) ===");
     engine::Log::init("candy");
@@ -38,17 +40,35 @@ int main(int argc, char* argv[]) try
         } else {
             continue;
         }
-        if (value == "vulkan") {
-            engine::Log::error("Vulkan renderer is not available yet");
-            return 1;
-        }
-        if (value != "gl" && value != "opengl") {
+        if (value != "gl" && value != "opengl" && value != "vulkan") {
             engine::Log::error("Unknown renderer '{}'; expected gl, opengl, or vulkan", value);
             return 1;
         }
         renderer = value;
     }
     engine::Log::info("starting (selftest: {}, renderer: {})", selftest, renderer);
+
+    if (smoke && renderer != "vulkan") {
+        engine::Log::error("--vulkan-smoke requires --renderer=vulkan");
+        return 1;
+    }
+    if (renderer == "vulkan") {
+        if (!smoke && !selftest) {
+            engine::Log::error("Vulkan scene renderer is not available; use --vulkan-smoke or --selftest");
+            return 1;
+        }
+        if (selftest && !selftest::runHeadless()) {
+            return 1;
+        }
+        engine::WindowDesc vkDesc;
+        vkDesc.width = 960;
+        vkDesc.height = 540;
+        vkDesc.title = "candy [Vulkan triangle]";
+        vkDesc.api = engine::WindowApi::Vulkan;
+        vkDesc.resizable = true;
+        engine::Window vkWindow{vkDesc};
+        return engine::runVulkanSmoke(vkWindow, selftest) ? 0 : 1;
+    }
 
     if (selftest && !selftest::runHeadless()) {
         engine::Log::error("selftest failed");

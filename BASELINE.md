@@ -45,9 +45,12 @@ selftest_probe.png: D7A2BD9F0D2C09A4A8281B87BDFCDDE6387B0A0C09BD3115B38A9A230D3F
 selftest_ragdoll_colliders.png: A2FFE451DB915C3DE22EBF3A6A8BE2E8D4E53CCAB6D0BAAB3774E927DA055D36
 Renderer selection: OpenGL is the default. Use --renderer=gl or
 --renderer=opengl (also accepted as --renderer gl / --renderer opengl).
-These options can be combined with --selftest. --renderer=vulkan reports
-that Vulkan is unavailable and exits with code 1 before running tests or
-creating a window. Unknown renderer values and missing values also exit 1.
+These options can be combined with --selftest. --renderer=vulkan alone reports
+that the Vulkan scene renderer is unavailable and exits with code 1 before
+creating a window. Stage 3 provides the separate triangle smoke test described
+in RENDERER.md; --renderer=vulkan --selftest runs headless suites followed by
+that automated smoke, rather than the GL baseline captures.
+Unknown renderer values and missing values also exit 1.
 There is no automatic fallback from a requested Vulkan renderer to OpenGL.
 ## Stage 2 validation
 
@@ -69,3 +72,19 @@ behavior and performance are not certified by the screenshot test.
 Interactive smoke: clean exit after 304 frames on window close; stderr was empty.
 The PowerShell process handle did not provide a numeric exit code for this run.
 Final debug candy build after the MeshDraw normal-matrix correction passed (exit 0).
+
+## Stage 3 validation
+
+Debug configuration and candy build passed (exit 0). GL --selftest --renderer=gl
+passed (exit 0); all four captures matched the SHA-256 values above.
+Vulkan --selftest --renderer=vulkan passed on NVIDIA RTX 4080: 181 frames,
+5 swapchains, 20 suspended/minimized iterations, 2 restores, and 0 validation
+errors. Two warnings came from external VK_LAYER_OW_OVERLAY / VK_LAYER_OW_OBS_HOOK
+layers advertising API 1.2 against the requested 1.4. Logs:
+artifacts/vulkan-stage3/gl-selftest.log and vulkan-selftest.log.
+Partial-init failures after instance/device/swapchain each exited 1 without
+validation errors or hangs; invalid CLI/backend combinations exited 1 before
+window creation. Normal close and close while minimized both exited 0 without
+validation errors. Windows
+iconify retained a nonzero framebuffer size, so the zero-size branch is handled
+in code but not confirmed by this runtime check.

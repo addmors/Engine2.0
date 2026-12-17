@@ -18,7 +18,7 @@ void glfwErrorCallback(int code, const char* description)
 
 } // namespace
 
-Window::Window(const WindowDesc& desc)
+Window::Window(const WindowDesc& desc) : m_api(desc.api)
 {
     glfwSetErrorCallback(glfwErrorCallback);
 
@@ -26,26 +26,36 @@ Window::Window(const WindowDesc& desc)
         throw std::runtime_error("glfwInit() failed");
     }
 
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, desc.glMajor);
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, desc.glMinor);
-    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-    glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
+    glfwDefaultWindowHints();
+    if (m_api == WindowApi::OpenGL) {
+        glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, desc.glMajor);
+        glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, desc.glMinor);
+        glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+        glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
+    } else {
+        glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
+    }
     glfwWindowHint(GLFW_RESIZABLE, desc.resizable ? GLFW_TRUE : GLFW_FALSE);
 
     m_window = glfwCreateWindow(desc.width, desc.height, std::string{desc.title}.c_str(), nullptr, nullptr);
     if (m_window == nullptr) {
         glfwTerminate();
+        if (m_api == WindowApi::Vulkan) {
+            throw std::runtime_error("glfwCreateWindow() failed (Vulkan window)");
+        }
         throw std::runtime_error("glfwCreateWindow() failed (OpenGL "
             + std::to_string(desc.glMajor) + "." + std::to_string(desc.glMinor)
             + " core context not available)");
     }
 
-    glfwMakeContextCurrent(m_window);
-    glfwSwapInterval(1); // vsync, same as the 2017 build
+    if (m_api == WindowApi::OpenGL) {
+        glfwMakeContextCurrent(m_window);
+        glfwSwapInterval(1); // vsync, same as the 2017 build
+    }
     glfwSetWindowUserPointer(m_window, this);
 
-    Log::info("window created: {}x{}, OpenGL {}.{} core",
-        desc.width, desc.height, desc.glMajor, desc.glMinor);
+    Log::info("window created: {}x{}, {}", desc.width, desc.height,
+        m_api == WindowApi::OpenGL ? "OpenGL core" : "Vulkan (no client API)");
 }
 
 void Window::setInputListener(Input* input)
@@ -122,6 +132,9 @@ void Window::pollEvents()
 
 void Window::swapBuffers() const
 {
+    if (m_api != WindowApi::OpenGL) {
+        throw std::logic_error("swapBuffers requires an OpenGL window");
+    }
     glfwSwapBuffers(m_window);
 }
 

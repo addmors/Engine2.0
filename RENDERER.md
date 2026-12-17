@@ -39,6 +39,59 @@ The shared interface does not build scene visibility or batching; application
 collection remains common to backends. Vulkan implementation belongs to later
 migration stages. Validation results are recorded below.
 
+## Stage 3 Vulkan smoke
+
+Install a Vulkan 1.4 SDK with glslc and validation layers; set VULKAN_SDK through
+the SDK installer. CMake uses the SDK's matching Vulkan-Hpp and C headers.
+vk-bootstrap v1.4.341 handles instance/device/queue selection and swapchain
+creation; Vulkan-Hpp handles commands and owned GPU objects. VMA v3.3.0 is a
+pinned dependency; allocation support starts in stage 4. Dependency versions
+are maintained in cmake/Dependencies.cmake.
+
+From the repository root in PowerShell:
+
+```powershell
+cmake --preset debug
+cmake --build --preset debug --target candy
+.\build\debug\app\Debug\candy.exe --renderer=vulkan --vulkan-smoke
+.\build\debug\app\Debug\candy.exe --renderer=vulkan --selftest
+.\build\debug\app\Debug\candy.exe --renderer=gl --selftest
+```
+
+The interactive smoke displays a triangle in a resizable GLFW_NO_API window;
+Escape or window close exits. Vulkan --selftest runs the existing CPU suites
+then a bounded automated triangle test with repeated resize/minimize/restore.
+It requires validation layers, including synchronization validation; initialization
+or validation errors cause exit 1. Debug interactive smoke also enables validation.
+The full Vulkan scene renderer remains unsupported: --renderer=vulkan alone
+exits 1, and createRenderer(Vulkan) still returns Unsupported. GL remains default.
+The smoke has no scene resources, ImGui integration, or screenshot readback.
+
+The current smoke requires VK_EXT_surface_maintenance1 and
+VK_KHR_get_surface_capabilities2 at instance level, plus
+VK_EXT_swapchain_maintenance1 and its feature on the device. Present fences
+provide completion before destroying presentation resources during resize or
+shutdown. Rendering uses dynamic rendering and Synchronization2, two frame
+contexts, and separate presentation semaphores/fences for each swapchain image.
+GL context creation and swapBuffers apply only to GL windows.
+
+For partial-init cleanup checks, set CANDY_VK_SMOKE_FAIL_AFTER to instance,
+device, or swapchain before launching the smoke; each injected failure should
+exit 1 without validation errors. Remove the environment variable afterward.
+
+Stage 3 debug configuration and candy build passed (exit 0), with no new
+VulkanSmoke.cpp warnings. GL selftests passed and all four baseline SHA-256
+values matched. Vulkan selftests passed on NVIDIA RTX 4080: 181 frames,
+5 swapchains, 20 suspended/minimized iterations, 2 restores, 0 validation errors.
+Two external-layer warnings (VK_LAYER_OW_OVERLAY / VK_LAYER_OW_OBS_HOOK) reported
+API 1.2 versus requested 1.4. Logs are in artifacts/vulkan-stage3/:
+gl-selftest.log and vulkan-selftest.log. Injected failures after instance, device,
+and swapchain creation each exited 1 with zero validation errors and no hangs.
+Invalid CLI/backend combinations exited 1 before creating a window.
+Normal close and close while minimized both exited 0 with zero validation errors.
+A zero-size framebuffer was not observed on Windows;
+iconify retained its size. See VULKAN_MIGRATION_PLAN.md for authoritative status.
+
 ## Stage 2 validation
 
 The parent integration check built debug candy and ran --selftest --renderer=gl

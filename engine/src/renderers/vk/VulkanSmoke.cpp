@@ -1,0 +1,469 @@
+// The only C API boundaries are vk-bootstrap's types and GLFW surface creation.
+#define VULKAN_HPP_DISPATCH_LOADER_DYNAMIC 1
+#include <vulkan/vulkan.hpp>
+#include <VkBootstrap.h>
+
+#include "engine/renderers/vk/VulkanSmoke.hpp"
+#include "engine/core/Log.hpp"
+#include "engine/platform/Window.hpp"
+
+#include <array>
+#include <atomic>
+#include <bit>
+#include <chrono>
+#include <cstdlib>
+#include <fstream>
+#include <limits>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+VULKAN_HPP_DEFAULT_DISPATCH_LOADER_DYNAMIC_STORAGE
+
+namespace engine {
+namespace {
+constexpr auto forever = std::numeric_limits<uint64_t>::max();
+
+template<class T>
+T checked(vkb::Result<T> result, const char* operation)
+{
+    if (!result) {
+        throw std::runtime_error(std::string(operation) + ": " + result.error().message());
+    }
+    return std::move(result).value();
+}
+
+struct Validation {
+    std::atomic_uint errors{0};
+    std::atomic_uint warnings{0};
+};
+
+VKAPI_ATTR VkBool32 VKAPI_CALL debugCallback(VkDebugUtilsMessageSeverityFlagBitsEXT severity,
+    VkDebugUtilsMessageTypeFlagsEXT, const VkDebugUtilsMessengerCallbackDataEXT* data, void* user)
+{
+    auto& validation = *static_cast<Validation*>(user);
+    if ((severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) != 0) {
+        ++validation.errors;
+        Log::error("Vulkan validation: {}", data->pMessage);
+    } else if ((severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT) != 0) {
+        ++validation.warnings;
+        Log::warn("Vulkan validation: {}", data->pMessage);
+    }
+    return VK_FALSE;
+}
+
+void failAfter(const char* stage)
+{
+    // Allows testing cleanup after partially completed initialization.
+    char* value = nullptr;
+    size_t size = 0;
+    if (_dupenv_s(&value, &size, "CANDY_VK_SMOKE_FAIL_AFTER") != 0) {
+        throw std::runtime_error("Cannot read Vulkan smoke fault injection setting");
+    }
+    const std::unique_ptr<char, decltype(&std::free)> storage{value, &std::free};
+    if (value != nullptr && std::string_view{value} == stage) {
+        throw std::runtime_error(std::string("Injected Vulkan initialization failure after ") + stage);
+    }
+}
+
+struct Frame {
+    vk::UniqueCommandPool pool;
+    vk::UniqueCommandBuffer command;
+    vk::UniqueSemaphore acquired;
+    vk::UniqueFence complete;
+};
+
+struct Swapchain {
+    vkb::Swapchain bootstrap;
+    std::vector<vk::Image> images;
+    std::vector<vk::UniqueImageView> views;
+    // Presentation semaphores/fences belong to images, not frame contexts.
+    std::vector<vk::UniqueSemaphore> rendered;
+    std::vector<vk::UniqueFence> presented;
+    std::vector<bool> pendingPresent;
+    vk::UniquePipelineLayout layout;
+    vk::UniquePipeline pipeline;
+
+    ~Swapchain()
+    {
+        pipeline.reset();
+        layout.reset();
+        presented.clear();
+        rendered.clear();
+        views.clear();
+        if (bootstrap.swapchain != VK_NULL_HANDLE) {
+            vkb::destroy_swapchain(bootstrap);
+        }
+    }
+};
+
+class Smoke final {
+public:
+    Smoke(Window& window, Validation& validation) : m_window(window), m_validation(validation) {}
+    ~Smoke()
+    {
+        if (m_device.device != VK_NULL_HANDLE) {
+            // Also used on exception paths; never wait idle in the frame loop.
+            try { waitIdle(); } catch (const std::exception& e) { Log::error("Vulkan shutdown: {}", e.what()); }
+            m_swapchain.reset();
+            for (auto& frame : m_frames) {
+                frame.command.reset();
+                frame.pool.reset();
+                frame.acquired.reset();
+                frame.complete.reset();
+            }
+            vkb::destroy_device(m_device);
+        }
+        if (m_surface != VK_NULL_HANDLE) {
+            vkb::destroy_surface(m_instance, m_surface);
+        }
+        if (m_instance.instance != VK_NULL_HANDLE) {
+            vkb::destroy_instance(m_instance);
+        }
+    }
+
+    void init(bool automated)
+    {
+        m_waitTimeout = automated ? 5'000'000'000ULL : forever;
+        if (glfwGetWindowAttrib(m_window.handle(), GLFW_CLIENT_API) != GLFW_NO_API) {
+            throw std::runtime_error("Vulkan smoke requires a GLFW_NO_API window");
+        }
+        uint32_t count = 0;
+        const auto extensions = glfwGetRequiredInstanceExtensions(&count);
+        if (extensions == nullptr) {
+            throw std::runtime_error("GLFW reports no Vulkan loader/WSI support");
+        }
+        vkb::InstanceBuilder builder;
+        builder.set_app_name("Candy Vulkan smoke").require_api_version(1, 4)
+            .enable_extensions(count, extensions)
+            .enable_extension(VK_EXT_SURFACE_MAINTENANCE_1_EXTENSION_NAME)
+            .enable_extension(VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME);
+        bool validation = automated;
+#ifndef NDEBUG
+        validation = true;
+#endif
+        if (validation) {
+            builder.enable_validation_layers().set_debug_callback(debugCallback)
+                .set_debug_callback_user_data_pointer(&m_validation)
+                .add_validation_feature_enable(VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT);
+        }
+        m_instance = checked(builder.build(), "Vulkan 1.4 instance/validation");
+        VULKAN_HPP_DEFAULT_DISPATCHER.init(m_instance.fp_vkGetInstanceProcAddr);
+        VULKAN_HPP_DEFAULT_DISPATCHER.init(vk::Instance{m_instance.instance});
+        failAfter("instance");
+        const auto surfaceResult = glfwCreateWindowSurface(m_instance.instance, m_window.handle(), nullptr, &m_surface);
+        if (surfaceResult != VK_SUCCESS) {
+            throw std::runtime_error("GLFW Vulkan surface: " + vk::to_string(vk::Result{surfaceResult}));
+        }
+        const auto features = vk::PhysicalDeviceVulkan13Features{}.setDynamicRendering(true).setSynchronization2(true);
+        const auto maintenance = vk::PhysicalDeviceSwapchainMaintenance1FeaturesEXT{}.setSwapchainMaintenance1(true);
+        const auto physical = checked(vkb::PhysicalDeviceSelector{m_instance}.set_surface(m_surface)
+            .set_minimum_version(1, 4).set_required_features_13(features)
+            .add_required_extension(VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME)
+            .add_required_extension_features(maintenance).select(),
+            "Vulkan device (1.4, dynamic rendering, synchronization2, swapchain maintenance1)");
+        m_device = checked(vkb::DeviceBuilder{physical}.build(), "Vulkan logical device");
+        m_vkDevice = vk::Device{m_device.device};
+        VULKAN_HPP_DEFAULT_DISPATCHER.init(m_vkDevice);
+        m_graphics = vk::Queue{checked(m_device.get_queue(vkb::QueueType::graphics), "graphics queue")};
+        m_present = vk::Queue{checked(m_device.get_queue(vkb::QueueType::present), "present queue")};
+        m_graphicsFamily = checked(m_device.get_queue_index(vkb::QueueType::graphics), "graphics queue family");
+        Log::info("Vulkan GPU: {}; validation={}, synchronization validation={}", physical.name, validation, validation);
+        failAfter("device");
+        for (auto& frame : m_frames) {
+            frame.pool = m_vkDevice.createCommandPoolUnique(vk::CommandPoolCreateInfo{}
+                .setQueueFamilyIndex(m_graphicsFamily));
+            auto commands = m_vkDevice.allocateCommandBuffersUnique(vk::CommandBufferAllocateInfo{}
+                .setCommandPool(*frame.pool).setCommandBufferCount(1));
+            frame.command = std::move(commands.front());
+            frame.acquired = m_vkDevice.createSemaphoreUnique({});
+            frame.complete = m_vkDevice.createFenceUnique(vk::FenceCreateInfo{}.setFlags(vk::FenceCreateFlagBits::eSignaled));
+            name(*frame.pool, "smoke frame command pool");
+            name(*frame.command, "smoke triangle commands");
+            name(*frame.acquired, "smoke acquired image");
+            name(*frame.complete, "smoke frame complete");
+        }
+        recreate();
+        failAfter("swapchain");
+    }
+
+    bool draw()
+    {
+        const auto [width, height] = m_window.framebufferSize();
+        // Windows may retain a nonzero client size while iconified.
+        if (width <= 0 || height <= 0 || glfwGetWindowAttrib(m_window.handle(), GLFW_ICONIFIED)) {
+            ++suspended;
+            return false;
+        }
+        if (!m_swapchain || m_dirty || m_width != width || m_height != height) {
+            recreate();
+        }
+        auto& frame = m_frames[m_frame];
+        wait(*frame.complete);
+        uint32_t image = 0;
+        vk::Result acquired;
+        try {
+            const auto result = m_vkDevice.acquireNextImageKHR(m_swapchain->bootstrap.swapchain,
+                m_waitTimeout, *frame.acquired, nullptr);
+            acquired = result.result;
+            image = result.value;
+        } catch (const vk::OutOfDateKHRError&) {
+            m_dirty = true;
+            return false; // The signaled frame fence remains reusable.
+        }
+        if (acquired != vk::Result::eSuccess && acquired != vk::Result::eSuboptimalKHR) {
+            if (acquired == vk::Result::eTimeout || acquired == vk::Result::eNotReady) { return false; }
+            throw std::runtime_error("Vulkan image acquisition: " + vk::to_string(acquired));
+        }
+        if (m_swapchain->pendingPresent[image]) {
+            wait(*m_swapchain->presented[image]);
+            m_vkDevice.resetFences(*m_swapchain->presented[image]);
+            m_swapchain->pendingPresent[image] = false;
+        }
+        m_vkDevice.resetCommandPool(*frame.pool);
+        record(*frame.command, image);
+        // Reset only once acquisition and recording have succeeded.
+        m_vkDevice.resetFences(*frame.complete);
+        const auto waitInfo = vk::SemaphoreSubmitInfo{}.setSemaphore(*frame.acquired)
+            .setStageMask(vk::PipelineStageFlagBits2::eColorAttachmentOutput);
+        const auto signalInfo = vk::SemaphoreSubmitInfo{}.setSemaphore(*m_swapchain->rendered[image])
+            .setStageMask(vk::PipelineStageFlagBits2::eAllCommands);
+        const auto commandInfo = vk::CommandBufferSubmitInfo{}.setCommandBuffer(*frame.command);
+        m_graphics.submit2(vk::SubmitInfo2{}.setWaitSemaphoreInfos(waitInfo)
+            .setCommandBufferInfos(commandInfo).setSignalSemaphoreInfos(signalInfo), *frame.complete);
+        const vk::SwapchainKHR swapchain{m_swapchain->bootstrap.swapchain};
+        const vk::Fence presentFence = *m_swapchain->presented[image];
+        const auto fences = vk::SwapchainPresentFenceInfoEXT{}.setFences(presentFence);
+        const vk::Semaphore rendered = *m_swapchain->rendered[image];
+        const auto presentInfo = vk::PresentInfoKHR{}.setPNext(&fences).setWaitSemaphores(rendered)
+            .setSwapchains(swapchain).setImageIndices(image);
+        m_swapchain->pendingPresent[image] = true;
+        try {
+            m_dirty = m_present.presentKHR(presentInfo) == vk::Result::eSuboptimalKHR;
+        } catch (const vk::OutOfDateKHRError&) {
+            m_dirty = true;
+        } catch (const vk::OutOfHostMemoryError&) {
+            m_swapchain->pendingPresent[image] = false;
+            throw;
+        } catch (const vk::OutOfDeviceMemoryError&) {
+            m_swapchain->pendingPresent[image] = false;
+            throw;
+        }
+        m_dirty = m_dirty || acquired == vk::Result::eSuboptimalKHR;
+        m_frame = (m_frame + 1) % m_frames.size();
+        ++frames;
+        return true;
+    }
+
+    void waitIdle()
+    {
+        m_vkDevice.waitIdle();
+        if (m_swapchain) {
+            for (size_t i = 0; i < m_swapchain->presented.size(); ++i) {
+                if (m_swapchain->pendingPresent[i]) {
+                    wait(*m_swapchain->presented[i]);
+                }
+            }
+        }
+    }
+
+    unsigned frames = 0;
+    unsigned recreations = 0;
+    unsigned suspended = 0;
+
+private:
+    template<class Handle>
+    void name(Handle handle, const char* label)
+    {
+        if (m_instance.debug_messenger != VK_NULL_HANDLE) {
+            m_vkDevice.setDebugUtilsObjectNameEXT(vk::DebugUtilsObjectNameInfoEXT{}
+                .setObjectType(Handle::objectType)
+                .setObjectHandle(std::bit_cast<uint64_t>(static_cast<typename Handle::CType>(handle)))
+                .setPObjectName(label));
+        }
+    }
+
+    void wait(vk::Fence fence)
+    {
+        if (m_vkDevice.waitForFences(fence, true, m_waitTimeout) != vk::Result::eSuccess) {
+            throw std::runtime_error("Vulkan fence wait failed");
+        }
+    }
+
+    vk::UniqueShaderModule shader(const char* file)
+    {
+        const auto path = std::string(CANDY_VK_SHADERS_DIR) + "/" + file;
+        std::ifstream input(path, std::ios::binary | std::ios::ate);
+        if (!input) { throw std::runtime_error("Cannot open SPIR-V: " + path); }
+        const auto size = static_cast<std::streamsize>(input.tellg());
+        if (size <= 0 || size % 4 != 0) { throw std::runtime_error("Invalid SPIR-V size: " + path); }
+        std::vector<uint32_t> words(static_cast<size_t>(size) / 4);
+        input.seekg(0);
+        if (!input.read(reinterpret_cast<char*>(words.data()), size)) {
+            throw std::runtime_error("Cannot read SPIR-V: " + path);
+        }
+        return m_vkDevice.createShaderModuleUnique(vk::ShaderModuleCreateInfo{}.setCode(words));
+    }
+
+    void recreate()
+    {
+        const auto [width, height] = m_window.framebufferSize();
+        if (width <= 0 || height <= 0) { return; }
+        waitIdle();
+        auto next = std::make_unique<Swapchain>();
+        vkb::SwapchainBuilder builder{m_device};
+        builder.set_desired_extent(static_cast<uint32_t>(width), static_cast<uint32_t>(height))
+            .set_desired_present_mode(VK_PRESENT_MODE_FIFO_KHR).set_desired_min_image_count(3);
+        if (m_swapchain) { builder.set_old_swapchain(m_swapchain->bootstrap); }
+        next->bootstrap = checked(builder.build(), "Vulkan swapchain");
+        const auto images = checked(next->bootstrap.get_images(), "Vulkan swapchain images");
+        const vk::Format format{next->bootstrap.image_format};
+        const auto properties = vk::PhysicalDevice{m_device.physical_device.physical_device}.getFormatProperties(format);
+        if (!(properties.optimalTilingFeatures & vk::FormatFeatureFlagBits::eColorAttachment)) {
+            throw std::runtime_error("Swapchain format does not support color attachments");
+        }
+        for (const auto image : images) {
+            next->images.emplace_back(image);
+            next->views.push_back(m_vkDevice.createImageViewUnique(vk::ImageViewCreateInfo{}
+                .setImage(image).setViewType(vk::ImageViewType::e2D).setFormat(format)
+                .setSubresourceRange(vk::ImageSubresourceRange{vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1})));
+            next->rendered.push_back(m_vkDevice.createSemaphoreUnique({}));
+            next->presented.push_back(m_vkDevice.createFenceUnique({}));
+            name(next->images.back(), "smoke swapchain image");
+            name(*next->views.back(), "smoke swapchain color view");
+            name(*next->rendered.back(), "smoke image render finished");
+            name(*next->presented.back(), "smoke image presentation complete");
+        }
+        next->pendingPresent.resize(images.size(), false);
+        next->layout = m_vkDevice.createPipelineLayoutUnique({});
+        const auto vertex = shader("triangle.vert.spv");
+        const auto fragment = shader("triangle.frag.spv");
+        const std::array stages{
+            vk::PipelineShaderStageCreateInfo{}.setStage(vk::ShaderStageFlagBits::eVertex).setModule(*vertex).setPName("main"),
+            vk::PipelineShaderStageCreateInfo{}.setStage(vk::ShaderStageFlagBits::eFragment).setModule(*fragment).setPName("main")};
+        const vk::PipelineVertexInputStateCreateInfo vertexInput;
+        const auto assembly = vk::PipelineInputAssemblyStateCreateInfo{}.setTopology(vk::PrimitiveTopology::eTriangleList);
+        const auto viewport = vk::PipelineViewportStateCreateInfo{}.setViewportCount(1).setScissorCount(1);
+        const auto raster = vk::PipelineRasterizationStateCreateInfo{}.setPolygonMode(vk::PolygonMode::eFill)
+            .setCullMode(vk::CullModeFlagBits::eNone).setLineWidth(1.0f);
+        const auto samples = vk::PipelineMultisampleStateCreateInfo{}.setRasterizationSamples(vk::SampleCountFlagBits::e1);
+        const auto attachment = vk::PipelineColorBlendAttachmentState{}.setColorWriteMask(
+            vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG |
+            vk::ColorComponentFlagBits::eB | vk::ColorComponentFlagBits::eA);
+        const auto blend = vk::PipelineColorBlendStateCreateInfo{}.setAttachments(attachment);
+        const std::array dynamicStates{vk::DynamicState::eViewport, vk::DynamicState::eScissor};
+        const auto dynamic = vk::PipelineDynamicStateCreateInfo{}.setDynamicStates(dynamicStates);
+        const auto rendering = vk::PipelineRenderingCreateInfo{}.setColorAttachmentFormats(format);
+        const auto pipeline = vk::GraphicsPipelineCreateInfo{}.setPNext(&rendering).setStages(stages)
+            .setPVertexInputState(&vertexInput).setPInputAssemblyState(&assembly).setPViewportState(&viewport)
+            .setPRasterizationState(&raster).setPMultisampleState(&samples).setPColorBlendState(&blend)
+            .setPDynamicState(&dynamic).setLayout(*next->layout);
+        next->pipeline = m_vkDevice.createGraphicsPipelineUnique(nullptr, pipeline).value;
+        name(*next->pipeline, "smoke dynamic rendering triangle");
+        name(*next->layout, "smoke triangle pipeline layout");
+        m_swapchain = std::move(next);
+        m_width = width;
+        m_height = height;
+        m_dirty = false;
+        ++recreations;
+        Log::info("Vulkan swapchain: {}x{}, {} images, {}", m_swapchain->bootstrap.extent.width,
+            m_swapchain->bootstrap.extent.height, images.size(), vk::to_string(format));
+    }
+
+    void record(vk::CommandBuffer command, uint32_t image)
+    {
+        const vk::Extent2D extent{m_swapchain->bootstrap.extent};
+        command.begin(vk::CommandBufferBeginInfo{}.setFlags(vk::CommandBufferUsageFlagBits::eOneTimeSubmit));
+        auto barrier = vk::ImageMemoryBarrier2{}.setImage(m_swapchain->images[image])
+            .setSrcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED).setDstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
+            .setSubresourceRange(vk::ImageSubresourceRange{vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1})
+            .setOldLayout(vk::ImageLayout::eUndefined).setNewLayout(vk::ImageLayout::eColorAttachmentOptimal)
+            .setSrcStageMask(vk::PipelineStageFlagBits2::eColorAttachmentOutput)
+            .setDstStageMask(vk::PipelineStageFlagBits2::eColorAttachmentOutput)
+            .setDstAccessMask(vk::AccessFlagBits2::eColorAttachmentWrite);
+        command.pipelineBarrier2(vk::DependencyInfo{}.setImageMemoryBarriers(barrier));
+        const auto color = vk::RenderingAttachmentInfo{}.setImageView(*m_swapchain->views[image])
+            .setImageLayout(vk::ImageLayout::eColorAttachmentOptimal).setLoadOp(vk::AttachmentLoadOp::eClear)
+            .setStoreOp(vk::AttachmentStoreOp::eStore)
+            .setClearValue(vk::ClearValue{vk::ClearColorValue{std::array{0.025f, 0.035f, 0.06f, 1.0f}}});
+        command.beginRendering(vk::RenderingInfo{}.setRenderArea(vk::Rect2D{{0, 0}, extent})
+            .setLayerCount(1).setColorAttachments(color));
+        command.bindPipeline(vk::PipelineBindPoint::eGraphics, *m_swapchain->pipeline);
+        command.setViewport(0, vk::Viewport{0, 0, static_cast<float>(extent.width), static_cast<float>(extent.height), 0, 1});
+        command.setScissor(0, vk::Rect2D{{0, 0}, extent});
+        command.draw(3, 1, 0, 0);
+        command.endRendering();
+        barrier.setOldLayout(vk::ImageLayout::eColorAttachmentOptimal).setNewLayout(vk::ImageLayout::ePresentSrcKHR)
+            .setSrcStageMask(vk::PipelineStageFlagBits2::eColorAttachmentOutput)
+            .setSrcAccessMask(vk::AccessFlagBits2::eColorAttachmentWrite)
+            .setDstStageMask(vk::PipelineStageFlagBits2::eNone).setDstAccessMask(vk::AccessFlagBits2::eNone);
+        command.pipelineBarrier2(vk::DependencyInfo{}.setImageMemoryBarriers(barrier));
+        command.end();
+    }
+
+    Window& m_window;
+    Validation& m_validation;
+    vkb::Instance m_instance;
+    VkSurfaceKHR m_surface = VK_NULL_HANDLE;
+    vkb::Device m_device;
+    vk::Device m_vkDevice;
+    vk::Queue m_graphics;
+    vk::Queue m_present;
+    uint32_t m_graphicsFamily = 0;
+    std::array<Frame, 2> m_frames;
+    std::unique_ptr<Swapchain> m_swapchain;
+    size_t m_frame = 0;
+    int m_width = 0;
+    int m_height = 0;
+    bool m_dirty = false;
+    uint64_t m_waitTimeout = forever;
+};
+} // namespace
+
+bool runVulkanSmoke(Window& window, bool automated)
+{
+    Validation validation;
+    bool passed = false;
+    try {
+        // Destruction and its validation messages are included in the result.
+        Smoke smoke{window, validation};
+        smoke.init(automated);
+        const auto started = std::chrono::steady_clock::now();
+        unsigned step = 0;
+        unsigned minimized = 0;
+        unsigned restored = 0;
+        for (; !window.shouldClose(); ++step) {
+            Window::pollEvents();
+            if (window.keyPressed(GLFW_KEY_ESCAPE)) { window.requestClose(); }
+            if (automated) {
+                if (std::chrono::steady_clock::now() - started > std::chrono::seconds{30}) {
+                    throw std::runtime_error("Vulkan automated smoke timed out");
+                }
+                if (step == 20 || step == 100) { glfwSetWindowSize(window.handle(), 800, 600); }
+                if (step == 40 || step == 120) { glfwSetWindowSize(window.handle(), 1100, 620); }
+                if (step == 60 || step == 140) { glfwIconifyWindow(window.handle()); }
+                if (step == 70 || step == 150) { glfwRestoreWindow(window.handle()); }
+                Window::pollEvents();
+                if (glfwGetWindowAttrib(window.handle(), GLFW_ICONIFIED)) { ++minimized; }
+                if ((step == 80 || step == 160) && !glfwGetWindowAttrib(window.handle(), GLFW_ICONIFIED)) { ++restored; }
+            }
+            const bool drew = smoke.draw();
+            if (!drew) { glfwWaitEventsTimeout(0.02); }
+            if (automated && step >= 200 && smoke.frames >= 120) {
+                smoke.waitIdle();
+                passed = smoke.recreations >= 5 && smoke.suspended > 0 && minimized > 0 && restored == 2;
+                Log::info("Vulkan smoke: {} frames, {} swapchains, {} suspended, {} minimized, {} restores",
+                    smoke.frames, smoke.recreations, smoke.suspended, minimized, restored);
+                break;
+            }
+        }
+        if (!automated) { passed = true; }
+    } catch (const std::exception& e) {
+        Log::error("Vulkan smoke failed: {}", e.what());
+    }
+    Log::info("Vulkan smoke result: {}, {} validation errors, {} warnings",
+        passed ? "passed" : "failed", validation.errors.load(), validation.warnings.load());
+    return passed && validation.errors == 0;
+}
+} // namespace engine

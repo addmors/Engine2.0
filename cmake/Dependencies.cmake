@@ -4,6 +4,26 @@
 
 include(FetchContent)
 
+# Vulkan-Hpp is supplied by the installed SDK, alongside matching C headers.
+find_package(Vulkan 1.4 REQUIRED COMPONENTS glslc)
+set(VK_BOOTSTRAP_TEST OFF CACHE BOOL "" FORCE)
+set(VK_BOOTSTRAP_INSTALL OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(vk_bootstrap
+    GIT_REPOSITORY https://github.com/charles-lunarg/vk-bootstrap.git
+    GIT_TAG        v1.4.341
+    GIT_SHALLOW    TRUE
+)
+FetchContent_MakeAvailable(vk_bootstrap)
+
+# Allocation implementation is introduced in migration stage 4.
+set(VMA_BUILD_SAMPLES OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(vma
+    GIT_REPOSITORY https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator.git
+    GIT_TAG        v3.3.0
+    GIT_SHALLOW    TRUE
+)
+FetchContent_MakeAvailable(vma)
+
 # CMake 4.x removed compatibility with cmake_minimum_required(VERSION <3.5);
 # legacy third-party projects (bullet3 3.25) still declare those. This opt-in
 # keeps them configurable.

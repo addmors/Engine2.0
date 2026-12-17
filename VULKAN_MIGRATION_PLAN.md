@@ -1,6 +1,6 @@
 # План перехода Candy на Vulkan
 
-Статус: пункты 1 и 2 завершены. Пункт 3 не начат.
+Статус: пункты 1–3 завершены. Пункт 4 не начат.
 
 ## Правила
 - «Выполни пункт N» разрешает только этот этап и проверки. Следующий этап требует отдельной команды.
@@ -11,7 +11,7 @@
 - Нумерацию сохранять. GL остаётся эталоном до пункта 9.
 
 ## Архитектура
-Windows x64 / VS2022 / C++23. Vulkan 1.4, проверка features, dynamic rendering, Synchronization2, два кадра в полёте, обычные descriptor sets. VMA с pinned-версией в cmake/Dependencies.cmake, Vulkan SDK через CMake.
+Windows x64 / VS2022 / C++23. Vulkan 1.4, проверка features, dynamic rendering, Synchronization2, два кадра в полёте, обычные descriptor sets. Vulkan-Hpp из SDK и vk-bootstrap обязательны вместо ручного boilerplate Vulkan C API; VMA используется для GPU-памяти с пункта 4. Новые зависимости закрепляются в cmake/Dependencies.cmake, Vulkan SDK подключается через CMake.
 CPU-ресурсы, ECS, физика и анимация независимы от API. Небольшой общий интерфейс вместо преждевременного универсального RHI.
 Render graph, bindless, async compute, GPU culling и многопоточная запись команд вне переноса.
 
@@ -36,7 +36,7 @@ Render graph, bindless, async compute, GPU culling и многопоточная
 Готово: candy debug и селфтесты проходят, GL соответствует эталону.
 
 ## 3. Поднять Vulkan: окно, устройство, первый кадр
-Статус: не начат. Зависимости: 2.
+Статус: завершён. Зависимости: 2.
 - Vulkan SDK/CMake, pinned-зависимости без посторонних обновлений.
 - Window с GLFW_NO_API; GL context/swapBuffers только для GL.
 - Instance, debug messenger, surface, device, queues; проверка версии/features/форматов/present.
@@ -108,3 +108,10 @@ Render graph, bindless, async compute, GPU culling и многопоточная
 
 ### Пункт 2 — завершён
 Реализованы общие Renderer/RenderTypes, GL-адаптер, типизированные хендлы ECS/RenderAssets, перевод Game/ArmReach/SelfTest и выбор backend в main. Данные draw владеют CPU-массивами, палитры независимы; raw GL ресурсы освобождаются, wireframe сбрасывает собственные transforms. Проверки родителя: debug candy собирается; --selftest --renderer=gl exit 0, четыре baseline SHA-256 совпали с пунктом 1. Контрактный тест A/B/A прошёл: A1=A2, B отличается; исходный vector освобождается после копирования packet. --renderer=vulkan, неизвестное значение и отсутствие значения: exit 1 до создания окна. Документация: RENDERER.md, BASELINE.md. Ограничение: в интерактивном Game capsule markers идут после props, depth-tested IK markers до overlay; это намеренное следствие нового порядка проходов. Эталонные кадры не изменились. Пункт 3 не начат, коммиты не создавались.
+
+### Пункт 3 / 2026-12-17 — завершён
+- Статус: завершён; пункт 4 не начат.
+- Изменения: Vulkan SDK 1.4 через CMake, Vulkan-Hpp из SDK, vk-bootstrap v1.4.341, VMA v3.3.0 как зависимость для пункта 4. GLFW_NO_API и отдельный triangle smoke; GL остаётся по умолчанию. vk-bootstrap создаёт instance/device/queues/swapchain, Vulkan-Hpp управляет командами и объектами. Dynamic rendering, Synchronization2, два frame context; per-image present semaphores/fences, maintenance1 для ожидания presentation перед освобождением. Обработаны resize, OUT_OF_DATE/SUBOPTIMAL, iconify/restore, нулевой framebuffer и частичная инициализация. SPIR-V собирается glslc. Добавлены validation, synchronization validation, debug names и fault injection. Предпочтение пользователя делегировать независимые задачи и требование обёрток сохранены в AGENTS.md; ревью, GL-регрессия и документация выполнялись с субагентами.
+- Проверки/результаты: cmake --preset debug -DFETCHCONTENT_UPDATES_DISCONNECTED=ON и сборка --target candy debug — exit 0; новый Vulkan-код без предупреждений. --selftest --renderer=gl — exit 0, четыре SHA-256 совпали с BASELINE.md. --selftest --renderer=vulkan на RTX 4080 — exit 0: 181 кадр, 5 swapchain, 20 приостановленных/minimized итераций, 2 восстановления, 0 validation errors. Ошибки после instance/device/swapchain — ожидаемый exit 1, 0 validation errors, без зависаний. Некорректный CLI и запрос полной Vulkan-сцены — exit 1 до окна. Обычное закрытие и закрытие свёрнутого GLFW-окна завершились с result passed и 0 validation errors. Независимое ревью исправило ожидание несигнализируемого present fence при ошибках выделения памяти.
+- Артефакты: artifacts/vulkan-stage3/{gl-selftest,vulkan-selftest,vulkan-fail-*,vulkan-close-*}.log; локальные, ignored. Документация: RENDERER.md, BASELINE.md. Коммиты не создавались.
+- Ограничения: требуются VK_EXT_surface_maintenance1, VK_KHR_get_surface_capabilities2 и VK_EXT_swapchain_maintenance1 со включённой feature. Два предупреждения внешних VK_LAYER_OW_OVERLAY / VK_LAYER_OW_OBS_HOOK об API 1.2 вместо 1.4 сохранены, настройки системы не менялись. На Windows iconify сохраняет ненулевой framebuffer; реальный размер 0x0 не наблюдался. OUT_OF_DATE/SUBOPTIMAL обработаны кодом, конкретные возвраты зависят от драйвера и отдельно не инжектировались. Smoke не реализует полную сцену, ImGui, readback и GPU allocations; они остаются в следующих пунктах. Снимок Vulkan-кадра не сохранён.

@@ -9,6 +9,8 @@ namespace engine {
 
 class Input;
 
+enum class WindowApi { OpenGL, Vulkan };
+
 struct WindowDesc {
     int width = 1920;
     int height = 1080;
@@ -16,10 +18,10 @@ struct WindowDesc {
     int glMajor = 4;
     int glMinor = 6;
     bool resizable = false;
+    WindowApi api = WindowApi::OpenGL;
 };
 
-// RAII wrapper around a GLFW window with an OpenGL core-profile context.
-// Fatal setup failures (no GL context) are reported as exceptions.
+// RAII wrapper around GLFW. Vulkan windows have no client context.
 class Window final {
 public:
     explicit Window(const WindowDesc& desc = {});
@@ -54,6 +56,7 @@ private:
 
     GLFWwindow* m_window = nullptr;
     Input* m_input = nullptr;
+    WindowApi m_api = WindowApi::OpenGL;
 };
 
 } // namespace engine

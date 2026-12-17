@@ -23,6 +23,7 @@ add_library(engine STATIC
     src/renderers/gl/GlMesh.cpp
     src/renderers/gl/GlRenderer.cpp
     src/renderers/gl/GlFrameDump.cpp
+    src/renderers/vk/VulkanSmoke.cpp
 )
 
 target_include_directories(engine PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
@@ -66,6 +67,24 @@ target_compile_definitions(glew INTERFACE GLEW_STATIC)
 
 # GL usage stays inside engine .cpp files -> PRIVATE.
 target_link_libraries(engine PRIVATE glew)
+target_link_libraries(engine PRIVATE Vulkan::Vulkan vk-bootstrap::vk-bootstrap
+    GPUOpen::VulkanMemoryAllocator)
+
+set(candy_vk_shader_outputs)
+foreach(stage vert frag)
+    set(shader_source "${CMAKE_SOURCE_DIR}/shaders/vk/triangle.${stage}")
+    set(shader_output "${CMAKE_CURRENT_BINARY_DIR}/shaders/triangle.${stage}.spv")
+    add_custom_command(OUTPUT "${shader_output}"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/shaders"
+        COMMAND Vulkan::glslc --target-env=vulkan1.4 "${shader_source}" -o "${shader_output}"
+        DEPENDS "${shader_source}"
+        VERBATIM)
+    list(APPEND candy_vk_shader_outputs "${shader_output}")
+endforeach()
+add_custom_target(candy_vk_shaders DEPENDS ${candy_vk_shader_outputs})
+add_dependencies(engine candy_vk_shaders)
+target_compile_definitions(engine PRIVATE
+    CANDY_VK_SHADERS_DIR="${CMAKE_CURRENT_BINARY_DIR}/shaders")
 
 # Baked-in path so the renderer can find its shader sources.
 target_compile_definitions(engine PRIVATE

@@ -37,3 +37,6 @@ CMakeUserPresets.json
 .cache/
 *.log
 *.dmp
+
+# Local Vulkan smoke logs, captures, and verification helpers.
+artifacts/vulkan-stage3/
