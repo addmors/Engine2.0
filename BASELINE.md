@@ -47,7 +47,7 @@ Renderer selection: OpenGL is the default. Use --renderer=gl or
 --renderer=opengl (also accepted as --renderer gl / --renderer opengl).
 These options can be combined with --selftest. --renderer=vulkan alone reports
 that the Vulkan scene renderer is unavailable and exits with code 1 before
-creating a window. Stage 3 provides the separate triangle smoke test described
+creating a window. Stages 3–4 provide the separate Vulkan resource smoke test described
 in RENDERER.md; --renderer=vulkan --selftest runs headless suites followed by
 that automated smoke, rather than the GL baseline captures.
 Unknown renderer values and missing values also exit 1.

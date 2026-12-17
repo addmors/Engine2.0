@@ -1,6 +1,6 @@
 # План перехода Candy на Vulkan
 
-Статус: пункты 1–3 завершены. Пункт 4 не начат.
+Статус: пункты 1–4 завершены. Пункт 5 не начат.
 
 ## Правила
 - «Выполни пункт N» разрешает только этот этап и проверки. Следующий этап требует отдельной команды.
@@ -47,7 +47,7 @@ Render graph, bindless, async compute, GPU culling и многопоточная
 Готово: треугольник, resize и выход без validation errors; GL работает.
 
 ## 4. GPU-ресурсы и время жизни
-Статус: не начат. Зависимости: 3.
+Статус: завершён. Зависимости: 3.
 - VMA, buffers/images/views/samplers, staging; uploadMesh и sRGB/linear textures с mipmaps.
 - Vertex layout через offsetof/sizeof, integer bone IDs.
 - Frame contexts, отдельные изменяемые данные кадров, UBO/SSBO alignment, descriptors.
@@ -115,3 +115,10 @@ Render graph, bindless, async compute, GPU culling и многопоточная
 - Проверки/результаты: cmake --preset debug -DFETCHCONTENT_UPDATES_DISCONNECTED=ON и сборка --target candy debug — exit 0; новый Vulkan-код без предупреждений. --selftest --renderer=gl — exit 0, четыре SHA-256 совпали с BASELINE.md. --selftest --renderer=vulkan на RTX 4080 — exit 0: 181 кадр, 5 swapchain, 20 приостановленных/minimized итераций, 2 восстановления, 0 validation errors. Ошибки после instance/device/swapchain — ожидаемый exit 1, 0 validation errors, без зависаний. Некорректный CLI и запрос полной Vulkan-сцены — exit 1 до окна. Обычное закрытие и закрытие свёрнутого GLFW-окна завершились с result passed и 0 validation errors. Независимое ревью исправило ожидание несигнализируемого present fence при ошибках выделения памяти.
 - Артефакты: artifacts/vulkan-stage3/{gl-selftest,vulkan-selftest,vulkan-fail-*,vulkan-close-*}.log; локальные, ignored. Документация: RENDERER.md, BASELINE.md. Коммиты не создавались.
 - Ограничения: требуются VK_EXT_surface_maintenance1, VK_KHR_get_surface_capabilities2 и VK_EXT_swapchain_maintenance1 со включённой feature. Два предупреждения внешних VK_LAYER_OW_OVERLAY / VK_LAYER_OW_OBS_HOOK об API 1.2 вместо 1.4 сохранены, настройки системы не менялись. На Windows iconify сохраняет ненулевой framebuffer; реальный размер 0x0 не наблюдался. OUT_OF_DATE/SUBOPTIMAL обработаны кодом, конкретные возвраты зависят от драйвера и отдельно не инжектировались. Smoke не реализует полную сцену, ImGui, readback и GPU allocations; они остаются в следующих пунктах. Снимок Vulkan-кадра не сохранён.
+
+### Пункт 4 / 2026-12-17 — завершён
+- Статус: завершён; пункт 5 не начат.
+- Изменения: VMA allocator и move-only buffers/images/views; reusable uploadMesh общего Mesh через staging в device-local vertex/index buffers, offsetof/sizeof общего Vertex и integer bone IDs. Загрузка RGBA sRGB/linear с полной CPU mip-chain: RGB усредняется в linear space, alpha остаётся linear. Текстурированный indexed mesh, sampler и обычные descriptor sets. Два frame context с отдельными UBO/SSBO и depth attachments; offset 0 удовлетворяет UBO/SSBO alignment, диапазоны std140/std430 по 16 байт. Изменяемые ресурсы обновляются после frame fence; заменённые буферы сохраняются до fence последнего использовавшего кадра. Upload staging также переживает GPU и исключения ожидания. Shutdown освобождает descriptors/views/allocations перед allocator/device. Device wait idle используется при resize/shutdown, не каждый кадр. В AGENTS.md делегирование ограничено сложными многофайловыми подзадачами.
+- Проверки/результаты: cmake --preset debug -DFETCHCONTENT_UPDATES_DISCONNECTED=ON и --build --preset debug --target candy — exit 0; итоговая компиляция нового кода без предупреждений. --selftest --renderer=vulkan на RTX 4080 — exit 0, synchronization validation включён: 181 кадр, 5 swapchain, 20 suspended/minimized итераций, 2 восстановления, 2 отложенных освобождения, 0 validation errors, включая shutdown. Fault injection после allocator/resources/swapchain — ожидаемый exit 1, 0 validation errors, без зависаний. --selftest --renderer=gl — exit 0; четыре baseline SHA-256 совпали с BASELINE.md.
+- Артефакты: artifacts/vulkan-stage4/{configure,build,gl-selftest,vulkan-selftest,vulkan-fail-allocator,vulkan-fail-resources,vulkan-fail-swapchain}.log; локальные ignored. Документация: RENDERER.md, BASELINE.md. Коммиты не создавались.
+- Ограничения: smoke остаётся отдельным тестом ресурсов; полный Vulkan Renderer/scene, ImGui и readback относятся к следующим пунктам. Mipmaps генерируются на CPU; загрузки инициализации синхронно ожидают отдельный fence. Smoke требует D32_SFLOAT depth и linear filtering RGBA8 sRGB/UNORM; требования WSI пункта 3 сохранены. Два прежних предупреждения внешних VK_LAYER_OW_OVERLAY / VK_LAYER_OW_OBS_HOOK сохранены. Windows iconify не даёт реальный framebuffer 0x0; OUT_OF_DATE/SUBOPTIMAL не инжектировались отдельно. Vulkan screenshot не сохранялся, визуальный паритет полной сцены на этом этапе не заявляется.

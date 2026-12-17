@@ -3,6 +3,6 @@
 namespace engine {
 class Window;
 
-// Stage 3 only: triangle/WSI, without scene resources or ImGui.
+// Stages 3–4: WSI and GPU resource lifetime, without the full scene or ImGui.
 [[nodiscard]] bool runVulkanSmoke(Window& window, bool automated);
 } // namespace engine

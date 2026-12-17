@@ -2,6 +2,9 @@
 #define VULKAN_HPP_DISPATCH_LOADER_DYNAMIC 1
 #include <vulkan/vulkan.hpp>
 #include <VkBootstrap.h>
+#include "engine/renderers/vk/VulkanResources.hpp"
+#include <cstddef>
+#include "engine/assets/Mesh.hpp"
 
 #include "engine/renderers/vk/VulkanSmoke.hpp"
 #include "engine/core/Log.hpp"
@@ -67,7 +70,13 @@ void failAfter(const char* stage)
     }
 }
 
+static_assert(std::is_standard_layout_v<Vertex>);
+
 struct Frame {
+    VulkanBuffer uniform;
+    VulkanBuffer storage;
+    vk::DescriptorSet descriptor;
+    std::vector<VulkanBuffer> retired;
     vk::UniqueCommandPool pool;
     vk::UniqueCommandBuffer command;
     vk::UniqueSemaphore acquired;
@@ -78,6 +87,7 @@ struct Swapchain {
     vkb::Swapchain bootstrap;
     std::vector<vk::Image> images;
     std::vector<vk::UniqueImageView> views;
+    std::array<VulkanImage, 2> depth;
     // Presentation semaphores/fences belong to images, not frame contexts.
     std::vector<vk::UniqueSemaphore> rendered;
     std::vector<vk::UniqueFence> presented;
@@ -107,6 +117,16 @@ public:
             // Also used on exception paths; never wait idle in the frame loop.
             try { waitIdle(); } catch (const std::exception& e) { Log::error("Vulkan shutdown: {}", e.what()); }
             m_swapchain.reset();
+            m_uploadStaging.clear();
+            m_mesh = {};
+            m_descriptorPool.reset();
+            m_sampler.reset();
+            for (auto& texture : m_textures) { texture.reset(); }
+            for (auto& frame : m_frames) {
+                frame.retired.clear(); frame.uniform.reset(); frame.storage.reset();
+            }
+            m_descriptorLayout.reset();
+            m_resources.reset();
             for (auto& frame : m_frames) {
                 frame.command.reset();
                 frame.pool.reset();
@@ -171,6 +191,9 @@ public:
         m_graphicsFamily = checked(m_device.get_queue_index(vkb::QueueType::graphics), "graphics queue family");
         Log::info("Vulkan GPU: {}; validation={}, synchronization validation={}", physical.name, validation, validation);
         failAfter("device");
+        m_resources = std::make_unique<VulkanResources>(vk::Instance{m_instance.instance},
+            vk::PhysicalDevice{physical.physical_device}, m_vkDevice);
+        failAfter("allocator");
         for (auto& frame : m_frames) {
             frame.pool = m_vkDevice.createCommandPoolUnique(vk::CommandPoolCreateInfo{}
                 .setQueueFamilyIndex(m_graphicsFamily));
@@ -184,6 +207,8 @@ public:
             name(*frame.acquired, "smoke acquired image");
             name(*frame.complete, "smoke frame complete");
         }
+        initResources();
+        failAfter("resources");
         recreate();
         failAfter("swapchain");
     }
@@ -201,6 +226,22 @@ public:
         }
         auto& frame = m_frames[m_frame];
         wait(*frame.complete);
+        retired += static_cast<unsigned>(frame.retired.size());
+        frame.retired.clear();
+        const std::array<float, 4> tint{1.0f, 0.9f + static_cast<float>(frames % 10) * 0.01f, 1.0f, 1.0f};
+        m_resources->write(frame.uniform, std::as_bytes(std::span{tint}));
+        if (frames == 35 || frames == 95) {
+            // The other frame can still be executing: retire its buffer with its fence.
+            auto& other = m_frames[(m_frame + 1) % m_frames.size()];
+            other.retired.push_back(std::move(other.storage));
+            other.storage = m_resources->buffer(16, vk::BufferUsageFlagBits::eStorageBuffer, true);
+            const std::array<float, 4> value{1, 1, 1, 1};
+            m_resources->write(other.storage, std::as_bytes(std::span{value}));
+            // Its descriptor is updated only when its fence is signaled, below.
+        }
+        const auto storageInfo = vk::DescriptorBufferInfo{frame.storage.buffer, 0, 16};
+        m_vkDevice.updateDescriptorSets(vk::WriteDescriptorSet{}.setDstSet(frame.descriptor)
+            .setDstBinding(3).setDescriptorType(vk::DescriptorType::eStorageBuffer).setBufferInfo(storageInfo), {});
         uint32_t image = 0;
         vk::Result acquired;
         try {
@@ -268,6 +309,7 @@ public:
         }
     }
 
+    unsigned retired = 0;
     unsigned frames = 0;
     unsigned recreations = 0;
     unsigned suspended = 0;
@@ -306,6 +348,71 @@ private:
         return m_vkDevice.createShaderModuleUnique(vk::ShaderModuleCreateInfo{}.setCode(words));
     }
 
+    void initResources()
+    {
+        const std::array bindings{
+            vk::DescriptorSetLayoutBinding{0, vk::DescriptorType::eUniformBuffer, 1, vk::ShaderStageFlagBits::eFragment},
+            vk::DescriptorSetLayoutBinding{1, vk::DescriptorType::eCombinedImageSampler, 1, vk::ShaderStageFlagBits::eFragment},
+            vk::DescriptorSetLayoutBinding{2, vk::DescriptorType::eCombinedImageSampler, 1, vk::ShaderStageFlagBits::eFragment},
+            vk::DescriptorSetLayoutBinding{3, vk::DescriptorType::eStorageBuffer, 1, vk::ShaderStageFlagBits::eFragment}};
+        m_descriptorLayout = m_vkDevice.createDescriptorSetLayoutUnique(vk::DescriptorSetLayoutCreateInfo{}.setBindings(bindings));
+        const std::array sizes{vk::DescriptorPoolSize{vk::DescriptorType::eUniformBuffer, 2},
+            vk::DescriptorPoolSize{vk::DescriptorType::eCombinedImageSampler, 4},
+            vk::DescriptorPoolSize{vk::DescriptorType::eStorageBuffer, 2}};
+        m_descriptorPool = m_vkDevice.createDescriptorPoolUnique(vk::DescriptorPoolCreateInfo{}.setMaxSets(2).setPoolSizes(sizes));
+        m_sampler = m_vkDevice.createSamplerUnique(vk::SamplerCreateInfo{}.setMagFilter(vk::Filter::eLinear)
+            .setMinFilter(vk::Filter::eLinear).setMipmapMode(vk::SamplerMipmapMode::eLinear).setMaxLod(2));
+        const std::array<uint32_t,16> pixels{
+            0xff3030ff,0xff30ff30,0xffff3030,0xffffffff,0xff30ff30,0xffff3030,0xffffffff,0xff3030ff,
+            0xffff3030,0xffffffff,0xff3030ff,0xff30ff30,0xffffffff,0xff3030ff,0xff30ff30,0xffff3030};
+        auto& frame = m_frames[0];
+        auto command = *frame.command;
+        command.begin(vk::CommandBufferBeginInfo{}.setFlags(vk::CommandBufferUsageFlagBits::eOneTimeSubmit));
+        Mesh mesh;
+        mesh.vertices.resize(3);
+        mesh.vertices[0].position = {0.0f, -0.65f, 0.5f}; mesh.vertices[0].uv = {0.5f, 0.0f};
+        mesh.vertices[1].position = {0.65f, 0.65f, 0.5f}; mesh.vertices[1].uv = {1.0f, 1.0f};
+        mesh.vertices[2].position = {-0.65f, 0.65f, 0.5f}; mesh.vertices[2].uv = {0.0f, 1.0f};
+        mesh.indices = {0,1,2};
+
+        m_mesh = m_resources->uploadMesh(mesh, command, m_uploadStaging);
+        for (size_t i = 0; i < m_textures.size(); ++i) {
+            const auto format = i == 0 ? vk::Format::eR8G8B8A8Srgb : vk::Format::eR8G8B8A8Unorm;
+            const auto features = vk::PhysicalDevice{m_device.physical_device.physical_device}.getFormatProperties(format);
+            if (!(features.optimalTilingFeatures & vk::FormatFeatureFlagBits::eSampledImageFilterLinear)) {
+                throw std::runtime_error("Linear texture filtering unsupported");
+            }
+            m_textures[i] = m_resources->uploadTexture(m_vkDevice, command, 4, 4,
+                std::span{reinterpret_cast<const uint8_t*>(pixels.data()), sizeof(pixels)}, i == 0, m_uploadStaging);
+        }
+        command.end();
+        m_vkDevice.resetFences(*frame.complete);
+        const auto commandInfo = vk::CommandBufferSubmitInfo{}.setCommandBuffer(command);
+        m_graphics.submit2(vk::SubmitInfo2{}.setCommandBufferInfos(commandInfo), *frame.complete);
+        wait(*frame.complete);
+        m_uploadStaging.clear();
+        m_vkDevice.resetCommandPool(*frame.pool);
+        for (auto& current : m_frames) {
+            current.uniform = m_resources->buffer(16, vk::BufferUsageFlagBits::eUniformBuffer, true);
+            current.storage = m_resources->buffer(16, vk::BufferUsageFlagBits::eStorageBuffer, true);
+            const std::array<float,4> value{1,1,1,1};
+            m_resources->write(current.storage, std::as_bytes(std::span{value}));
+            current.descriptor = m_vkDevice.allocateDescriptorSets(vk::DescriptorSetAllocateInfo{}
+                .setDescriptorPool(*m_descriptorPool).setSetLayouts(*m_descriptorLayout)).front();
+            // Each frame owns separate allocations; offset zero satisfies every UBO/SSBO alignment.
+            const auto uniform = vk::DescriptorBufferInfo{current.uniform.buffer,0,16};
+            const auto storage = vk::DescriptorBufferInfo{current.storage.buffer,0,16};
+            const auto srgb = vk::DescriptorImageInfo{*m_sampler,*m_textures[0].view,vk::ImageLayout::eShaderReadOnlyOptimal};
+            const auto linear = vk::DescriptorImageInfo{*m_sampler,*m_textures[1].view,vk::ImageLayout::eShaderReadOnlyOptimal};
+            const std::array writes{
+                vk::WriteDescriptorSet{}.setDstSet(current.descriptor).setDstBinding(0).setDescriptorType(vk::DescriptorType::eUniformBuffer).setBufferInfo(uniform),
+                vk::WriteDescriptorSet{}.setDstSet(current.descriptor).setDstBinding(1).setDescriptorType(vk::DescriptorType::eCombinedImageSampler).setImageInfo(srgb),
+                vk::WriteDescriptorSet{}.setDstSet(current.descriptor).setDstBinding(2).setDescriptorType(vk::DescriptorType::eCombinedImageSampler).setImageInfo(linear),
+                vk::WriteDescriptorSet{}.setDstSet(current.descriptor).setDstBinding(3).setDescriptorType(vk::DescriptorType::eStorageBuffer).setBufferInfo(storage)};
+            m_vkDevice.updateDescriptorSets(writes, {});
+        }
+    }
+
     void recreate()
     {
         const auto [width, height] = m_window.framebufferSize();
@@ -335,14 +442,30 @@ private:
             name(*next->rendered.back(), "smoke image render finished");
             name(*next->presented.back(), "smoke image presentation complete");
         }
+        const auto depthProperties = vk::PhysicalDevice{m_device.physical_device.physical_device}
+            .getFormatProperties(vk::Format::eD32Sfloat);
+        if (!(depthProperties.optimalTilingFeatures & vk::FormatFeatureFlagBits::eDepthStencilAttachment)) {
+            throw std::runtime_error("D32 depth attachment unsupported");
+        }
+        for (auto& depth : next->depth) {
+            depth = m_resources->image(m_vkDevice, vk::Extent2D{next->bootstrap.extent},
+                vk::Format::eD32Sfloat, vk::ImageUsageFlagBits::eDepthStencilAttachment,
+                vk::ImageAspectFlagBits::eDepth);
+        }
         next->pendingPresent.resize(images.size(), false);
-        next->layout = m_vkDevice.createPipelineLayoutUnique({});
+        next->layout = m_vkDevice.createPipelineLayoutUnique(vk::PipelineLayoutCreateInfo{}.setSetLayouts(*m_descriptorLayout));
         const auto vertex = shader("triangle.vert.spv");
         const auto fragment = shader("triangle.frag.spv");
         const std::array stages{
             vk::PipelineShaderStageCreateInfo{}.setStage(vk::ShaderStageFlagBits::eVertex).setModule(*vertex).setPName("main"),
             vk::PipelineShaderStageCreateInfo{}.setStage(vk::ShaderStageFlagBits::eFragment).setModule(*fragment).setPName("main")};
-        const vk::PipelineVertexInputStateCreateInfo vertexInput;
+        const auto binding = vk::VertexInputBindingDescription{0, sizeof(Vertex), vk::VertexInputRate::eVertex};
+        const std::array attributes{
+            vk::VertexInputAttributeDescription{0, 0, vk::Format::eR32G32B32Sfloat, offsetof(Vertex, position)},
+            vk::VertexInputAttributeDescription{1, 0, vk::Format::eR32G32Sfloat, offsetof(Vertex, uv)},
+            vk::VertexInputAttributeDescription{2, 0, vk::Format::eR32G32B32A32Sint, offsetof(Vertex, boneIds)}};
+        const auto vertexInput = vk::PipelineVertexInputStateCreateInfo{}
+            .setVertexBindingDescriptions(binding).setVertexAttributeDescriptions(attributes);
         const auto assembly = vk::PipelineInputAssemblyStateCreateInfo{}.setTopology(vk::PrimitiveTopology::eTriangleList);
         const auto viewport = vk::PipelineViewportStateCreateInfo{}.setViewportCount(1).setScissorCount(1);
         const auto raster = vk::PipelineRasterizationStateCreateInfo{}.setPolygonMode(vk::PolygonMode::eFill)
@@ -354,11 +477,14 @@ private:
         const auto blend = vk::PipelineColorBlendStateCreateInfo{}.setAttachments(attachment);
         const std::array dynamicStates{vk::DynamicState::eViewport, vk::DynamicState::eScissor};
         const auto dynamic = vk::PipelineDynamicStateCreateInfo{}.setDynamicStates(dynamicStates);
-        const auto rendering = vk::PipelineRenderingCreateInfo{}.setColorAttachmentFormats(format);
+        const auto rendering = vk::PipelineRenderingCreateInfo{}.setColorAttachmentFormats(format)
+            .setDepthAttachmentFormat(vk::Format::eD32Sfloat);
+        const auto depthState = vk::PipelineDepthStencilStateCreateInfo{}.setDepthTestEnable(true)
+            .setDepthWriteEnable(true).setDepthCompareOp(vk::CompareOp::eLess);
         const auto pipeline = vk::GraphicsPipelineCreateInfo{}.setPNext(&rendering).setStages(stages)
             .setPVertexInputState(&vertexInput).setPInputAssemblyState(&assembly).setPViewportState(&viewport)
             .setPRasterizationState(&raster).setPMultisampleState(&samples).setPColorBlendState(&blend)
-            .setPDynamicState(&dynamic).setLayout(*next->layout);
+            .setPDynamicState(&dynamic).setPDepthStencilState(&depthState).setLayout(*next->layout);
         next->pipeline = m_vkDevice.createGraphicsPipelineUnique(nullptr, pipeline).value;
         name(*next->pipeline, "smoke dynamic rendering triangle");
         name(*next->layout, "smoke triangle pipeline layout");
@@ -383,16 +509,35 @@ private:
             .setDstStageMask(vk::PipelineStageFlagBits2::eColorAttachmentOutput)
             .setDstAccessMask(vk::AccessFlagBits2::eColorAttachmentWrite);
         command.pipelineBarrier2(vk::DependencyInfo{}.setImageMemoryBarriers(barrier));
+        const auto depthBarrier = vk::ImageMemoryBarrier2{}
+            .setImage(m_swapchain->depth[m_frame].image)
+            .setSrcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED).setDstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
+            .setSubresourceRange(vk::ImageSubresourceRange{vk::ImageAspectFlagBits::eDepth, 0, 1, 0, 1})
+            .setOldLayout(vk::ImageLayout::eUndefined).setNewLayout(vk::ImageLayout::eDepthAttachmentOptimal)
+            .setSrcStageMask(vk::PipelineStageFlagBits2::eEarlyFragmentTests | vk::PipelineStageFlagBits2::eLateFragmentTests)
+            .setSrcAccessMask(vk::AccessFlagBits2::eDepthStencilAttachmentWrite)
+            .setDstStageMask(vk::PipelineStageFlagBits2::eEarlyFragmentTests | vk::PipelineStageFlagBits2::eLateFragmentTests)
+            .setDstAccessMask(vk::AccessFlagBits2::eDepthStencilAttachmentRead | vk::AccessFlagBits2::eDepthStencilAttachmentWrite);
+        command.pipelineBarrier2(vk::DependencyInfo{}.setImageMemoryBarriers(depthBarrier));
+        const auto depth = vk::RenderingAttachmentInfo{}.setImageView(*m_swapchain->depth[m_frame].view)
+            .setImageLayout(vk::ImageLayout::eDepthAttachmentOptimal).setLoadOp(vk::AttachmentLoadOp::eClear)
+            .setStoreOp(vk::AttachmentStoreOp::eDontCare)
+            .setClearValue(vk::ClearValue{vk::ClearDepthStencilValue{1.0f, 0}});
         const auto color = vk::RenderingAttachmentInfo{}.setImageView(*m_swapchain->views[image])
             .setImageLayout(vk::ImageLayout::eColorAttachmentOptimal).setLoadOp(vk::AttachmentLoadOp::eClear)
             .setStoreOp(vk::AttachmentStoreOp::eStore)
             .setClearValue(vk::ClearValue{vk::ClearColorValue{std::array{0.025f, 0.035f, 0.06f, 1.0f}}});
         command.beginRendering(vk::RenderingInfo{}.setRenderArea(vk::Rect2D{{0, 0}, extent})
-            .setLayerCount(1).setColorAttachments(color));
+            .setLayerCount(1).setColorAttachments(color).setPDepthAttachment(&depth));
         command.bindPipeline(vk::PipelineBindPoint::eGraphics, *m_swapchain->pipeline);
         command.setViewport(0, vk::Viewport{0, 0, static_cast<float>(extent.width), static_cast<float>(extent.height), 0, 1});
         command.setScissor(0, vk::Rect2D{{0, 0}, extent});
-        command.draw(3, 1, 0, 0);
+        const vk::DeviceSize offset = 0;
+        command.bindVertexBuffers(0, m_mesh.vertices.buffer, offset);
+        command.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, *m_swapchain->layout, 0,
+            m_frames[m_frame].descriptor, {});
+        command.bindIndexBuffer(m_mesh.indices.buffer, 0, vk::IndexType::eUint32);
+        command.drawIndexed(m_mesh.indexCount, 1, 0, 0, 0);
         command.endRendering();
         barrier.setOldLayout(vk::ImageLayout::eColorAttachmentOptimal).setNewLayout(vk::ImageLayout::ePresentSrcKHR)
             .setSrcStageMask(vk::PipelineStageFlagBits2::eColorAttachmentOutput)
@@ -411,6 +556,13 @@ private:
     vk::Queue m_graphics;
     vk::Queue m_present;
     uint32_t m_graphicsFamily = 0;
+    std::vector<VulkanBuffer> m_uploadStaging;
+    VulkanMesh m_mesh;
+    vk::UniqueDescriptorSetLayout m_descriptorLayout;
+    vk::UniqueDescriptorPool m_descriptorPool;
+    vk::UniqueSampler m_sampler;
+    std::array<VulkanImage, 2> m_textures;
+    std::unique_ptr<VulkanResources> m_resources;
     std::array<Frame, 2> m_frames;
     std::unique_ptr<Swapchain> m_swapchain;
     size_t m_frame = 0;
@@ -452,7 +604,8 @@ bool runVulkanSmoke(Window& window, bool automated)
             if (!drew) { glfwWaitEventsTimeout(0.02); }
             if (automated && step >= 200 && smoke.frames >= 120) {
                 smoke.waitIdle();
-                passed = smoke.recreations >= 5 && smoke.suspended > 0 && minimized > 0 && restored == 2;
+                passed = smoke.recreations >= 5 && smoke.suspended > 0 && minimized > 0 && restored == 2 && smoke.retired == 2;
+                Log::info("Vulkan retired resource buffers: {}", smoke.retired);
                 Log::info("Vulkan smoke: {} frames, {} swapchains, {} suspended, {} minimized, {} restores",
                     smoke.frames, smoke.recreations, smoke.suspended, minimized, restored);
                 break;

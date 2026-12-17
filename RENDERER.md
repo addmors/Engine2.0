@@ -39,13 +39,13 @@ The shared interface does not build scene visibility or batching; application
 collection remains common to backends. Vulkan implementation belongs to later
 migration stages. Validation results are recorded below.
 
-## Stage 3 Vulkan smoke
+## Vulkan resource smoke (stages 3–4)
 
 Install a Vulkan 1.4 SDK with glslc and validation layers; set VULKAN_SDK through
 the SDK installer. CMake uses the SDK's matching Vulkan-Hpp and C headers.
 vk-bootstrap v1.4.341 handles instance/device/queue selection and swapchain
 creation; Vulkan-Hpp handles commands and owned GPU objects. VMA v3.3.0 is a
-pinned dependency; allocation support starts in stage 4. Dependency versions
+pinned dependency used for buffers and images. Dependency versions
 are maintained in cmake/Dependencies.cmake.
 
 From the repository root in PowerShell:
@@ -58,14 +58,14 @@ cmake --build --preset debug --target candy
 .\build\debug\app\Debug\candy.exe --renderer=gl --selftest
 ```
 
-The interactive smoke displays a triangle in a resizable GLFW_NO_API window;
+The interactive smoke displays a textured mesh in a resizable GLFW_NO_API window;
 Escape or window close exits. Vulkan --selftest runs the existing CPU suites
-then a bounded automated triangle test with repeated resize/minimize/restore.
+then a bounded automated resource test with repeated resize/minimize/restore.
 It requires validation layers, including synchronization validation; initialization
 or validation errors cause exit 1. Debug interactive smoke also enables validation.
 The full Vulkan scene renderer remains unsupported: --renderer=vulkan alone
 exits 1, and createRenderer(Vulkan) still returns Unsupported. GL remains default.
-The smoke has no scene resources, ImGui integration, or screenshot readback.
+The smoke exercises GPU resources independently of the full scene; ImGui integration and screenshot readback remain later stages.
 
 The current smoke requires VK_EXT_surface_maintenance1 and
 VK_KHR_get_surface_capabilities2 at instance level, plus
@@ -76,7 +76,7 @@ contexts, and separate presentation semaphores/fences for each swapchain image.
 GL context creation and swapBuffers apply only to GL windows.
 
 For partial-init cleanup checks, set CANDY_VK_SMOKE_FAIL_AFTER to instance,
-device, or swapchain before launching the smoke; each injected failure should
+device, allocator, resources, or swapchain before launching the smoke; each injected failure should
 exit 1 without validation errors. Remove the environment variable afterward.
 
 Stage 3 debug configuration and candy build passed (exit 0), with no new
@@ -115,3 +115,30 @@ scale; its default color is white. The legacy drawMesh default remains gray.
 Interactive smoke: clean exit after 304 frames on window close; stderr was empty.
 The PowerShell process handle did not provide a numeric exit code for this run.
 Final debug candy build after the MeshDraw normal-matrix correction passed (exit 0).
+
+## Stage 4 resources and validation
+
+VulkanResources owns VMA buffers/images and records mesh/texture staging uploads.
+Mesh uploads use the shared Vertex layout and indexed device-local buffers;
+integer bone IDs use R32G32B32A32_SINT. Texture uploads accept RGBA8 CPU data,
+choose sRGB or UNORM, and generate every mip level on the CPU. RGB mip filtering
+uses linear light for sRGB textures; alpha stays linear. Callers retain staging
+and uploaded allocations until their graphics submission finishes.
+
+The smoke samples both texture formats and binds a separate 16-byte std140 UBO
+and std430 SSBO for each frame. Descriptor offsets are zero, satisfying device
+alignment without a suballocation arena. Each frame owns a D32_SFLOAT depth
+attachment. The automated run replaces two storage buffers while the other
+frame may still be executing, retaining old allocations until its fence completes.
+Descriptors and mapped data are updated only after the owning frame completes.
+Initialization uploads wait on a fence; steady rendering has no deviceWaitIdle.
+Resize/shutdown wait for GPU and presentation completion before releasing resources.
+
+Debug candy build and both backend selftests passed. Vulkan on RTX 4080:
+181 frames, 5 swapchains, 20 suspended/minimized iterations, 2 restores,
+2 deferred buffer destructions, 0 validation errors including shutdown.
+Fault injection after allocator/resources/swapchain returned the expected exit 1
+with zero validation errors. The four GL baseline SHA-256 values still match.
+Two existing external overlay-layer API-version warnings remain. Logs are in
+artifacts/vulkan-stage4/. Full scene rendering, ImGui and screenshot readback
+remain subsequent migration stages; this test does not certify scene parity.

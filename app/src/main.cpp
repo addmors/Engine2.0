@@ -63,7 +63,7 @@ int main(int argc, char* argv[]) try
         engine::WindowDesc vkDesc;
         vkDesc.width = 960;
         vkDesc.height = 540;
-        vkDesc.title = "candy [Vulkan triangle]";
+        vkDesc.title = "candy [Vulkan resources]";
         vkDesc.api = engine::WindowApi::Vulkan;
         vkDesc.resizable = true;
         engine::Window vkWindow{vkDesc};

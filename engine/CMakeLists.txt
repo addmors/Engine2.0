@@ -23,6 +23,7 @@ add_library(engine STATIC
     src/renderers/gl/GlMesh.cpp
     src/renderers/gl/GlRenderer.cpp
     src/renderers/gl/GlFrameDump.cpp
+    src/renderers/vk/VulkanResources.cpp
     src/renderers/vk/VulkanSmoke.cpp
 )
 

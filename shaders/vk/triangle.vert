@@ -1,9 +1,9 @@
 #version 460
-layout(location = 0) out vec3 color;
-const vec2 positions[3] = vec2[](vec2(0.0, -0.65), vec2(0.65, 0.65), vec2(-0.65, 0.65));
-const vec3 colors[3] = vec3[](vec3(1, 0, 0), vec3(0, 1, 0), vec3(0, 0, 1));
-void main()
-{
-    gl_Position = vec4(positions[gl_VertexIndex], 0.0, 1.0);
-    color = colors[gl_VertexIndex];
+layout(location=0) in vec3 position;
+layout(location=1) in vec2 uv;
+layout(location=2) in ivec4 bones;
+layout(location=0) out vec3 color;
+void main() {
+    gl_Position = vec4(position, 1.0);
+    color = vec3(uv, 0.5 + float(bones.x) * 0.01);
 }
