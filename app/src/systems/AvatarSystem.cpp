@@ -175,7 +175,11 @@ void updateAvatarAnimation(engine::Scene& scene, const entt::entity avatar, cons
             deltaSeconds);
     }
     if (auto* feet = registry.try_get<AvatarFootGrounding>(avatar)) {
-        feet->value.update(animator, modelToWorld, scene.physics(), deltaSeconds);
+        const auto* player = registry.try_get<engine::PlayerControllerC>(avatar);
+        const glm::vec3 velocity = player != nullptr && player->controller != nullptr
+            ? player->controller->velocity() : glm::vec3{0.0F};
+        const bool walking = glm::length(glm::vec2{velocity.x, velocity.z}) > 0.01F;
+        feet->value.update(animator, modelToWorld, scene.physics(), deltaSeconds, walking);
     }
 }
 

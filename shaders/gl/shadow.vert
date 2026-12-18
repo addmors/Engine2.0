@@ -16,10 +16,13 @@ mat4 skinMatrix()
     if (aBoneWeights.x == 0.0 && aBoneWeights.y == 0.0 && aBoneWeights.z == 0.0 && aBoneWeights.w == 0.0) {
         return mat4(1.0);
     }
-    return aBoneWeights.x * bones.palette[aBoneIds.x]
-         + aBoneWeights.y * bones.palette[aBoneIds.y]
-         + aBoneWeights.z * bones.palette[aBoneIds.z]
-         + aBoneWeights.w * bones.palette[aBoneIds.w];
+    mat4 skin = mat4(0.0);
+    for (int i = 0; i < 4; ++i) {
+        if (aBoneWeights[i] > 0.0) {
+            skin += aBoneWeights[i] * bones.palette[aBoneIds[i]];
+        }
+    }
+    return skin;
 }
 
 void main()

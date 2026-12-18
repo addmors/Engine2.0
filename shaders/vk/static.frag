@@ -4,7 +4,7 @@
 #include "inc/pbr.glsl"
 
 layout(set = 0, binding = 1) uniform sampler2D textures[5];
-layout(set = 0, binding = 2) uniform sampler2D shadowMap;
+layout(set = 0, binding = 2) uniform sampler2DShadow shadowMap;
 layout(location = 0) in vec3 worldPosition;
 layout(location = 1) in vec3 worldNormal;
 layout(location = 2) in vec2 textureUV;
@@ -36,20 +36,36 @@ void main()
     vec3 viewDirection = normalize(environment.camera.xyz - worldPosition);
     float metallic = clamp(draw.material.x, 0.0, 1.0);
     float roughness = clamp(draw.material.y, 0.045, 1.0);
+    vec4 lightSpace = environment.lightViewProjection * vec4(worldPosition, 1.0);
+    vec3 projected = lightSpace.xyz / lightSpace.w;
+    projected.xy = projected.xy * 0.5 + 0.5;
+    // Derivatives must be evaluated before divergent shadow bounds checks.
+    vec3 dx = dFdx(projected);
+    vec3 dy = dFdy(projected);
+    float determinant = dx.x * dy.y - dx.y * dy.x;
+    vec2 depthGradient = vec2(0.0);
+    if (abs(determinant) > 1e-10) {
+        depthGradient = vec2(dy.y * dx.z - dx.y * dy.z,
+                             dx.x * dy.z - dy.x * dx.z) / determinant;
+    }
     float visibility = 1.0;
     if (environment.shadowParams.x > 0.5) {
-        vec4 light = environment.lightViewProjection * vec4(worldPosition, 1.0);
-        vec3 projected = light.xyz / light.w;
-        projected.xy = projected.xy * 0.5 + 0.5;
-        if (projected.z <= 1.0) {
-            visibility = 0.0;
-            for (int x = -1; x <= 1; ++x) {
-                for (int y = -1; y <= 1; ++y) {
-                    float depth = texture(shadowMap, projected.xy + vec2(x,y) * environment.shadowParams.y).r;
-                    visibility += projected.z - 0.0015 > depth ? 0.0 : 1.0;
+        if (projected.z > 0.0 && projected.z < 1.0
+            && all(greaterThanEqual(projected.xy, vec2(0.0)))
+            && all(lessThanEqual(projected.xy, vec2(1.0)))) {
+            // Compare before bilinear filtering; a weighted 5x5 PCF softens the edge.
+            // Account for the receiver's slope across the full PCF footprint.
+            float bias = 0.00002 + dot(abs(depthGradient), vec2(environment.shadowParams.y));
+            float sum = 0.0;
+            for (int x = -2; x <= 2; ++x) {
+                for (int y = -2; y <= 2; ++y) {
+                    float weight = float((3 - abs(x)) * (3 - abs(y)));
+                    vec2 offset = vec2(x, y) * environment.shadowParams.y;
+                    float receiverDepth = projected.z + dot(depthGradient, offset) - bias;
+                    sum += weight * texture(shadowMap, vec3(projected.xy + offset, receiverDepth));
                 }
             }
-            visibility /= 9.0;
+            visibility = sum / 81.0;
         }
     }
     vec3 direct = pbrDirect(albedo, n, viewDirection, lightDirection, metallic, roughness);

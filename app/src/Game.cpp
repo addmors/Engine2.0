@@ -110,7 +110,7 @@ int run(engine::Window& window, engine::Input& input, engine::Ui& ui, engine::Re
             renderer.resize(framebufferWidth, framebufferHeight);
 
             // Procedural level: rolling hills (mound to climb NE, bowl SW,
-            // flat spawn apron). Exact heights like the old plain+ramp — no
+            // flat spawn apron). Exact heights like the old plain+ramp â€” no
             // heightmap quantization, so heightAt(), the rendered mesh and
             // the physics collider agree to the last bit and grounding /
             // foot IK stay verifiable on slopes.
@@ -132,12 +132,12 @@ int run(engine::Window& window, engine::Input& input, engine::Ui& ui, engine::Re
             physics->addStaticTerrain(terrain);
 
             const glm::vec3 spawn{0.0F, terrain.heightAt(0.0F, 0.0F) + 2.0F, 0.0F};
-            camera.target = spawn; // capsule center ≈ chest height of the avatar
+            camera.target = spawn; // capsule center â‰ˆ chest height of the avatar
             camera.distance = 7.0F;
 
             // Fallback capsule (0.4 radius + 1.0 cylinder = 1.8 m tall), used
             // only when the model fails to load; otherwise rebuilt from the
-            // model (capsuleFitFromRig — skeleton radius, silhouette height,
+            // model (capsuleFitFromRig â€” skeleton radius, silhouette height,
             // arms excluded).
             engine::CapsuleFit playerCapsule{0.4F, 1.0F};
             AvatarFit avatarFit;
@@ -159,14 +159,14 @@ int run(engine::Window& window, engine::Input& input, engine::Ui& ui, engine::Re
                 // capsule's total height). The FEET anchor is resolved every
                 // frame from the current clip's animated lowest point (see
                 // AvatarSystem) so the planted foot stays exactly on the
-                // capsule bottom — no hover while idle, no sinking into the
+                // capsule bottom â€” no hover while idle, no sinking into the
                 // floor mid-stride.
                 avatarFit.scale = 1.8F / glm::max(2.0F * dragonAabb.halfExtents.y, 1e-3F);
                 avatarFit.center = dragonAabb.center;
                 avatarFit.bindBottomY = dragonAabb.center.y - dragonAabb.halfExtents.y;
 
                 // Capsule from the SKELETON (Head/Hips/Foot bones in bind
-                // pose — height and body radius, arms excluded), scaled to
+                // pose â€” height and body radius, arms excluded), scaled to
                 // world units. spawn stays the feet point (PlayerController).
                 playerCapsule = engine::capsuleFitFromRig(*dragon, avatarFit.scale, 0.4F);
 
@@ -300,12 +300,12 @@ int run(engine::Window& window, engine::Input& input, engine::Ui& ui, engine::Re
         // installed at bootstrap seed or tear the doll down.
         game::updateRagdollToggle(scene, avatar);
 
-        // Camera: editor-style controls — RMB drag orbits around the focus,
+        // Camera: editor-style controls â€” RMB drag orbits around the focus,
         // MMB drag pans the focus point in the view plane, wheel dollies.
         // Nothing responds to plain mouse movement, so reaching toward a
         // panel can no longer swing the scene (the old always-on mouse-look
         // did). WantCaptureMouse here lags one frame (read before ImGui's
-        // NewFrame); that only matters while a drag is already held — moving
+        // NewFrame); that only matters while a drag is already held â€” moving
         // the pointer across a panel mid-drag freezes the camera instead of
         // fighting the UI underneath.
         if (!ImGui::GetIO().WantCaptureMouse) {
@@ -336,7 +336,7 @@ int run(engine::Window& window, engine::Input& input, engine::Ui& ui, engine::Re
             physics->step(deltaSeconds); // the ragdoll bodies keep simulating
 
             // Spawn keys (B/C/N) like the 2017 build: from the camera into the
-            // scene. Each spawn is a real entity now — the body, the transform
+            // scene. Each spawn is a real entity now â€” the body, the transform
             // and the visual are created and destroyed together.
             const glm::vec3 spawnPoint = camera.target + camera.forward() * 3.0F + glm::vec3{0.0F, 3.0F, 0.0F};
             const glm::vec3 spawnVelocity = camera.forward() * 8.0F + glm::vec3{0.0F, 4.0F, 0.0F};
@@ -368,7 +368,7 @@ int run(engine::Window& window, engine::Input& input, engine::Ui& ui, engine::Re
 
         // Avatar transform for this frame: capsule bottom (or the frozen
         // ragdoll pose) plus the model-space fit and the camera yaw. Computed
-        // BEFORE the animation update — the IK pass maps its target into node
+        // BEFORE the animation update â€” the IK pass maps its target into node
         // space through exactly this matrix.
         game::updateAvatarWorldTransform(scene, avatar, camera.renderedYaw());
 
@@ -388,8 +388,14 @@ int run(engine::Window& window, engine::Input& input, engine::Ui& ui, engine::Re
         };
         const glm::mat4 lightView = glm::lookAt(
             camera.target - environment.sunDirection * 100.0F, camera.target, glm::vec3{0.0F, 1.0F, 0.0F});
-        const glm::mat4 lightViewProjection
-            = glm::ortho(-60.0F, 60.0F, -60.0F, 60.0F, 1.0F, 300.0F) * lightView;
+        // Snap the projection to shadow texels to keep edges stable as the rig moves.
+        glm::mat4 lightViewProjection
+            = glm::ortho(-32.0F, 32.0F, -32.0F, 32.0F, 1.0F, 300.0F) * lightView;
+        const glm::vec4 shadowOrigin = lightViewProjection * glm::vec4{0, 0, 0, 1};
+        const glm::vec2 texelOrigin = glm::vec2{shadowOrigin} * 2048.0F;
+        const glm::vec2 snap = (glm::round(texelOrigin) - texelOrigin) / 2048.0F;
+        lightViewProjection[3][0] += snap.x;
+        lightViewProjection[3][1] += snap.y;
 
         // Instances come from the scene: one entity per body carries the world
         // matrix syncPropTransforms() wrote this frame.
@@ -411,8 +417,22 @@ int run(engine::Window& window, engine::Input& input, engine::Ui& ui, engine::Re
             const auto* terrainRenderer = registry.try_get<engine::TerrainRenderer>(terrainEntity);
 
             overlays.clear();
+            // Both passes consume the exact same animation/IK/ragdoll palette.
+            engine::SkinnedDraw avatarDraw{};
+            if (skinned != nullptr && static_cast<bool>(skinned->mesh) && avatarWorld != nullptr) {
+                avatarDraw.mesh = skinned->mesh;
+                avatarDraw.model = avatarWorld->matrix;
+                avatarDraw.textures = skinned->textures;
+                if (animatorComponent != nullptr && animatorComponent->animator != nullptr) {
+                    const auto palette = animatorComponent->animator->bonePalette();
+                    avatarDraw.bones.assign(palette.begin(), palette.end());
+                }
+            }
             renderer.beginFrame(environment);
             renderer.beginShadowPass(lightViewProjection);
+            if (avatarDraw.mesh) {
+                renderer.draw(avatarDraw);
+            }
             if (terrainRenderer != nullptr) {
                 renderer.draw(engine::TerrainDraw{terrainRenderer->mesh, terrainRenderer->textures});
             }
@@ -429,14 +449,8 @@ int run(engine::Window& window, engine::Input& input, engine::Ui& ui, engine::Re
             if (terrainRenderer != nullptr) {
                 renderer.draw(engine::TerrainDraw{terrainRenderer->mesh, terrainRenderer->textures});
             }
-            if (skinned != nullptr && static_cast<bool>(skinned->mesh) && avatarWorld != nullptr) {
-                std::vector<glm::mat4> bones;
-                if (animatorComponent != nullptr && animatorComponent->animator != nullptr) {
-                    const auto palette = animatorComponent->animator->bonePalette();
-                    bones.assign(palette.begin(), palette.end());
-                }
-                renderer.draw(engine::SkinnedDraw{skinned->mesh, avatarWorld->matrix,
-                    skinned->textures, std::move(bones)});
+            if (avatarDraw.mesh) {
+                renderer.draw(avatarDraw);
             }
             // DEBUG (sinking probe): the capsule center (green) and its bottom --
             // the feet anchor the avatar parks on (red) -- as x-ray markers
@@ -469,7 +483,7 @@ int run(engine::Window& window, engine::Input& input, engine::Ui& ui, engine::Re
                 // spheres parked at the cylinder part's ends cover exactly
                 // the hemispheres (their inner halves hide inside the
                 // cylinder volume), so the union is the exact btCapsuleShape
-                // footprint — the bottom pole lands on the red marker above.
+                // footprint â€” the bottom pole lands on the red marker above.
                 // Dimensions come from player.fit() (the collider's true
                 // size), never the spawn constants.
                 const engine::CapsuleFit& fit = player.fit();

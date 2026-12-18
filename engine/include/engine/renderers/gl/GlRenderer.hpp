@@ -80,7 +80,7 @@ private:
         GlProgram debugWire;  // terrain.vert + debug.frag: terrain collider wireframe
     };
 
-    static constexpr int shadowMapSize = 2048;
+    static constexpr int shadowMapSize = 4096;
     static constexpr int maxBones = 128;
     static constexpr int maxInstances = 256;
 

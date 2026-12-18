@@ -130,9 +130,10 @@ public:
     // Per-frame pass, AFTER animator.update() (works on the freshly sampled
     // pose) and after ArmReach::update — the snapshot/commit pairs compose
     // (the second snapshot picks up the first's committed pose). `physics`
-    // may be null (no sensor -> nothing to fix).
+    // may be null (no sensor -> nothing to fix). `walking` enables gait-only
+    // swing/reach guards; idle turns must keep reacquiring ground support.
     void update(engine::Animator& animator, const glm::mat4& modelToWorld,
-        engine::PhysicsWorld* physics, float deltaSeconds);
+        engine::PhysicsWorld* physics, float deltaSeconds, bool walking = true);
 
     [[nodiscard]] const FootTuning& tuning() const { return m_tuning; }
     [[nodiscard]] FootTuning& tuning() { return m_tuning; }
@@ -160,7 +161,7 @@ private:
     };
 
     void updateFoot(engine::Animator& animator, const glm::mat4& modelToWorld,
-        engine::PhysicsWorld* physics, float deltaSeconds, Foot& foot, float& weightOut,
+        engine::PhysicsWorld* physics, float deltaSeconds, bool walking, Foot& foot, float& weightOut,
         bool& plantedOut, glm::vec3& plantOut);
 
     Foot m_left;

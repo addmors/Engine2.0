@@ -360,6 +360,10 @@ bool testFootIk()
         return false;
     }
 
+    if (auto r = dragon->loadAnimations((assetsDir / "objects/dragon/Idle.dae").generic_string()); !r) {
+        return false;
+    }
+
     // Same fit as the game loop: 1.8 m tall, XZ-centered, walking sole anchored.
     const engine::Aabb bind = engine::generateAabb(*dragon);
     const float scale = 1.8F / glm::max(2.0F * bind.halfExtents.y, 1e-3F);
@@ -458,7 +462,8 @@ bool testFootIk()
     const auto runStride = [&](engine::PhysicsWorld& world, const engine::Terrain& terrain,
                              const glm::vec3& feetPos, float yawDeg, int frames,
                              const glm::vec3& velocity = glm::vec3{0.0F},
-                             float sinkBound = 0.05F, int warmUp = 0) {
+                             float sinkBound = 0.05F, int warmUp = 0,
+                             float turnSpeed = 0.0F, bool walking = true) {
         plantFrames = 0;
         maxLift = 0.0F;
         maxSink = 0.0F;
@@ -467,6 +472,12 @@ bool testFootIk()
         feet.tuning().guardReleases = 0;
         glm::vec3 gotPrev[2] = {glm::vec3{0.0F}, glm::vec3{0.0F}};
         glm::vec3 refPrev[2] = {glm::vec3{0.0F}, glm::vec3{0.0F}};
+        const glm::mat4 clipFit = walking ? fit
+            : glm::scale(glm::mat4{1.0F}, glm::vec3{scale})
+                * glm::translate(glm::mat4{1.0F}, glm::vec3{-bind.center.x,
+                    -animator.clipLowestPoint(animator.currentClip()), -bind.center.z});
+        const float anchorClearance = walking ? 0.0F
+            : feetPos.y - terrain.heightAt(feetPos.x, feetPos.z);
         for (int i = 0; i < frames; ++i) {
             // The anchor advances with `velocity` (m/s, scaled by the test's
             // fixed 1/60 dt) and follows the terrain (the in-place scenarios
@@ -475,15 +486,16 @@ bool testFootIk()
             const float advanceX = velocity.x * static_cast<float>(i + 1) / 60.0F;
             const float advanceZ = velocity.z * static_cast<float>(i + 1) / 60.0F;
             const glm::vec3 pos{feetPos.x + advanceX,
-                terrain.heightAt(feetPos.x + advanceX, feetPos.z + advanceZ),
+                terrain.heightAt(feetPos.x + advanceX, feetPos.z + advanceZ) + anchorClearance,
                 feetPos.z + advanceZ};
             const glm::mat4 m2w = glm::translate(glm::mat4{1.0F}, pos)
-                * glm::rotate(glm::mat4{1.0F}, glm::radians(yawDeg), glm::vec3{0.0F, 1.0F, 0.0F}) * fit;
+                * glm::rotate(glm::mat4{1.0F}, glm::radians(yawDeg + turnSpeed * static_cast<float>(i) / 60.0F),
+                    glm::vec3{0.0F, 1.0F, 0.0F}) * clipFit;
             animator.update(1.0F / 60.0F);
             reference.update(1.0F / 60.0F);
             const glm::vec3 ref[2] = {ankleOf(reference, m2w, leftChain),
                 ankleOf(reference, m2w, rightChain)};
-            feet.update(animator, m2w, &world, 1.0F / 60.0F);
+            feet.update(animator, m2w, &world, 1.0F / 60.0F, walking);
             const glm::vec3 got[2] = {ankleOf(animator, m2w, leftChain),
                 ankleOf(animator, m2w, rightChain)};
             const bool planted[2] = {feet.tuning().leftPlanted, feet.tuning().rightPlanted};
@@ -811,6 +823,35 @@ bool testFootIk()
             worstSinkReport.x, worstSinkReport.y, worstSinkReport.z);
         if (plantFrames == 0) {
             engine::Log::error("testFootIk: no plant engaged on the descent — grounding off");
+            return false;
+        }
+    }
+
+    // Stop after the descent, then rotate the idle avatar through two turns.
+    // No reset: a gait release must not disable grounding until the next walk.
+    {
+        const engine::Terrain terrain = engine::Terrain::makeHills();
+        engine::PhysicsWorld world;
+        world.addStaticTerrain(terrain);
+        animator.play(2);
+        reference.play(2);
+        engine::PlayerController idlePlayer(world,
+            {87.0F, terrain.heightAt(87.0F, -70.0F), -70.0F},
+            engine::capsuleFitFromRig(*dragon, scale, 0.4F));
+        engine::Input idleInput;
+        for (int i = 0; i < 120; ++i) {
+            idlePlayer.update(idleInput, 1.0F / 120.0F, {0.0F, 0.0F, -1.0F}, {1.0F, 0.0F, 0.0F});
+            world.step(1.0F / 120.0F);
+        }
+        const glm::vec3 idleFeet = idlePlayer.position() - glm::vec3{0.0F, idlePlayer.halfHeight(), 0.0F};
+        if (!runStride(world, terrain, idleFeet, 0.0F, 480,
+                glm::vec3{0.0F}, 0.08F, 30, 90.0F, false)) {
+            return false;
+        }
+        engine::Log::info("testFootIk: idle turns, {} plant frames, max hop {:.3f}, sink {:.3f}",
+            plantFrames, maxHop, maxSink);
+        if (plantFrames < 240) {
+            engine::Log::error("testFootIk: idle turning lost ground support");
             return false;
         }
     }
@@ -1154,13 +1195,16 @@ bool testPlayer()
     // silhouette height). spawn is the FEET point (see PlayerController).
     const engine::CapsuleFit fit{0.4F, 1.0F};
     engine::PlayerController player(world, spawn, fit);
+    const glm::vec3 capsuleUp = player.rotation() * glm::vec3{0.0F, 1.0F, 0.0F};
+    engine::Log::info("testPlayer: capsule axis ({:.3f}, {:.3f}, {:.3f})", capsuleUp.x, capsuleUp.y, capsuleUp.z);
     engine::Log::info("testPlayer: controller spawned at ({:.2f}, {:.2f}, {:.2f})", spawn.x, spawn.y, spawn.z);
 
     engine::Input input;
     const glm::vec3 forward{0.0F, 0.0F, -1.0F};
     const glm::vec3 right{1.0F, 0.0F, 0.0F};
 
-    bool ok = true;
+    bool ok = capsuleUp.y > 0.999F
+        && glm::abs(player.position().y - player.halfHeight() - spawn.y) < 0.001F;
     float worstGap = 0.0F;
     const auto run = [&](int steps) {
         for (int i = 0; i < steps; ++i) {
@@ -1249,6 +1293,71 @@ bool testPlayer()
             engine::Log::error("testPlayer: capsule Y teleports on rising terrain — the body hop behind the leg hop");
             ok = false;
         }
+    }
+
+    // Dynamic props must support the feet just like static platforms. Check
+    // both a normal landing and recovery from an overlapping landing step.
+    for (const float mass : {0.0F, 1.0F}) {
+        engine::PhysicsWorld boxWorld;
+        boxWorld.addStaticTerrain(terrain);
+        const float ground = terrain.heightAt(0.0F, 0.0F);
+        btRigidBody* box = boxWorld.spawnBody({engine::PhysicsBodyDesc::Shape::Box,
+            {0.0F, ground + 0.5F, 0.0F}, {1.0F, 0.5F, 1.0F}, mass});
+        engine::PlayerController boxPlayer(boxWorld, {0.0F, ground + 3.0F, 0.0F}, fit);
+        engine::Input boxInput;
+        const auto settle = [&](bool checkEveryStep) {
+            for (int i = 0; i < 240; ++i) {
+                boxPlayer.update(boxInput, 1.0F / 120.0F, forward, right);
+                boxWorld.step(1.0F / 120.0F);
+                if (checkEveryStep) {
+                    const float top = box->getWorldTransform().getOrigin().y() + 0.5F;
+                    ok = ok && boxPlayer.position().y - boxPlayer.halfHeight() >= top - 0.05F;
+                }
+            }
+            const float top = box->getWorldTransform().getOrigin().y() + 0.5F;
+            const float gap = boxPlayer.position().y - boxPlayer.halfHeight() - top;
+            engine::Log::info("testPlayer: box mass {:.1f}, feet gap {:+.3f}", mass, gap);
+            ok = ok && glm::abs(gap) < 0.05F;
+        };
+        settle(true);
+        const float beforeJump = boxPlayer.position().y;
+        boxInput.beginFrame();
+        boxInput.onKey(GLFW_KEY_SPACE, 1);
+        boxPlayer.update(boxInput, 1.0F / 120.0F, forward, right);
+        boxWorld.step(1.0F / 120.0F);
+        boxInput.beginFrame();
+        boxInput.onKey(GLFW_KEY_SPACE, 0);
+        for (int i = 0; i < 12; ++i) {
+            boxPlayer.update(boxInput, 1.0F / 120.0F, forward, right);
+            boxWorld.step(1.0F / 120.0F);
+        }
+        ok = ok && boxPlayer.position().y > beforeJump + 0.2F;
+        settle(true);
+        glm::vec3 buried = boxPlayer.position();
+        buried.y = box->getWorldTransform().getOrigin().y() + boxPlayer.halfHeight();
+        boxPlayer.teleport(buried);
+        settle(false);
+    }
+
+    // Falling below an overhead platform must not snap the character onto it.
+    {
+        engine::PhysicsWorld overheadWorld;
+        overheadWorld.addStaticTerrain(terrain);
+        const float ground = terrain.heightAt(0.0F, 0.0F);
+        btRigidBody* platform = overheadWorld.spawnBody({engine::PhysicsBodyDesc::Shape::Box,
+            {0.0F, ground + 4.5F, 0.0F}, {2.0F, 0.5F, 2.0F}, 0.0F});
+        engine::PlayerController falling(overheadWorld, {0.0F, ground + 1.5F, 0.0F}, fit);
+        engine::Input fallingInput;
+        float maxFeet = ground;
+        for (int i = 0; i < 240; ++i) {
+            falling.update(fallingInput, 1.0F / 120.0F, forward, right);
+            overheadWorld.step(1.0F / 120.0F);
+            maxFeet = glm::max(maxFeet, falling.position().y - falling.halfHeight());
+        }
+        const float gap = falling.position().y - falling.halfHeight() - ground;
+        ok = ok && platform != nullptr && maxFeet <= ground + 1.55F && glm::abs(gap) < 0.05F;
+        engine::Log::info("testPlayer: below overhead platform, max feet {:.3f}, ground gap {:.3f}",
+            maxFeet - ground, gap);
     }
 
     engine::Log::info("testPlayer: walked {:.2f} units, worst |gap| {:.3f}",

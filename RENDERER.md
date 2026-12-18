@@ -395,3 +395,28 @@ mapping and metallic/roughness texture import are not implemented. Existing
 legacy specular textures are retained in draw packets but are not used by PBR.
 Old Blinn-Phong image baselines no longer describe the expected lighting.
 GL mesh draws now preserve the shadow map binding during the main pass.
+
+
+## Shadow quality update (2026-12-18)
+
+Both backends use 4096x4096 D32 shadow maps, comparison samplers and weighted
+5x5 PCF (bilinear depth comparisons). Receiver bias uses projected depth derivatives and per-tap receiver-plane correction;
+two-sided shadow rasterization preserves thin casters. The game uses a 64 m
+orthographic region centered on the avatar, snapped to texels to reduce shimmer.
+The avatar is submitted to both passes with one shared animation/IK/ragdoll
+palette. Outside that region surfaces remain lit; this is a single map, without
+cascades. Storage is 64 MiB per shadow map (two frame-local maps in Vulkan).
+
+Validation: Debug candy build, Vulkan and GL selftests and 60-frame game runs
+passed. Vulkan reported zero validation errors; four warnings concern installed
+Overwolf layers. Selftest bind captures were inspected on both backends.
+Logs: artifacts/shadow-{selftest,game}-{vk,gl}.log (local artifacts).
+
+Shadow artifact correction (2026-12-18): two-sided casters require slope-scaled
+raster depth bias (1.75 slope, 1 constant unit), enabled only in the shadow pass.
+Both fragment paths now compensate receiver depth at each PCF tap and reserve
+one texel of slope bias for bilinear comparison filtering. This prevents terrain
+self-shadow speckling/bands without removing terrain or avatar shadow submission.
+Debug build and both selftests passed; Vulkan: zero validation errors.
+Logs: artifacts/shadow-fix-{vk,gl}.log. Bind captures inspected on both APIs;
+the exact user-reported in-game view was not available for comparison.

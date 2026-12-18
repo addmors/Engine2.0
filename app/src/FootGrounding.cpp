@@ -138,6 +138,8 @@ void FootGrounding::resetForRagdoll()
     m_right.lifting = false;
     m_left.hasPrev = false;
     m_right.hasPrev = false;
+    m_left.ridedOut = false;
+    m_right.ridedOut = false;
     m_tuning.leftWeight = 0.0F;
     m_tuning.rightWeight = 0.0F;
     m_tuning.leftPlanted = false;
@@ -145,19 +147,19 @@ void FootGrounding::resetForRagdoll()
 }
 
 void FootGrounding::update(engine::Animator& animator, const glm::mat4& modelToWorld,
-    engine::PhysicsWorld* physics, const float deltaSeconds)
+    engine::PhysicsWorld* physics, const float deltaSeconds, const bool walking)
 {
     if (!m_attached || !m_tuning.enabled) {
         return;
     }
-    updateFoot(animator, modelToWorld, physics, deltaSeconds, m_left, m_tuning.leftWeight,
+    updateFoot(animator, modelToWorld, physics, deltaSeconds, walking, m_left, m_tuning.leftWeight,
         m_tuning.leftPlanted, m_tuning.leftPlant);
-    updateFoot(animator, modelToWorld, physics, deltaSeconds, m_right, m_tuning.rightWeight,
+    updateFoot(animator, modelToWorld, physics, deltaSeconds, walking, m_right, m_tuning.rightWeight,
         m_tuning.rightPlanted, m_tuning.rightPlant);
 }
 
 void FootGrounding::updateFoot(engine::Animator& animator, const glm::mat4& modelToWorld,
-    engine::PhysicsWorld* physics, const float deltaSeconds, Foot& foot, float& weightOut,
+    engine::PhysicsWorld* physics, const float deltaSeconds, const bool walking, Foot& foot, float& weightOut,
     bool& plantedOut, glm::vec3& plantOut)
 {
     // Animated ankle, world meters (node space * modelToWorld — the same
@@ -229,8 +231,10 @@ void FootGrounding::updateFoot(engine::Animator& animator, const glm::mat4& mode
     // the plant is refused ENTIRELY — press and lift alike — and the clip's
     // own swing carries the foot. A stance foot's local rise is ~0 (the clip
     // holds it planted), so real burial lifts are untouched.
-    const bool swinging = (ankleVelY - anchorVelY) > m_tuning.pressVelMax;
-    if (swinging) {
+    const bool swinging = walking && (ankleVelY - anchorVelY) > m_tuning.pressVelMax;
+    // A stationary turn has no next gait swing to unlock a released foot.
+    // Keep sampling support as yaw moves each ankle across the slope.
+    if (swinging || !walking) {
         foot.ridedOut = false; // the clip swung the foot: the next stance may plant
     }
     const bool sensed = clamp.clamped && !swinging && !foot.ridedOut;
@@ -381,7 +385,7 @@ void FootGrounding::updateFoot(engine::Animator& animator, const glm::mat4& mode
     if (sensed) {
         const glm::vec3 hip
             = glm::vec3{g2w * animator.nodeGlobalTransform(foot.ik.chain().root)[3]};
-        const bool overReach = glm::length(ankleTarget - hip) > foot.span * 0.97F;
+        const bool overReach = walking && glm::length(ankleTarget - hip) > foot.span * 0.97F;
         const bool rideOut = ankleTarget.y - ankle.y > m_tuning.rideCap;
         if (overReach || rideOut) {
             if (overReach) {

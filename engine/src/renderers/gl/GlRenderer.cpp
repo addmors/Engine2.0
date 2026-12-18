@@ -105,6 +105,8 @@ std::expected<void, AssetError> GlRenderer::initFramebuffersAndPrograms()
     glTextureStorage2D(m_shadowDepthTexture, 1, GL_DEPTH_COMPONENT32F, shadowMapSize, shadowMapSize);
     glTextureParameteri(m_shadowDepthTexture, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTextureParameteri(m_shadowDepthTexture, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTextureParameteri(m_shadowDepthTexture, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
+    glTextureParameteri(m_shadowDepthTexture, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
     glTextureParameteri(m_shadowDepthTexture, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
     glTextureParameteri(m_shadowDepthTexture, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER);
     constexpr float border[4] = {1.0F, 1.0F, 1.0F, 1.0F};
@@ -234,7 +236,7 @@ void GlRenderer::beginShadowPass(const glm::mat4& lightViewProjection)
         glm::mat4 lightViewProjection;
         glm::vec4 params;
     };
-    const ShadowStd140 shadow{lightViewProjection, glm::vec4{1.0F, 2.0F / static_cast<float>(shadowMapSize),
+    const ShadowStd140 shadow{lightViewProjection, glm::vec4{1.0F, 1.0F / static_cast<float>(shadowMapSize),
                                                              0.0F, 0.0F}};
     glNamedBufferSubData(m_shadowUbo, 0, sizeof(ShadowStd140), &shadow);
 
@@ -242,12 +244,16 @@ void GlRenderer::beginShadowPass(const glm::mat4& lightViewProjection)
     glBindFramebuffer(GL_FRAMEBUFFER, m_shadowFbo);
     glViewport(0, 0, shadowMapSize, shadowMapSize);
     glClear(GL_DEPTH_BUFFER_BIT);
-    glCullFace(GL_FRONT); // reduce peter-panning on the sloped terrain
+    glDisable(GL_CULL_FACE); // Thin surfaces and the avatar cast from both sides.
+    glEnable(GL_POLYGON_OFFSET_FILL);
+    glPolygonOffset(1.75F, 1.0F);
 }
 
 void GlRenderer::endShadowPass()
 {
     m_inShadowPass = false;
+    glDisable(GL_POLYGON_OFFSET_FILL);
+    glEnable(GL_CULL_FACE);
     glCullFace(GL_BACK);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
@@ -356,7 +362,7 @@ void GlRenderer::drawInstanced(uint32_t mesh, std::span<const glm::mat4> instanc
     }
 
     // The instance UBO holds maxInstances matrices. Larger batches are split
-    // into chunks instead of being silently clipped — the prop pile grows
+    // into chunks instead of being silently clipped â€” the prop pile grows
     // without bound as the player keeps spawning.
     constexpr size_t chunk = static_cast<size_t>(maxInstances);
     for (size_t offset = 0; offset < instances.size(); offset += chunk) {
@@ -368,7 +374,7 @@ void GlRenderer::drawInstanced(uint32_t mesh, std::span<const glm::mat4> instanc
 }
 
 // Debug overlays: x-ray collider solids over the lit scene. Same instancing
-// path as drawInstanced, but unlit, alpha-blended and depth-test OFF — the
+// path as drawInstanced, but unlit, alpha-blended and depth-test OFF â€” the
 // overlay must stay visible exactly where it differs from the visuals.
 void GlRenderer::drawColliders(uint32_t mesh, std::span<const glm::mat4> instances,
     const glm::vec3& color, float alpha)
@@ -397,7 +403,7 @@ void GlRenderer::drawColliders(uint32_t mesh, std::span<const glm::mat4> instanc
 }
 
 // Debug overlay: the heightfield collider as a wireframe over the lit
-// terrain — the direct view of the mesh-vs-collider agreement.
+// terrain â€” the direct view of the mesh-vs-collider agreement.
 void GlRenderer::drawTerrainWireframe(uint32_t mesh, const glm::vec3& color, float alpha)
 {
     if (mesh == 0 || m_inShadowPass) {

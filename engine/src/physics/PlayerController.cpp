@@ -16,9 +16,8 @@
 namespace engine {
 namespace {
 
-// Convex-cast filter for the grounding guard: ignore the capsule itself and
-// everything that is not static or kinematic, so the guard re-grounds the
-// character on terrain only, never on dynamic props.
+// Ground support includes dynamic rigid bodies: spawned boxes must support
+// the character just like terrain. Ignore ghosts and non-solid sensors.
 class GroundSnapCallback final : public btCollisionWorld::ClosestConvexResultCallback {
 public:
     GroundSnapCallback(const btCollisionObject* self, const btVector3& from, const btVector3& to)
@@ -30,8 +29,9 @@ public:
     btScalar addSingleResult(btCollisionWorld::LocalConvexResult& convexResult, bool normalInWorldSpace) override
     {
         const btCollisionObject* object = convexResult.m_hitCollisionObject;
-        if (object == m_self || !object->isStaticOrKinematicObject()) {
-            return 0.0F; // keep searching
+        if (object == m_self || !object->hasContactResponse()
+            || (!object->isStaticOrKinematicObject() && btRigidBody::upcast(object) == nullptr)) {
+            return 1.0F; // keep searching without clipping the sweep
         }
         return ClosestConvexResultCallback::addSingleResult(convexResult, normalInWorldSpace);
     }
@@ -127,12 +127,12 @@ public:
     // after every controller step, cast the capsule down from above the
     // deepest burial a single controller step can produce — bounded by the
     // controller's own configuration (fallSpeed * dt, or one stepHeight) —
-    // and, if a standable static surface sits above the capsule's feet, park
+    // and, if a standable solid surface sits above the capsule's feet, park
     // the feet exactly on it. No tuned constants: the cast window is derived
     // from the controller's own limits and the actual step time.
     void reconcileGround(btCollisionWorld* collisionWorld, btScalar deltaTime)
     {
-        if (m_convexShape->getShapeType() != CAPSULE_SHAPE_PROXYTYPE) {
+        if (m_verticalVelocity > 0.0F || m_convexShape->getShapeType() != CAPSULE_SHAPE_PROXYTYPE) {
             return;
         }
         const btCapsuleShape* capsule = static_cast<const btCapsuleShape*>(m_convexShape);
@@ -167,27 +167,20 @@ public:
             }
             const btScalar feet = (origin - m_up * totalHalf).dot(m_up);
             const btScalar rise = callback.m_hitPointWorld.dot(m_up) - feet;
-            if (rise <= 0.0F) {
-                return false; // surface below the feet — airborne, not buried
+            if (rise <= 0.0F || rise > burialBound) {
+                return false; // airborne, or outside this step's recovery range
             }
             riseOut = rise;
             return true;
         };
 
-        // First probe: the deepest burial a well-behaved controller step can
+        // Probe only the deepest burial a well-behaved controller step can
         // produce (full-speed fall or one stepDown, whichever is larger).
         const btScalar baseBound = btMax(m_fallSpeed * deltaTime, m_stepHeight);
         btScalar rise = 0.0F;
-        bool landed = sweepDownToGround(baseBound, rise);
-
-        // Second probe: only when the first missed AND we're falling. The
-        // pathological cases (frame hitch, teleport, spawn overlap) are not
-        // bounded by per-step tuning — but they only matter on descent, so
-        // we don't pay a second sweep while rising out of a jump.
-        if (!landed && m_verticalVelocity < 0.0F) {
-            landed = sweepDownToGround(baseBound * 8.0F, rise);
-        }
-        if (!landed) {
+        // Never expand the search above this range: an overhead platform
+        // is not ground, even when the character is falling beneath it.
+        if (!sweepDownToGround(baseBound, rise)) {
             return;
         }
 
@@ -388,6 +381,11 @@ PlayerController::PlayerController(PhysicsWorld& world, glm::vec3 spawnPosition,
 
     m_controller = std::make_unique<CandyKinematicController>(
         &m_ghost, &m_capsule, 0.35F /* step height */, btVector3(0.0F, 1.0F, 0.0F) /* up axis */);
+    // Bullet rotates the ghost from its default up axis in the constructor.
+    // Our shape is already Y-aligned: keep its cylinder vertical and place
+    // its center half a capsule above the requested feet position.
+    start.setOrigin(btVector3(spawnPosition.x, spawnPosition.y + halfHeight(), spawnPosition.z));
+    m_ghost.setWorldTransform(start);
     // Sweep against the world's broadphase instead of the ghost's overlapping
     // pair cache: while the capsule is nearly touching the floor the cache
     // holds no pairs for the triangles BELOW the swept path, so landing sweeps
@@ -485,7 +483,7 @@ glm::vec3 PlayerController::position() const
 glm::quat PlayerController::rotation() const
 {
     const btQuaternion& rotation = m_ghost.getWorldTransform().getRotation();
-    return {rotation.x(), rotation.y(), rotation.z(), rotation.w()};
+    return {rotation.w(), rotation.x(), rotation.y(), rotation.z()};
 }
 
 glm::vec3 PlayerController::velocity() const

@@ -912,6 +912,8 @@ namespace engine
                                                                      .setMinFilter(vk::Filter::eLinear)
                                                                      .setAddressModeU(vk::SamplerAddressMode::eClampToBorder)
                                                                      .setAddressModeV(vk::SamplerAddressMode::eClampToBorder)
+                                                                     .setCompareEnable(true)
+                                                                     .setCompareOp(vk::CompareOp::eLessOrEqual)
                                                                      .setBorderColor(vk::BorderColor::eFloatOpaqueWhite));
                 const auto shadowFeatures = vk::PhysicalDevice{m_device.physical_device.physical_device}
                                                 .getFormatProperties(vk::Format::eD32Sfloat)
@@ -923,7 +925,7 @@ namespace engine
                 }
                 for (auto &frame : m_frames)
                 {
-                    frame.shadow = m_resources->image(m_vkDevice, {2048, 2048}, vk::Format::eD32Sfloat,
+                    frame.shadow = m_resources->image(m_vkDevice, {4096, 4096}, vk::Format::eD32Sfloat,
                                                       vk::ImageUsageFlagBits::eDepthStencilAttachment | vk::ImageUsageFlagBits::eSampled, vk::ImageAspectFlagBits::eDepth);
                     frame.uniform = m_resources->buffer(sizeof(SceneUniform), vk::BufferUsageFlagBits::eUniformBuffer, true);
                     const std::array sizes{vk::DescriptorPoolSize{vk::DescriptorType::eUniformBuffer, 1024},
@@ -955,7 +957,7 @@ namespace engine
                 const SceneUniform uniform{clip * m_environment.projection * m_environment.view,
                                            glm::vec4{m_environment.cameraPosition, 1}, glm::vec4{m_environment.sunDirection, 0},
                                            glm::vec4{m_environment.sunColor, 0}, glm::vec4{m_environment.ambient, 0}, clip * m_light,
-                                           glm::vec4{m_hasShadow ? 1.0F : 0.0F, 2.0F / 2048.0F, 0, 0},
+                                           glm::vec4{m_hasShadow ? 1.0F : 0.0F, 1.0F / 4096.0F, 0, 0},
                                            glm::inverse(clip * m_environment.projection * m_environment.view)};
                 m_resources->write(frame.uniform, std::as_bytes(std::span{&uniform, 1}));
                 std::vector<glm::mat4> instances{glm::mat4{1}};
@@ -1157,13 +1159,14 @@ namespace engine
                 // All pipelines share the descriptor/push-constant contract.
                 const auto shadowVertex = shader("shadow.vert.spv");
                 const auto shadowStage = vk::PipelineShaderStageCreateInfo{}.setStage(vk::ShaderStageFlagBits::eVertex).setModule(*shadowVertex).setPName("main");
-                raster.setCullMode(vk::CullModeFlagBits::eFront);
+                raster.setCullMode(vk::CullModeFlagBits::eNone)
+                    .setDepthBiasEnable(true).setDepthBiasSlopeFactor(1.75F).setDepthBiasConstantFactor(1.0F);
                 rendering.setColorAttachmentCount(0).setPColorAttachmentFormats(nullptr);
                 blend.setAttachmentCount(0).setPAttachments(nullptr);
                 pipeline.setStages(shadowStage);
                 next->shadowPipeline = m_vkDevice.createGraphicsPipelineUnique(nullptr, pipeline).value;
                 rendering.setColorAttachmentFormats(format);
-                raster.setCullMode(vk::CullModeFlagBits::eBack);
+                raster.setCullMode(vk::CullModeFlagBits::eBack).setDepthBiasEnable(false);
                 const auto overlayVertex = shader("overlay.vert.spv"), overlayFragment = shader("overlay.frag.spv");
                 const std::array overlayStages{
                     vk::PipelineShaderStageCreateInfo{}.setStage(vk::ShaderStageFlagBits::eVertex).setModule(*overlayVertex).setPName("main"),
@@ -1183,7 +1186,8 @@ namespace engine
                 else
                 {
                     assembly.setTopology(vk::PrimitiveTopology::eLineList);
-                    raster.setCullMode(vk::CullModeFlagBits::eNone);
+                    raster.setCullMode(vk::CullModeFlagBits::eNone)
+                    .setDepthBiasEnable(true).setDepthBiasSlopeFactor(1.75F).setDepthBiasConstantFactor(1.0F);
                 }
                 next->wirePipeline = m_vkDevice.createGraphicsPipelineUnique(nullptr, pipeline).value;
                 const auto skyVertex = shader("sky.vert.spv"), skyFragment = shader("sky.frag.spv");
@@ -1237,9 +1241,9 @@ namespace engine
                 auto shadowBarrier = vk::ImageMemoryBarrier2{}.setImage(m_frames[m_frame].shadow.image).setSrcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED).setDstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED).setSubresourceRange(vk::ImageSubresourceRange{vk::ImageAspectFlagBits::eDepth, 0, 1, 0, 1}).setOldLayout(vk::ImageLayout::eUndefined).setNewLayout(vk::ImageLayout::eDepthAttachmentOptimal).setSrcStageMask(vk::PipelineStageFlagBits2::eFragmentShader).setSrcAccessMask(vk::AccessFlagBits2::eShaderSampledRead).setDstStageMask(vk::PipelineStageFlagBits2::eEarlyFragmentTests | vk::PipelineStageFlagBits2::eLateFragmentTests).setDstAccessMask(vk::AccessFlagBits2::eDepthStencilAttachmentWrite);
                 command.pipelineBarrier2(vk::DependencyInfo{}.setImageMemoryBarriers(shadowBarrier));
                 const auto shadowDepth = vk::RenderingAttachmentInfo{}.setImageView(*m_frames[m_frame].shadow.view).setImageLayout(vk::ImageLayout::eDepthAttachmentOptimal).setLoadOp(vk::AttachmentLoadOp::eClear).setStoreOp(vk::AttachmentStoreOp::eStore).setClearValue(vk::ClearValue{vk::ClearDepthStencilValue{1, 0}});
-                command.beginRendering(vk::RenderingInfo{}.setRenderArea(vk::Rect2D{{0, 0}, {2048, 2048}}).setLayerCount(1).setPDepthAttachment(&shadowDepth));
-                command.setViewport(0, vk::Viewport{0, 0, 2048, 2048, 0, 1});
-                command.setScissor(0, vk::Rect2D{{0, 0}, {2048, 2048}});
+                command.beginRendering(vk::RenderingInfo{}.setRenderArea(vk::Rect2D{{0, 0}, {4096, 4096}}).setLayerCount(1).setPDepthAttachment(&shadowDepth));
+                command.setViewport(0, vk::Viewport{0, 0, 4096, 4096, 0, 1});
+                command.setScissor(0, vk::Rect2D{{0, 0}, {4096, 4096}});
                 command.bindPipeline(vk::PipelineBindPoint::eGraphics, *m_swapchain->shadowPipeline);
                 for (const auto &packet : m_packets)
                 {
