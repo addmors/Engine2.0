@@ -18,6 +18,8 @@
 
 #include "Game.hpp"
 #include "SelfTest.hpp"
+#include "UiPanels.hpp"
+#include <imgui.h>
 
 int main(int argc, char* argv[]) try
 {
@@ -57,7 +59,8 @@ int main(int argc, char* argv[]) try
         return 1;
     }
     const bool skinnedScene = std::ranges::find(args, std::string_view{"--skinned-scene"}) != args.end();
-    const bool passesScene = std::ranges::find(args, std::string_view{"--passes-scene"}) != args.end();
+    const bool uiScene = std::ranges::find(args, std::string_view{"--ui-scene"}) != args.end();
+    const bool passesScene = std::ranges::find(args, std::string_view{"--passes-scene"}) != args.end() || uiScene;
     if (staticScene || skinnedScene || passesScene) {
         engine::WindowDesc desc;
         desc.width = 960;
@@ -75,6 +78,12 @@ int main(int argc, char* argv[]) try
             graphics = std::move(*result);
         }
         if (auto result = graphics->init(); !result) { throw std::runtime_error(result.error().message); }
+        std::unique_ptr<engine::Ui> sceneUi;
+        if (uiScene) {
+            if (renderer == "vulkan") { sceneUi = std::make_unique<engine::Ui>(window.handle(), *graphics); }
+            else { sceneUi = std::make_unique<engine::Ui>(window.handle()); }
+            ImGui::GetIO().IniFilename = nullptr;
+        }
         std::unique_ptr<engine::SkinnedSceneFixture> skin;
         engine::StaticSceneFixture fixture;
         if (skinnedScene || passesScene) { skin = std::make_unique<engine::SkinnedSceneFixture>(*graphics); }
@@ -113,19 +122,39 @@ int main(int argc, char* argv[]) try
                 if (frame >= 60) { graphics->draw(engine::WireframeDraw{fixture.terrain.mesh, {1,1,0}, 0.7F}); }
                 graphics->endOverlayPass();
             }
-            if (selftest && passesScene && (frame == 10 || frame == 40 || frame == 70 || frame == 100)) {
-                std::filesystem::create_directories("artifacts/vulkan-stage7");
-                const std::string path = std::string{"artifacts/vulkan-stage7/passes-"}
+            if (sceneUi) {
+                if (selftest && (frame == 25 || frame == 26)) {
+                    ImGui::GetIO().AddMousePosEvent(40, 74);
+                    ImGui::GetIO().AddMouseButtonEvent(0, frame == 25);
+                }
+                sceneUi->beginFrame();
+                game::panels::drawDockspace(ImGui::GetIO());
+                ImGui::SetNextWindowPos({20, 20}, ImGuiCond_Always);
+                ImGui::SetNextWindowSize({320, 150}, ImGuiCond_Always);
+                ImGui::Begin("Renderer parity");
+                if (frame >= 140) { ImGui::PushFont(nullptr, 18.0F); }
+                ImGui::TextUnformatted("Candy: fonts / docking / resize");
+                if (frame >= 140) { ImGui::PopFont(); }
+                static bool checked = true;
+                ImGui::Checkbox("Shared UI", &checked);
+                ImGui::End();
+                if (selftest && frame == 27 && checked) {
+                    engine::Log::error("UI input test: checkbox did not respond");
+                    return 1;
+                }
+                graphics->renderUi(*sceneUi);
+            }
+            if (selftest && passesScene && (frame == 10 || frame == 40 || frame == 70 || frame == 100 || (uiScene && (frame == 122 || frame == 150)))) {
+                std::filesystem::create_directories(uiScene ? "artifacts/vulkan-stage8" : "artifacts/vulkan-stage7");
+                const std::string path = std::string{uiScene ? "artifacts/vulkan-stage8/ui-" : "artifacts/vulkan-stage7/passes-"}
                     + (renderer == "vulkan" ? "vulkan-" : "gl-") + std::to_string(frame) + ".png";
-                if (renderer == "vulkan") { engine::requestVulkanValidationCapture(*graphics, path); }
-                else if (!graphics->saveScreenshot(path)) { return 1; }
+                if (!graphics->saveScreenshot(path)) { return 1; }
             }
             if (selftest && skin && !passesScene && (frame == 10 || frame == 40 || frame == 70 || frame == 100)) {
                 std::filesystem::create_directories("artifacts/vulkan-stage6");
                 const std::string path = std::string{"artifacts/vulkan-stage6/skin-"}
                     + (renderer == "vulkan" ? "vulkan-" : "gl-") + std::to_string(frame) + ".png";
-                if (renderer == "vulkan") { engine::requestVulkanValidationCapture(*graphics, path); }
-                else if (!graphics->saveScreenshot(path)) { return 1; }
+                if (!graphics->saveScreenshot(path)) { return 1; }
             }
             if (selftest && !skin && renderer != "vulkan" && frame == 10) {
                 std::filesystem::create_directories("artifacts/vulkan-stage5");
@@ -136,17 +165,17 @@ int main(int argc, char* argv[]) try
                 if (frame == 120) { glfwSetWindowSize(window.handle(), 800, 600); }
                 if (frame == 130) { glfwIconifyWindow(window.handle()); engine::Window::pollEvents(); glfwRestoreWindow(window.handle()); }
                 if (frame == 140) { glfwSetWindowSize(window.handle(), 960, 540); }
+                if (uiScene && frame == 125) { glfwSetWindowSize(window.handle(), 960, 540); }
+                if (uiScene && frame == 135) { glfwSetWindowSize(window.handle(), 800, 600); }
+                if (uiScene && frame == 145) { glfwIconifyWindow(window.handle()); engine::Window::pollEvents(); glfwRestoreWindow(window.handle()); }
             }
             ++frame;
         }
+        sceneUi.reset();
         if (skin && renderer == "vulkan" && !engine::finishVulkanValidation(*graphics)) { return 1; }
         return 0;
     }
-    if (renderer == "vulkan") {
-        if (!smoke && !selftest) {
-            engine::Log::error("Use --static-scene, --skinned-scene, --vulkan-smoke or --selftest for Vulkan");
-            return 1;
-        }
+    if (renderer == "vulkan" && smoke) {
         if (selftest && !selftest::runHeadless()) {
             return 1;
         }
@@ -172,7 +201,15 @@ int main(int argc, char* argv[]) try
         desc.title = "candy [selftest]";
     }
 
+    desc.api = renderer == "vulkan" ? engine::WindowApi::Vulkan : engine::WindowApi::OpenGL;
     engine::Window window{desc};
+    std::unique_ptr<engine::Renderer> graphics;
+    if (renderer == "vulkan") { graphics = engine::createVulkanRenderer(window); }
+    else {
+        auto result = engine::createRenderer(engine::RenderBackend::OpenGL);
+        if (!result) { throw std::runtime_error(result.error().message); }
+        graphics = std::move(*result);
+    }
 
     // NOTE: the input listener must be installed BEFORE the ImGui GLFW
     // backend init. ImGui_ImplGlfw_InitForOpenGL installs its own event
@@ -182,18 +219,31 @@ int main(int argc, char* argv[]) try
     engine::Input input;
     window.setInputListener(&input);
 
-    engine::Ui ui{window.handle()};
+    if (auto initialized = graphics->init(); !initialized) { throw std::runtime_error(initialized.error().message); }
+    std::unique_ptr<engine::Ui> ui;
+    if (renderer == "vulkan") { ui = std::make_unique<engine::Ui>(window.handle(), *graphics); }
+    else { ui = std::make_unique<engine::Ui>(window.handle()); }
 
     if (selftest) {
-        if (!selftest::runRenderer(window)) {
+        if (!selftest::runRenderer(window, graphics.get(), renderer == "vulkan" ? "artifacts/vulkan-stage8" : "artifacts/vulkan-baseline")) {
             engine::Log::error("renderer selftest failed");
             return 1;
         }
+        ui.reset();
+        if (renderer == "vulkan" && !engine::finishVulkanValidation(*graphics)) { return 1; }
         engine::Log::info("renderer selftest passed, exiting cleanly");
         return 0;
     }
 
-    return game::run(window, input, ui);
+    unsigned frameLimit = 0;
+    for (const auto argument : args) {
+        const std::string_view value{argument};
+        if (value.starts_with("--frames=")) { frameLimit = static_cast<unsigned>(std::stoul(std::string{value.substr(9)})); }
+    }
+    const int result = game::run(window, input, *ui, *graphics, frameLimit);
+    ui.reset();
+    if (renderer == "vulkan" && !engine::finishVulkanValidation(*graphics)) { return 1; }
+    return result;
 }
 catch (const std::exception& e) {
     engine::Log::error("fatal: {}", e.what());

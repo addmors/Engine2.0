@@ -2,6 +2,7 @@
 
 namespace engine {
 class Window;
+class Renderer;
 }
 
 namespace selftest {
@@ -13,6 +14,6 @@ namespace selftest {
 
 // Full GL pipeline render + screenshot dump for manual verification; needs a
 // live window with its GL surface. True = passed.
-[[nodiscard]] bool runRenderer(engine::Window& window);
+[[nodiscard]] bool runRenderer(engine::Window& window, engine::Renderer* graphics = nullptr, const char* artifactDirectory = "artifacts/vulkan-baseline");
 
 } // namespace selftest

@@ -41,6 +41,7 @@
 #include "systems/DebugSettings.hpp"
 
 namespace selftest {
+namespace { std::string renderArtifactDirectory = "artifacts/vulkan-baseline"; }
 
 bool testAssets();
 bool testAnimation();
@@ -1650,26 +1651,28 @@ bool testRagdoll()
 }
 
 // M2 check: full GL pipeline render + screenshot dump for manual verification.
-bool runRenderer(engine::Window& window);
+bool runRenderer(engine::Window& window, engine::Renderer* graphics, const char* artifactDirectory);
 bool continueRendererTest(engine::Window& window, engine::Renderer& renderer,
     const engine::Terrain& terrain, engine::MeshHandle terrainMesh, const std::array<engine::TextureHandle, 5>& terrainTextures,
     engine::Animator&& animator, const std::vector<engine::MeshHandle>& dragonMeshHandles,
     const std::array<engine::TextureHandle, 3>& dragonTextures, const glm::mat4& dragonFit);
 
-bool runRenderer(engine::Window& window)
+bool runRenderer(engine::Window& window, engine::Renderer* graphics, const char* artifactDirectory)
 {
     namespace fs = std::filesystem;
-    fs::create_directories("artifacts/vulkan-baseline");
+    renderArtifactDirectory = artifactDirectory;
+    fs::create_directories(renderArtifactDirectory);
     const fs::path assetsDir{CANDY_ASSETS_DIR};
 
-    auto result = engine::createRenderer(engine::RenderBackend::OpenGL);
-    if (!result) {
-        engine::Log::error("runRenderer: creation failed: {}", result.error().message);
-        return false;
+    std::unique_ptr<engine::Renderer> owner;
+    if (!graphics) {
+        auto result = engine::createRenderer(engine::RenderBackend::OpenGL);
+        if (!result) { return false; }
+        owner = std::move(*result);
+        graphics = owner.get();
     }
-    auto owner = std::move(*result);
-    engine::Renderer& renderer = *owner;
-    if (auto initialized = renderer.init(); !initialized) {
+    engine::Renderer& renderer = *graphics;
+    if (auto initialized = owner ? renderer.init() : std::expected<void, engine::AssetError>{}; !initialized) {
         engine::Log::error("runRenderer: init failed: {}", initialized.error().message);
         return false;
     }
@@ -1756,7 +1759,7 @@ bool continueRendererTest(engine::Window& window, engine::Renderer& renderer,
     engine::Animator&& animator, const std::vector<engine::MeshHandle>& dragonMeshHandles,
     const std::array<engine::TextureHandle, 3>& dragonTextures, const glm::mat4& dragonFit)
 {
-    std::vector<glm::mat4> bones;
+    std::vector<glm::mat4> bones(animator.bonePalette().size(), glm::mat4{1.0F});
     const auto drawInstanced = [&renderer](engine::MeshHandle mesh,
         std::span<const glm::mat4> instances, const glm::vec3& color) {
         renderer.draw(engine::InstancedDraw{mesh, {instances.begin(), instances.end()}, color});
@@ -1854,9 +1857,9 @@ bool continueRendererTest(engine::Window& window, engine::Renderer& renderer,
         renderer.endMainPass();
 
         if (frame == 0) {
-            if (!renderer.saveScreenshot("artifacts/vulkan-baseline/selftest_bind.png")) { return false; }
+            if (!renderer.saveScreenshot((renderArtifactDirectory + "/selftest_bind.png"))) { return false; }
         } else if (frame == 1) {
-            if (!renderer.saveScreenshot("artifacts/vulkan-baseline/selftest_probe.png")) { return false; }
+            if (!renderer.saveScreenshot((renderArtifactDirectory + "/selftest_probe.png"))) { return false; }
             renderer.beginOverlayPass();
             renderer.draw(engine::WireframeDraw{terrainMesh, {1.0F, 0.8F, 0.1F}, 0.35F});
             // Keep the overlay probe beside the avatar, inside this camera's view.
@@ -1865,7 +1868,7 @@ bool continueRendererTest(engine::Window& window, engine::Renderer& renderer,
             renderer.draw(engine::ColliderDraw{boxMesh, {overlayInstance},
                 {0.1F, 1.0F, 0.2F}, 0.5F});
             renderer.endOverlayPass();
-            if (!renderer.saveScreenshot("artifacts/vulkan-baseline/selftest_overlays.png")) { return false; }
+            if (!renderer.saveScreenshot((renderArtifactDirectory + "/selftest_overlays.png"))) { return false; }
         }
         renderer.present(window);
     }
@@ -2013,13 +2016,13 @@ bool continueRendererTest(engine::Window& window, engine::Renderer& renderer,
             }
         }
 
-        const bool saved = renderer.saveScreenshot("artifacts/vulkan-baseline/selftest_ragdoll_colliders.png");
+        const bool saved = renderer.saveScreenshot((renderArtifactDirectory + "/selftest_ragdoll_colliders.png"));
         renderer.present(window);
         if (!saved || dragonMeshHandles.empty()) {
             return false;
         }
         return runRendererContractTest(renderer, window, dragonMeshHandles.front(),
-            dragonTextures, environment, dragonWorld, bones);
+            dragonTextures, environment, dragonWorld, bones, renderArtifactDirectory);
     }
 }
 } // namespace selftest

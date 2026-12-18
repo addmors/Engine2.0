@@ -40,7 +40,7 @@ public:
     // Call after endOverlayPass; UI draw data is consumed before returning.
     virtual void renderUi(Ui& ui) = 0;
     virtual void present(Window& window) = 0;
-    // Readback is valid after main/overlays and before present; synchronous result.
+    // Readback is valid after main/overlays/UI and before present; synchronous result.
     [[nodiscard]] virtual bool saveScreenshot(const std::string& path) = 0;
 
     virtual void draw(const MeshDraw& draw) = 0;

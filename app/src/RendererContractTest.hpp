@@ -16,20 +16,20 @@ namespace selftest {
 inline bool runRendererContractTest(engine::Renderer& renderer, engine::Window& window,
     engine::MeshHandle skinnedMesh, std::array<engine::TextureHandle, 3> textures,
     const engine::Environment& environment, const glm::mat4& model,
-    std::vector<glm::mat4> animatedBones)
+    std::vector<glm::mat4> animatedBones, const std::string& directory = "artifacts/vulkan-baseline")
 {
     if (!skinnedMesh || animatedBones.empty()) {
         engine::Log::error("renderer contract test requires a skinned mesh and animated bones");
         return false;
     }
-    std::filesystem::create_directories("artifacts/vulkan-baseline");
-    const engine::SkinnedDraw identity{skinnedMesh, model, textures, {}};
+    std::filesystem::create_directories(directory);
+    const engine::SkinnedDraw identity{skinnedMesh, model, textures, std::vector<glm::mat4>(animatedBones.size(), glm::mat4{1.0F})};
     const engine::SkinnedDraw animated{skinnedMesh, model, textures, animatedBones};
     // The packet must remain valid after its source storage has been released.
     animatedBones.clear();
     animatedBones.shrink_to_fit();
 
-    const auto capture = [&](const engine::SkinnedDraw& packet, const char* path) {
+    const auto capture = [&](const engine::SkinnedDraw& packet, const std::string& path) {
         renderer.beginFrame(environment);
         renderer.beginMainPass();
         renderer.drawSky();
@@ -41,9 +41,9 @@ inline bool runRendererContractTest(engine::Renderer& renderer, engine::Window& 
         renderer.present(window);
         return saved;
     };
-    constexpr const char* pathA1 = "artifacts/vulkan-baseline/contract_A1.png";
-    constexpr const char* pathB = "artifacts/vulkan-baseline/contract_B.png";
-    constexpr const char* pathA2 = "artifacts/vulkan-baseline/contract_A2.png";
+    const std::string pathA1 = directory + "/contract_A1.png";
+    const std::string pathB = directory + "/contract_B.png";
+    const std::string pathA2 = directory + "/contract_A2.png";
     if (!capture(identity, pathA1) || !capture(animated, pathB) || !capture(identity, pathA2)) {
         return false;
     }
@@ -77,7 +77,7 @@ inline bool runRendererContractTest(engine::Renderer& renderer, engine::Window& 
     renderer.endMainPass();
     renderer.beginOverlayPass();
     renderer.endOverlayPass();
-    const bool pairSaved = renderer.saveScreenshot("artifacts/vulkan-baseline/contract_two_palettes.png");
+    const bool pairSaved = renderer.saveScreenshot(directory + "/contract_two_palettes.png");
     renderer.present(window);
     if (!pairSaved) {
         return false;

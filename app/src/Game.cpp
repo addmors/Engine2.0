@@ -46,16 +46,9 @@
 
 namespace game {
 
-int run(engine::Window& window, engine::Input& input, engine::Ui& ui)
+int run(engine::Window& window, engine::Input& input, engine::Ui& ui, engine::Renderer& renderer, unsigned frameLimit)
 {
     // --- M2 scene state (input already wired above, before Ui init) ---------
-    auto result = engine::createRenderer(engine::RenderBackend::OpenGL);
-    if (!result) {
-        engine::Log::error("renderer creation failed: {}", result.error().message);
-        return 1;
-    }
-    auto owner = std::move(*result);
-    engine::Renderer& renderer = *owner;
     std::vector<engine::ColliderDraw> overlays;
     const auto drawInstanced = [&renderer](engine::MeshHandle mesh,
         std::span<const glm::mat4> instances, const glm::vec3& color) {
@@ -111,10 +104,7 @@ int run(engine::Window& window, engine::Input& input, engine::Ui& ui)
     {
         const std::filesystem::path assetsDir{CANDY_ASSETS_DIR};
 
-        if (auto initialized = renderer.init(); !initialized) {
-            engine::Log::error("renderer init failed: {}", initialized.error().message);
-            return 1;
-        } else {
+        {
             rendererReady = true;
             const auto [framebufferWidth, framebufferHeight] = window.framebufferSize();
             renderer.resize(framebufferWidth, framebufferHeight);
@@ -557,6 +547,7 @@ int run(engine::Window& window, engine::Input& input, engine::Ui& ui)
 
         renderer.renderUi(ui);
         renderer.present(window);
+        if (frameLimit && --frameLimit == 0) { window.requestClose(); }
         ++frameIndex;
     }
 

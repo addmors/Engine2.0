@@ -4,6 +4,7 @@ namespace engine {
 class Input;
 class Ui;
 class Window;
+class Renderer;
 }
 
 namespace game {
@@ -12,6 +13,6 @@ namespace game {
 // per-frame input/player/ragdoll/camera/animation/IK-reach/render and the
 // overlay panels. Expects window + its input listener + the ImGui context to
 // be alive for the duration (main wires the input listener before Ui init).
-int run(engine::Window& window, engine::Input& input, engine::Ui& ui);
+int run(engine::Window& window, engine::Input& input, engine::Ui& ui, engine::Renderer& renderer, unsigned frameLimit = 0);
 
 } // namespace game

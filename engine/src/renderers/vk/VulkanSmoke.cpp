@@ -2,6 +2,10 @@
 #define VULKAN_HPP_DISPATCH_LOADER_DYNAMIC 1
 #include <vulkan/vulkan.hpp>
 #include <VkBootstrap.h>
+#include <imgui.h>
+#include <imgui_impl_vulkan.h>
+#include "engine/ui/Ui.hpp"
+#include "engine/ui/VulkanUi.hpp"
 #include "engine/renderers/vk/VulkanResources.hpp"
 #include <cstddef>
 #include "engine/renderers/Renderer.hpp"
@@ -26,6 +30,7 @@
 #include <stb_image_write.h>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -157,6 +162,8 @@ public:
         if (m_device.device != VK_NULL_HANDLE) {
             // Also used on exception paths; never wait idle in the frame loop.
             try { waitIdle(); } catch (const std::exception& e) { Log::error("Vulkan shutdown: {}", e.what()); }
+            if (m_uiInitialized) { shutdownUi(); }
+            clearUiData();
             m_swapchain.reset();
             m_captureBuffer.reset();
             m_uploadStaging.clear();
@@ -192,7 +199,7 @@ public:
 
     std::expected<void, AssetError> init() override
     {
-        try { init(false); return {}; }
+        try { if (!m_initialized) { init(false); m_initialized = true; } return {}; }
         catch (const std::exception& e) { return std::unexpected(AssetError{AssetError::Kind::Unknown, e.what()}); }
     }
     void resize(int width, int height) override { m_dirty = m_dirty || width != m_width || height != m_height; }
@@ -238,16 +245,34 @@ public:
         endUpload(command);
         return {static_cast<uint32_t>(m_textures.size())};
     }
-    void beginFrame(const Environment& environment) override { m_environment = environment; m_packets.clear(); m_hasShadow = false; m_inShadow = false; }
+    void beginFrame(const Environment& environment) override { m_environment = environment; m_packets.clear(); clearUiData(); m_hasShadow = false; m_inShadow = false; }
     void beginMainPass() override {}
     void endMainPass() override {}
     void beginShadowPass(const glm::mat4& light) override { m_light = light; m_hasShadow = true; m_inShadow = true; }
     void endShadowPass() override { m_inShadow = false; }
     void beginOverlayPass() override {}
     void endOverlayPass() override {}
-    void renderUi(Ui&) override { throw std::runtime_error("Vulkan UI requires stage 8"); }
-    bool saveScreenshot(const std::string&) override { return false; }
-    void present(Window&) override { (void)draw(); }
+    void renderUi(Ui& ui) override { ui.renderFrame(); }
+    bool saveScreenshot(const std::string& path) override
+    {
+        if (path.empty()) { return false; }
+        m_capturePath = path;
+        try {
+            const bool rendered = draw(true);
+            if (!rendered) { m_capturePath.clear(); }
+            return rendered;
+        } catch (const std::exception& e) {
+            m_capturePath.clear();
+            m_captureBuffer.reset();
+            Log::error("Vulkan screenshot: {}", e.what());
+            return false;
+        }
+    }
+    void present(Window&) override
+    {
+        if (m_pendingImage) { presentRecorded(); }
+        else { (void)draw(); }
+    }
     void draw(const MeshDraw& value) override
     {
         Packet packet; packet.mesh = value.mesh; packet.constants.model = value.model;
@@ -377,9 +402,87 @@ public:
         failAfter("swapchain");
     }
 
+    void initializeUi()
+    {
+        if (m_uiInitialized) { throw std::runtime_error("Vulkan UI already initialized"); }
+        m_uiFormat = m_swapchain->bootstrap.image_format;
+        ImGui_ImplVulkan_InitInfo info{};
+        info.ApiVersion = VK_API_VERSION_1_4;
+        info.Instance = m_instance.instance;
+        info.PhysicalDevice = m_device.physical_device.physical_device;
+        info.Device = m_device.device;
+        info.QueueFamily = m_graphicsFamily;
+        info.Queue = static_cast<VkQueue>(m_graphics);
+        info.DescriptorPoolSize = 128;
+        info.MinImageCount = 2;
+        info.ImageCount = static_cast<uint32_t>(m_swapchain->images.size());
+        info.UseDynamicRendering = true;
+        info.PipelineInfoMain.MSAASamples = VK_SAMPLE_COUNT_1_BIT;
+        auto& rendering = info.PipelineInfoMain.PipelineRenderingCreateInfo;
+        rendering.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
+        rendering.colorAttachmentCount = 1;
+        rendering.pColorAttachmentFormats = &m_uiFormat;
+        rendering.depthAttachmentFormat = VK_FORMAT_D32_SFLOAT;
+        info.CheckVkResultFn = [](VkResult result) {
+            if (result < 0) { throw std::runtime_error("ImGui Vulkan: " + vk::to_string(vk::Result{result})); }
+        };
+        try {
+            if (!ImGui_ImplVulkan_Init(&info)) { throw std::runtime_error("ImGui Vulkan initialization failed"); }
+        } catch (...) {
+            if (ImGui::GetIO().BackendRendererUserData) { ImGui_ImplVulkan_Shutdown(); }
+            throw;
+        }
+        m_uiInitialized = true;
+        try { failAfter("ui"); } catch (...) { shutdownUi(); throw; }
+    }
+    void shutdownUi()
+    {
+        if (!m_uiInitialized) { return; }
+        try { waitIdle(); } catch (const std::exception& e) { Log::error("Vulkan UI shutdown wait: {}", e.what()); }
+        clearUiData();
+        ImGui_ImplVulkan_Shutdown();
+        m_uiInitialized = false;
+    }
+    void beginUiFrame()
+    {
+        // The backend cycles its own vertex/index buffers; GPU completion precedes reuse.
+        wait(*m_frames[m_frame].complete);
+        ImGui_ImplVulkan_NewFrame();
+    }
+    void clearUiData()
+    {
+        for (auto* list : m_uiData.CmdLists) { IM_DELETE(list); }
+        m_uiData.Clear();
+    }
+    void queueUi()
+    {
+        clearUiData();
+        auto* source = ImGui::GetDrawData();
+        if (source->Textures) {
+            bool update = false;
+            for (auto* texture : *source->Textures) { update |= texture->Status != ImTextureStatus_OK; }
+            if (update) {
+                // Font atlas updates may replace resources referenced by either frame.
+                for (auto& frame : m_frames) { wait(*frame.complete); }
+                for (auto* texture : *source->Textures) {
+                    if (texture->Status != ImTextureStatus_OK) { ImGui_ImplVulkan_UpdateTexture(texture); }
+                }
+            }
+        }
+        m_uiData.Valid = source->Valid;
+        m_uiData.OwnerViewport = source->OwnerViewport;
+        m_uiData.DisplayPos = source->DisplayPos;
+        m_uiData.DisplaySize = source->DisplaySize;
+        m_uiData.FramebufferScale = source->FramebufferScale;
+        m_uiData.TotalIdxCount = source->TotalIdxCount;
+        m_uiData.TotalVtxCount = source->TotalVtxCount;
+        for (auto* list : source->CmdLists) { m_uiData.CmdLists.push_back(list->CloneOutput()); }
+        m_uiData.CmdListsCount = m_uiData.CmdLists.Size;
+    }
+
     void requestCapture(const std::string& path) { m_capturePath = path; }
     bool validationPassed() { waitIdle(); return m_validation.errors == 0; }
-    bool draw()
+    bool draw(bool deferPresent = false)
     {
         const auto [width, height] = m_window.framebufferSize();
         // Windows may retain a nonzero client size while iconified.
@@ -400,25 +503,28 @@ public:
             // Descriptors continue to reference the retained allocation until its fence.
         }
         prepareFrame(frame);
-        uint32_t image = 0;
-        vk::Result acquired;
-        try {
-            const auto result = m_vkDevice.acquireNextImageKHR(m_swapchain->bootstrap.swapchain,
-                m_waitTimeout, *frame.acquired, nullptr);
-            acquired = result.result;
-            image = result.value;
-        } catch (const vk::OutOfDateKHRError&) {
-            m_dirty = true;
-            return false; // The signaled frame fence remains reusable.
-        }
-        if (acquired != vk::Result::eSuccess && acquired != vk::Result::eSuboptimalKHR) {
-            if (acquired == vk::Result::eTimeout || acquired == vk::Result::eNotReady) { return false; }
-            throw std::runtime_error("Vulkan image acquisition: " + vk::to_string(acquired));
-        }
-        if (m_swapchain->pendingPresent[image]) {
-            wait(*m_swapchain->presented[image]);
-            m_vkDevice.resetFences(*m_swapchain->presented[image]);
-            m_swapchain->pendingPresent[image] = false;
+        uint32_t image = m_pendingImage.value_or(0);
+        vk::Result acquired = vk::Result::eSuccess;
+        const bool alreadyAcquired = m_pendingImage.has_value();
+        if (!alreadyAcquired) {
+            try {
+                const auto result = m_vkDevice.acquireNextImageKHR(m_swapchain->bootstrap.swapchain,
+                    m_waitTimeout, *frame.acquired, nullptr);
+                acquired = result.result;
+                image = result.value;
+            } catch (const vk::OutOfDateKHRError&) {
+                m_dirty = true;
+                return false; // The signaled frame fence remains reusable.
+            }
+            if (acquired != vk::Result::eSuccess && acquired != vk::Result::eSuboptimalKHR) {
+                if (acquired == vk::Result::eTimeout || acquired == vk::Result::eNotReady) { return false; }
+                throw std::runtime_error("Vulkan image acquisition: " + vk::to_string(acquired));
+            }
+            if (m_swapchain->pendingPresent[image]) {
+                wait(*m_swapchain->presented[image]);
+                m_vkDevice.resetFences(*m_swapchain->presented[image]);
+                m_swapchain->pendingPresent[image] = false;
+            }
         }
         m_vkDevice.resetCommandPool(*frame.pool);
         record(*frame.command, image);
@@ -426,16 +532,28 @@ public:
         m_vkDevice.resetFences(*frame.complete);
         const auto waitInfo = vk::SemaphoreSubmitInfo{}.setSemaphore(*frame.acquired)
             .setStageMask(vk::PipelineStageFlagBits2::eColorAttachmentOutput);
-        const auto signalInfo = vk::SemaphoreSubmitInfo{}.setSemaphore(*m_swapchain->rendered[image])
-            .setStageMask(vk::PipelineStageFlagBits2::eAllCommands);
         const auto commandInfo = vk::CommandBufferSubmitInfo{}.setCommandBuffer(*frame.command);
-        m_graphics.submit2(vk::SubmitInfo2{}.setWaitSemaphoreInfos(waitInfo)
-            .setCommandBufferInfos(commandInfo).setSignalSemaphoreInfos(signalInfo), *frame.complete);
+        auto submit = vk::SubmitInfo2{}.setCommandBufferInfos(commandInfo);
+        if (!alreadyAcquired) { submit.setWaitSemaphoreInfos(waitInfo); }
+        m_graphics.submit2(submit, *frame.complete);
+        m_dirty = m_dirty || acquired == vk::Result::eSuboptimalKHR;
+        m_pendingImage = image;
         if (m_captureBuffer.buffer) {
             wait(*frame.complete);
             saveValidationCapture();
             m_captureBuffer.reset();
         }
+        if (!deferPresent) { presentRecorded(); }
+        return true;
+    }
+
+    void presentRecorded()
+    {
+        const uint32_t image = *m_pendingImage;
+        // Signal once, after all screenshot submissions for this acquired image.
+        const auto signal = vk::SemaphoreSubmitInfo{}.setSemaphore(*m_swapchain->rendered[image])
+            .setStageMask(vk::PipelineStageFlagBits2::eAllCommands);
+        m_graphics.submit2(vk::SubmitInfo2{}.setSignalSemaphoreInfos(signal));
         const vk::SwapchainKHR swapchain{m_swapchain->bootstrap.swapchain};
         const vk::Fence presentFence = *m_swapchain->presented[image];
         const auto fences = vk::SwapchainPresentFenceInfoEXT{}.setFences(presentFence);
@@ -444,7 +562,7 @@ public:
             .setSwapchains(swapchain).setImageIndices(image);
         m_swapchain->pendingPresent[image] = true;
         try {
-            m_dirty = m_present.presentKHR(presentInfo) == vk::Result::eSuboptimalKHR;
+            m_dirty = (m_present.presentKHR(presentInfo) == vk::Result::eSuboptimalKHR) || m_dirty;
         } catch (const vk::OutOfDateKHRError&) {
             m_dirty = true;
         } catch (const vk::OutOfHostMemoryError&) {
@@ -454,14 +572,15 @@ public:
             m_swapchain->pendingPresent[image] = false;
             throw;
         }
-        m_dirty = m_dirty || acquired == vk::Result::eSuboptimalKHR;
+
         m_frame = (m_frame + 1) % m_frames.size();
         ++frames;
-        return true;
+        m_pendingImage.reset();
     }
 
     void waitIdle()
     {
+        if (m_pendingImage) { presentRecorded(); }
         m_vkDevice.waitIdle();
         if (m_swapchain) {
             for (size_t i = 0; i < m_swapchain->presented.size(); ++i) {
@@ -639,7 +758,8 @@ private:
             for (size_t i=0; i<pixels.size(); i+=4) { std::swap(pixels[i],pixels[i+2]); }
         }
         const auto path = m_capturePath.empty() ? std::string{"artifacts/vulkan-stage5/static-vulkan.png"} : m_capturePath;
-        std::filesystem::create_directories(std::filesystem::path{path}.parent_path());
+        const auto parent = std::filesystem::path{path}.parent_path();
+        if (!parent.empty()) { std::filesystem::create_directories(parent); }
         if (!stbi_write_png(path.c_str(), static_cast<int>(extent.width),
                 static_cast<int>(extent.height), 4, pixels.data(), static_cast<int>(extent.width)*4)) {
             throw std::runtime_error("Validation capture PNG failed");
@@ -666,6 +786,9 @@ private:
         const vk::Format format{next->bootstrap.image_format};
         if (format != vk::Format::eB8G8R8A8Unorm && format != vk::Format::eR8G8B8A8Unorm) {
             throw std::runtime_error("Reference GL color parity requires an UNORM swapchain");
+        }
+        if (m_uiInitialized && next->bootstrap.image_format != m_uiFormat) {
+            throw std::runtime_error("Swapchain format changed while ImGui is active");
         }
         const auto properties = vk::PhysicalDevice{m_device.physical_device.physical_device}.getFormatProperties(format);
         if (!(properties.optimalTilingFeatures & vk::FormatFeatureFlagBits::eColorAttachment)) {
@@ -867,8 +990,9 @@ private:
             command.bindPipeline(vk::PipelineBindPoint::eGraphics, selected);
             recordPacket(command, packet);
         }
+        if (m_uiData.Valid) { ImGui_ImplVulkan_RenderDrawData(&m_uiData, static_cast<VkCommandBuffer>(command)); }
         command.endRendering();
-        // A single automated validation capture; the public screenshot API belongs to stage 8.
+        // Readback follows scene and UI rendering, with a fence before host access.
         const bool capture = !m_capturePath.empty() || (m_automated && frames == 10);
         if (capture) {
             m_captureBuffer = m_resources->buffer(static_cast<vk::DeviceSize>(extent.width)*extent.height*4,
@@ -925,6 +1049,11 @@ private:
     int m_width = 0;
     int m_height = 0;
     bool m_dirty = false;
+    ImDrawData m_uiData;
+    VkFormat m_uiFormat = VK_FORMAT_UNDEFINED;
+    bool m_uiInitialized = false;
+    bool m_initialized = false;
+    std::optional<uint32_t> m_pendingImage;
     bool m_automated = false;
     uint64_t m_waitTimeout = forever;
 };
@@ -934,6 +1063,11 @@ std::unique_ptr<Renderer> createVulkanRenderer(Window& window)
 {
     return std::make_unique<VulkanBackend>(window);
 }
+
+void initializeVulkanUi(Renderer& renderer) { dynamic_cast<VulkanBackend&>(renderer).initializeUi(); }
+void shutdownVulkanUi(Renderer& renderer) { dynamic_cast<VulkanBackend&>(renderer).shutdownUi(); }
+void beginVulkanUiFrame(Renderer& renderer) { dynamic_cast<VulkanBackend&>(renderer).beginUiFrame(); }
+void renderVulkanUi(Renderer& renderer) { dynamic_cast<VulkanBackend&>(renderer).queueUi(); }
 
 void requestVulkanValidationCapture(Renderer& renderer, const std::string& path)
 {

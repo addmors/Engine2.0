@@ -295,3 +295,70 @@ those lit faces are intentionally brighter. GL remains unchanged as the referenc
 Other observed differences are terrain mip filtering (CPU versus driver mipmaps)
 and line coverage/depth precision. Public screenshots, UI and full Game integration
 remain outside this fixture and belong to stage 8.
+
+
+## Stage 8: shared UI, screenshots and backend parity
+
+OpenGL remains the default. Both backends now run the full Game and the same
+CPU and render selftests. Run from the repository root:
+
+```powershell
+cmake --build --preset debug --target candy
+.\build\debug\app\Debug\candy.exe --renderer=vulkan
+.\build\debug\app\Debug\candy.exe --selftest --renderer=gl
+.\build\debug\app\Debug\candy.exe --selftest --renderer=vulkan
+.\build\debug\app\Debug\candy.exe --selftest --ui-scene --renderer=gl
+.\build\debug\app\Debug\candy.exe --selftest --ui-scene --renderer=vulkan
+# WSI/resource stress remains separately available:
+.\build\debug\app\Debug\candy.exe --selftest --vulkan-smoke --renderer=vulkan
+# Finite full-Game run, including the normal UI:
+.\build\debug\app\Debug\candy.exe --renderer=vulkan --frames=120
+cmake --preset release
+cmake --build --preset release --target candy
+.\build\release\app\Release\candy.exe --selftest --renderer=vulkan
+.\build\release\app\Release\candy.exe --renderer=gl --frames=120
+.\build\release\app\Release\candy.exe --renderer=vulkan --frames=120
+```
+
+The pinned ImGui v1.93.0-docking Vulkan API uses PipelineInfoMain and dynamic
+font texture updates (verified against the upstream tagged header). Ui owns the
+context/platform backend; the initialized renderer must outlive it. UI draw lists
+are cloned, texture updates wait for both frame fences, and Vulkan records UI
+inside dynamic rendering after overlays and before submit/present. Docking and
+all Game panels are shared. Multi-viewport windows are not enabled.
+
+saveScreenshot(path) is synchronous, includes UI if already rendered, and leaves
+presentation to present(). Vulkan reuses the acquired image when a second capture
+adds overlays before present. Transfer barriers, transfer-to-host visibility,
+fence completion, noncoherent allocation invalidation and BGRA-to-RGBA conversion
+precede PNG output. Vulkan's image orientation is already top-down; GL flips its
+readback. A filename without a parent directory is supported. PNG/output errors
+return false. GL baseline captures stay under artifacts/vulkan-baseline;
+Vulkan selftest captures and UI comparisons use ignored artifacts/vulkan-stage8.
+
+The 160-frame UI fixture includes terrain, geometry, independent poses, shadows,
+sky and overlays. It injects a checkbox click and checks the changed value, resizes
+four times, minimizes/restores twice, captures at 800x600 and 960x540, and changes
+font size late in the run to exercise atlas uploads with frames in flight.
+Six GL/Vulkan pairs pass whole-frame mean channel error <2/255, pixels with a
+channel error >8 below 2%, and UI region mean error <0.2/255. UI regions match
+exactly on RTX 4080. Whole-frame maximum mean channel error is 1.473/255;
+common baseline render captures are below 1.334/255 and 1.264% >8 pixels.
+The known stage 7 lighting/filtering/line-coverage differences still apply.
+
+Debug and Release candy builds, both full selftests and finite Game runs pass.
+Synchronization validation, UI stress, WSI smoke and partial-init failures after
+resources/swapchain/UI report zero validation errors, including shutdown. The
+WSI smoke still covers 181 frames, five swapchains and two deferred retirements.
+The two external overlay layer API-version warnings remain. GL baseline hashes
+are unchanged. Local logs, PNGs, comparison.json and compare.py are under
+artifacts/vulkan-stage8; binaries are not added to git.
+
+Release checks use the same default scene/window and 120 frames on each backend,
+with GL swap interval 1 and Vulkan FIFO. Wall time includes asset loading,
+CPU work, GPU waits and vsync; it is not a CPU/GPU performance measurement.
+No GPU timestamp instrumentation was added, so isolated CPU/GPU timing is not
+claimed. Actual zero-sized Windows framebuffers and forced OUT_OF_DATE/SUBOPTIMAL
+remain unverified; minimize can retain a nonzero framebuffer. A swapchain format
+change while UI is active fails explicitly; ordinary extent changes are supported.
+Stage 9 (Vulkan default) has not been started.
