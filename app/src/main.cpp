@@ -28,9 +28,9 @@ int main(int argc, char* argv[]) try
     const bool smoke = std::ranges::find(args, std::string_view{"--vulkan-smoke"}) != args.end();
     const bool staticScene = std::ranges::find(args, std::string_view{"--static-scene"}) != args.end();
 
-    std::println("=== candy: Engine 2.0 (M0 skeleton) ===");
+    std::println("=== candy: Engine 2.0 ===");
     engine::Log::init("candy");
-    std::string_view renderer = "gl";
+    std::string_view renderer = "vulkan";
     for (size_t index = 0; index < args.size(); ++index) {
         const std::string_view argument{args[index]};
         std::string_view value;

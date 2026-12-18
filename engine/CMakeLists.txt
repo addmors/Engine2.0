@@ -1,5 +1,5 @@
 # Engine static library: core (log/time), platform (window/input), ui (ImGui overlay).
-# RHI + OpenGL/Vulkan renderers arrive in M2/M3.
+# Shared Renderer interface with Vulkan and OpenGL implementations.
 
 add_library(engine STATIC
     src/core/Log.cpp
@@ -72,7 +72,7 @@ target_link_libraries(engine PRIVATE Vulkan::Vulkan vk-bootstrap::vk-bootstrap
     GPUOpen::VulkanMemoryAllocator)
 
 set(candy_vk_shader_outputs)
-foreach(shader triangle.vert triangle.frag static.vert static.frag sky.vert sky.frag overlay.vert overlay.frag shadow.vert)
+foreach(shader static.vert static.frag sky.vert sky.frag overlay.vert overlay.frag shadow.vert)
     set(shader_source "${CMAKE_SOURCE_DIR}/shaders/vk/${shader}")
     set(shader_output "${CMAKE_CURRENT_BINARY_DIR}/shaders/${shader}.spv")
     add_custom_command(OUTPUT "${shader_output}"

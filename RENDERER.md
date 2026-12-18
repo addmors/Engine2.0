@@ -2,7 +2,9 @@
 
 The application includes engine/renderers/Renderer.hpp and RenderTypes.hpp.
 Concrete GL classes are backend details. createRenderer selects a backend;
-Vulkan currently returns Unsupported without creating an OpenGL fallback.
+Vulkan is the application default via createVulkanRenderer(window). The windowless
+createRenderer(Vulkan) returns Unsupported; no automatic fallback is performed.
+Use --renderer=gl for OpenGL.
 
 Create the window/context before initializing a renderer. Destroy the renderer
 before destroying its window/context. Resource handles are strongly typed,
@@ -36,8 +38,8 @@ More than 128 bones is rejected. A prior draw never supplies another draw's pose
 Static geometry must have zero skin weights, as in the existing CPU primitives.
 
 The shared interface does not build scene visibility or batching; application
-collection remains common to backends. Vulkan implementation belongs to later
-migration stages. Validation results are recorded below.
+collection remains common to backends. Both backends support the full Game.
+Sections below record historical checks; stage 9 describes the current default.
 
 ## Vulkan resource smoke (stages 3–4)
 
@@ -299,7 +301,7 @@ remain outside this fixture and belong to stage 8.
 
 ## Stage 8: shared UI, screenshots and backend parity
 
-OpenGL remains the default. Both backends now run the full Game and the same
+At stage 8 OpenGL remained the default. Both backends run the full Game and the same
 CPU and render selftests. Run from the repository root:
 
 ```powershell
@@ -361,4 +363,20 @@ No GPU timestamp instrumentation was added, so isolated CPU/GPU timing is not
 claimed. Actual zero-sized Windows framebuffers and forced OUT_OF_DATE/SUBOPTIMAL
 remain unverified; minimize can retain a nonzero framebuffer. A swapchain format
 change while UI is active fails explicitly; ordinary extent changes are supported.
-Stage 9 (Vulkan default) has not been started.
+Stage 9 switches the default to Vulkan.
+
+## Stage 9: Vulkan default
+
+Run candy.exe or candy.exe --selftest without a renderer option for Vulkan.
+--renderer=gl (also --renderer=opengl) selects the preserved GL renderer.
+Vulkan initialization failures remain explicit. README.md documents SDK/driver,
+shader compilation, builds and launches. Obsolete first-triangle shaders were
+removed from source and CMake. --vulkan-smoke remains useful independent
+WSI/resource lifetime stress coverage. Stage 8 limitations remain documented;
+none blocks default startup.
+
+Stage 9 validation: Debug/Release candy builds passed. On each configuration,
+full default Vulkan selftests, explicit GL selftests and 120-frame Game runs
+with both backends exited 0. Debug Vulkan reported zero validation errors,
+with the two known external overlay warnings. Logs: artifacts/vulkan-stage9/.
+Existing compiler/linker warnings and stage 8 limits remain unchanged.

@@ -1,6 +1,6 @@
 # План перехода Candy на Vulkan
 
-Статус: пункты 1–8 завершены. Пункт 9 не начат.
+Статус: пункты 1–9 завершены. Vulkan используется по умолчанию; GL доступен явно.
 
 ## Правила
 - «Выполни пункт N» разрешает только этот этап и проверки. Следующий этап требует отдельной команды.
@@ -93,7 +93,7 @@ Render graph, bindless, async compute, GPU culling и многопоточная
 Готово: оба backend проходят проверки, необъяснённых отличий/validation errors нет, ограничения записаны.
 
 ## 9. Vulkan по умолчанию
-Статус: не начат. Зависимости: 8.
+Статус: завершён. Зависимости: 8.
 - Устранить блокеры пункта 8; Vulkan default, сохранить --renderer=gl.
 - README/AGENTS: SDK/драйвер, шейдеры, сборка, запуск, тесты, структура.
 - Проверить debug/release и штатный запуск; убрать ненужный smoke code.
@@ -151,3 +151,11 @@ Render graph, bindless, async compute, GPU culling и многопоточная
 - Проверки/результаты: debug/release --target candy — exit 0, новых предупреждений в изменённом коде нет; существующие Bullet/SelfTest/linker warnings сохранены. Полные --selftest для GL/Vulkan в Debug и Release — exit 0; palette ownership/reset/distinct poses проверены обоими backend. Game с Vulkan Debug и обоими backend Release завершает ограниченное число кадров штатно. Debug UI fixture обоих backend: 160 кадров, synthetic checkbox click с проверкой результата, четыре resize, два minimize/restore, кадры 800x600/960x540, позднее увеличение шрифта и обновление atlas. Release Vulkan UI fixture также прошёл. Vulkan synchronization validation и shutdown: 0 errors. Отдельный WSI smoke: 181 кадр, 5 swapchain, 20 suspended/minimized, 2 restore, 2 deferred retirements, 0 validation errors. Fault injection после resources/swapchain/UI: ожидаемый exit 1, 0 validation errors. Шесть пар UI-кадров сравнены с допуском и просмотрены репрезентативные кадры: UI region совпадает точно; максимальная средняя ошибка канала сцены 1.473/255, доля пикселей с ошибкой >8 менее 2%. Общие baseline captures: максимум средней ошибки 1.334/255, доля >8 не более 1.264%. Четыре исходных GL SHA-256 сохранены. git diff --check — без ошибок пробелов.
 - Артефакты: artifacts/vulkan-stage8/{build,build-release,configure-release,gl-selftest,vulkan-selftest,ui-gl,ui-vulkan,smoke,game-vulkan,release-*,fail-*}.log; ui-{gl,vulkan}-{10,40,70,100,122,150}.png; selftest_*.png, contract_*.png, diff-*-x4.png, comparison.json, selftest-comparison.json, compare.py — локальные ignored. Документация: RENDERER.md. Бинарники в git не добавлялись, коммиты не создавались.
 - Ограничения: сохранены описанные в пункте 7 различия GL MeshDraw shadow sampler, mip filtering и line coverage; новых необъяснённых отличий нет. Release проверен при одинаковой сцене/окне и 120 кадрах с GL vsync=1 / Vulkan FIFO; wall time включает загрузку и ожидания, не является отдельным CPU/GPU timing. GPU timestamps не добавлялись, сравнительная GPU-производительность не заявляется. Два внешних overlay layer API-version warnings сохраняются в Debug; Release validation отключён штатной конфигурацией. Фактический framebuffer 0x0 и принудительные OUT_OF_DATE/SUBOPTIMAL не подтверждены; Windows minimize может сохранять ненулевой размер. Смена формата swapchain при активном UI даёт явную ошибку; изменение extent поддержано. Multi-viewport не включён.
+
+
+### Пункт 9 / 2026-12-18 — завершён
+- Статус: завершён; все пункты плана выполнены.
+- Изменения: Vulkan выбран по умолчанию для Game, fixtures и --selftest; --renderer=gl/opengl сохранён. README/AGENTS обновлены: SDK 1.4, драйвер, SPIR-V, структура, сборка, запуск и тесты; RENDERER.md уточняет текущий статус и исторические этапы. Удалены неиспользуемые triangle.vert/frag и их сборка; WSI/resource smoke сохранён как полезная независимая проверка. Блокеров пункта 8 не выявлено.
+- Проверки/результаты: сборки debug/release --target candy — exit 0. В обоих preset полный --selftest без выбора backend (Vulkan) и с --renderer=gl — exit 0; Game --frames=120 с default и явным GL — все четыре запуска exit 0. Debug Vulkan selftest и Game: 0 validation errors; два прежних external overlay warnings сохранены. Новых compiler warnings в изменённом коде нет; существующие Bullet/SelfTest/Game/linker warnings остаются. git diff --check пройден.
+- Артефакты: artifacts/vulkan-stage9/{build-debug,build-release,debug-*,release-*}.log — локальные ignored; captures selftest остаются в каталогах stage8/baseline. Бинарники в git не добавлялись, коммиты не создавались.
+- Ограничения: прежние допустимые визуальные различия и ограничения пункта 8 сохраняются; новых блокеров default нет. Проверка Game ограничена 120 кадрами. GL/GLEW/GL-шейдеры сохранены. Дополнительных этапов план не содержит.

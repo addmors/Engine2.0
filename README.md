@@ -1,49 +1,44 @@
 # Candy — Engine 2.0
 
-Перерождение движка 2017 года (`D:\Engine1.0\Project1`, GLLern) на современном стеке:
+Движок для Windows x64 / Visual Studio 2022, C++23. Vulkan 1.4 — по умолчанию;
+OpenGL 4.6 — через `--renderer=gl`. Dear ImGui docking, EnTT, Bullet и Assimp.
 
-- **C++23** (MSVC `/std:c++latest`, только стабильно поддерживаемые фичи),
-- **CMake** + FetchContent — никаких захардкоженных `libs\lib`,
-- рендер-агностичный **RHI** с двумя бэкендами: **OpenGL 4.6** (референс — отрефакторенная
-  версия старого кода) и **Vulkan 1.4** (целевой),
-- UI: **Dear ImGui** (docking) вместо AntTweakBar,
-- фичи старого движка: террейн из heightmap со сплаттингом, скелетная анимация (Assimp),
-  Bullet Physics (спавн тел из камеры), трава с тесселяцией, вода с отражением/преломлением,
-  skybox, shadow mapping, HDR, инстансинг, фрустум-куллинг.
+## Сборка и запуск
 
-## Сборка
+Нужны VS2022 Desktop C++, CMake 3.28+, Vulkan SDK 1.4 с glslc и validation
+layers. Установщик SDK задаёт VULKAN_SDK; откройте новый терминал после установки.
+Нужен драйвер Vulkan 1.4 с features/extensions из [RENDERER.md](RENDERER.md).
+При несовместимом устройстве выводится явная ошибка. Версии зависимостей
+закреплены в cmake/Dependencies.cmake; загрузка — через FetchContent.
 
-Требования: Visual Studio 2022 (Desktop C++), CMake 3.28+. Для этапа Vulkan — Vulkan SDK.
-
-Зависимости (GLFW, GLM, spdlog, Dear ImGui, затем Assimp/Bullet/VMA) скачиваются
-автоматически через CMake FetchContent при первой конфигурации.
+Запускайте из корня репозитория (активы разрешаются относительно него):
 
 ```powershell
 cmake --preset debug
-cmake --build --preset debug
+cmake --build --preset debug --target candy
 .\build\debug\app\Debug\candy.exe
-```
-
-Release:
-
-```powershell
+.\build\debug\app\Debug\candy.exe --renderer=gl
+.\build\debug\app\Debug\candy.exe --selftest
+.\build\debug\app\Debug\candy.exe --selftest --renderer=gl
 cmake --preset release
-cmake --build --preset release
+cmake --build --preset release --target candy
 .\build\release\app\Release\candy.exe
 ```
 
-## Структура
+`--selftest` проверяет CPU и выбранный backend, exit 0 — успех. Debug Vulkan
+включает synchronization validation. `--frames=120` ограничивает обычный запуск
+Game. UI/resize и WSI stress описаны в [RENDERER.md](RENDERER.md).
 
-```
-engine/   движок: core (лог/время), platform (окно/ввод), ui (ImGui),
-          rhi/ + renderers/{gl,vk} (появятся в M2/M3), assets, scene (ECS: Scene,
-          компоненты, системы), physics
-app/      исполняемый файл «candy» — сцена в духе старого проекта
-          (components/ — игровые компоненты, systems/ — игровые системы)
-shaders/  общие GLSL (для Vulkan компилируются в SPIR-V через glslc)
-assets/   ресурсы (модели, текстуры, heightmaps из Engine1.0)
-cmake/    вспомогательные cmake-модули (warnings, dependencies, shaders)
-```
+## Структура и шейдеры
+
+- `engine/` — core, platform, ui, assets, animation, scene, physics;
+  `renderers/` — общий Renderer и реализации gl/vk.
+- `app/` — Game, SelfTest, компоненты и системы.
+- `shaders/vk/` — GLSL → SPIR-V через SDK glslc при сборке; includes
+  отслеживаются CMake. Выход: `build/<preset>/engine/shaders/`, путь в binary
+  задан через CANDY_VK_SHADERS_DIR.
+- `shaders/gl/` — исходники GL, путь CANDY_SHADERS_DIR.
+- `assets/` — ресурсы; `tools/` — офлайн-инструменты; `cmake/` — зависимости.
 
 ## Мир сцены
 
@@ -63,11 +58,3 @@ cmake/    вспомогательные cmake-модули (warnings, dependenc
 
 Синглтоны сцены (`PhysicsWorld`, `RenderAssets`, `DebugSettings`) лежат в
 `registry.ctx()`.
-
-## Вехи
-
-- **M0** — скелет: окно + ImGui docking, сборка на CMake ✔ (текущий)
-- **M1** — чистое ядро: ассеты/анимация/физика/сцена (рефакторинг кода 2017 года)
-- **M2** — OpenGL 4.6 референс-рендерер (вся канфетка старой сцены)
-- **M3** — Vulkan 1.4 бэкенд за тем же RHI
-- **M4** — полировка: профилировщик, переключение бэкендов, bloom
