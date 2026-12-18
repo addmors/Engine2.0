@@ -7,6 +7,9 @@
 #include <engine/physics/PhysicsWorld.hpp>
 
 #include "UiPanels.hpp"
+#include "systems/PropSystem.hpp"
+
+#include <engine/scene/Scene.hpp>
 
 namespace game::panels {
 // Full-viewport dockspace so panels can snap anywhere, like a real editor.
@@ -78,9 +81,11 @@ void drawAnimationPanel(engine::Animator& animator)
 }
 
 
-void drawPhysicsPanel(engine::PhysicsWorld& physics, bool& ragdollToggleRequested,
+void drawPhysicsPanel(engine::Scene& scene, const glm::vec3& spawnPoint,
+    const glm::vec3& spawnVelocity, bool& ragdollToggleRequested,
     bool& ragdollSelfCollide, bool ragdollActive, bool& showPropColliders, bool& showTerrainCollider)
 {
+    const auto& physics = scene.ensurePhysics();
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(ImVec2{viewport->WorkPos.x + 12.0F,
         viewport->WorkPos.y + viewport->WorkSize.y - 232.0F}, ImGuiCond_FirstUseEver,
@@ -90,15 +95,18 @@ void drawPhysicsPanel(engine::PhysicsWorld& physics, bool& ragdollToggleRequeste
         ImGui::Text("dynamic bodies: %d", static_cast<int>(physics.bodyCount()));
         ImGui::TextDisabled("keys: B = box, C = cylinder, N = sphere");
         if (ImGui::Button("Spawn box")) {
-            physics.spawnBody({engine::PhysicsBodyDesc::Shape::Box, {0.0F, 15.0F, 0.0F}, {1.0F, 1.0F, 1.0F}, 1.0F});
+            spawnProp(scene, {engine::PhysicsBodyDesc::Shape::Box, spawnPoint,
+                {0.5F, 0.5F, 0.5F}, 1.0F, spawnVelocity});
         }
         ImGui::SameLine();
         if (ImGui::Button("Spawn cylinder")) {
-            physics.spawnBody({engine::PhysicsBodyDesc::Shape::Cylinder, {2.0F, 15.0F, 0.0F}, {0.5F, 1.0F, 1.0F}, 1.0F});
+            spawnProp(scene, {engine::PhysicsBodyDesc::Shape::Cylinder, spawnPoint,
+                {0.5F, 1.0F, 0.0F}, 1.0F, spawnVelocity});
         }
         ImGui::SameLine();
         if (ImGui::Button("Spawn sphere")) {
-            physics.spawnBody({engine::PhysicsBodyDesc::Shape::Sphere, {-2.0F, 15.0F, 0.0F}, {1.0F, 0.0F, 0.0F}, 1.0F});
+            spawnProp(scene, {engine::PhysicsBodyDesc::Shape::Sphere, spawnPoint,
+                {0.5F, 0.0F, 0.0F}, 1.0F, spawnVelocity});
         }
 
         ImGui::Separator();

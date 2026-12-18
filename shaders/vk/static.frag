@@ -1,6 +1,7 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
 #include "inc/static.glsl"
+#include "inc/pbr.glsl"
 
 layout(set = 0, binding = 1) uniform sampler2D textures[5];
 layout(set = 0, binding = 2) uniform sampler2D shadowMap;
@@ -32,12 +33,9 @@ void main()
         }
     }
     vec3 lightDirection = normalize(-environment.sunDirection.xyz);
-    float diffuse = max(dot(n, lightDirection), 0.0);
     vec3 viewDirection = normalize(environment.camera.xyz - worldPosition);
-    vec3 halfway = normalize(lightDirection + viewDirection);
-    float shininess = draw.skinned != 0 ? 24.0 : (draw.terrain != 0 ? 16.0 : 32.0);
-    float strength = draw.skinned != 0 ? texture(textures[2], textureUV).r : (draw.terrain != 0 ? 0.02 : 0.15);
-    float specular = pow(max(dot(n, halfway), 0.0), shininess) * strength;
+    float metallic = clamp(draw.material.x, 0.0, 1.0);
+    float roughness = clamp(draw.material.y, 0.045, 1.0);
     float visibility = 1.0;
     if (environment.shadowParams.x > 0.5) {
         vec4 light = environment.lightViewProjection * vec4(worldPosition, 1.0);
@@ -54,6 +52,7 @@ void main()
             visibility /= 9.0;
         }
     }
-    fragColor = vec4(albedo * (environment.ambient.rgb + environment.sunColor.rgb * diffuse * visibility)
-        + environment.sunColor.rgb * specular * visibility, 1.0);
+    vec3 direct = pbrDirect(albedo, n, viewDirection, lightDirection, metallic, roughness);
+    fragColor = vec4(albedo * environment.ambient.rgb * (1.0 - metallic)
+        + environment.sunColor.rgb * direct * visibility, 1.0);
 }

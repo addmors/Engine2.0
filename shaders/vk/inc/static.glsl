@@ -16,4 +16,5 @@ layout(push_constant, std430) uniform Draw {
     uint instanced;
     uint skinned;
     uint boneOffset;
+    vec4 material;
 } draw;

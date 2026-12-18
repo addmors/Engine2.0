@@ -30,8 +30,15 @@ struct Environment {
     glm::mat4 projection{1.0F};
     glm::vec3 cameraPosition{0.0F};
     glm::vec3 sunDirection{0.4F, -1.0F, 0.2F}; // Pointing from the sun.
-    glm::vec3 sunColor{1.0F, 0.98F, 0.92F};
-    glm::vec3 ambient{0.28F, 0.29F, 0.33F};
+    // Sun radiance compensates for the energy-conserving PBR diffuse BRDF.
+    glm::vec3 sunColor{3.5F, 3.43F, 3.22F};
+    glm::vec3 ambient{0.40F, 0.42F, 0.48F};
+};
+
+// Linear base color is supplied by the draw packet or its sRGB albedo texture.
+struct PbrMaterial {
+    float metallic = 0.0F;
+    float roughness = 0.6F;
 };
 
 // Draw packets own all variable CPU data; no borrowed spans survive a call.
@@ -39,11 +46,13 @@ struct MeshDraw {
     MeshHandle mesh{};
     glm::mat4 model{1.0F};
     glm::vec3 color{1.0F};
+    PbrMaterial material{};
 };
 
 struct TerrainDraw {
     MeshHandle mesh{};
     std::array<TextureHandle, 5> textures{};
+    PbrMaterial material{};
 };
 
 struct SkinnedDraw {
@@ -51,12 +60,14 @@ struct SkinnedDraw {
     glm::mat4 model{1.0F};
     std::array<TextureHandle, 3> textures{};
     std::vector<glm::mat4> bones;
+    PbrMaterial material{};
 };
 
 struct InstancedDraw {
     MeshHandle mesh{};
     std::vector<glm::mat4> instances;
     glm::vec3 color{1.0F};
+    PbrMaterial material{};
 };
 
 struct ColliderDraw {

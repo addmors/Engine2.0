@@ -79,7 +79,7 @@ foreach(shader static.vert static.frag sky.vert sky.frag overlay.vert overlay.fr
         COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/shaders"
         COMMAND Vulkan::glslc --target-env=vulkan1.4 -I "${CMAKE_SOURCE_DIR}/shaders/vk"
             "${shader_source}" -o "${shader_output}"
-        DEPENDS "${shader_source}" "${CMAKE_SOURCE_DIR}/shaders/vk/inc/static.glsl"
+        DEPENDS "${CMAKE_SOURCE_DIR}/shaders/vk/inc/pbr.glsl" "${shader_source}" "${CMAKE_SOURCE_DIR}/shaders/vk/inc/static.glsl"
         VERBATIM)
     list(APPEND candy_vk_shader_outputs "${shader_output}")
 endforeach()

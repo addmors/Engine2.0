@@ -380,3 +380,18 @@ full default Vulkan selftests, explicit GL selftests and 120-frame Game runs
 with both backends exited 0. Debug Vulkan reported zero validation errors,
 with the two known external overlay warnings. Logs: artifacts/vulkan-stage9/.
 Existing compiler/linker warnings and stage 8 limits remain unchanged.
+
+
+## PBR materials
+
+Opaque mesh, instanced, terrain and skinned draws use Cook-Torrance lighting
+with GGX, Smith visibility and Schlick Fresnel in both Vulkan and OpenGL.
+`draw.material.metallic` defaults to 0 and `draw.material.roughness` to 0.6.
+Shader evaluation clamps metallic to [0, 1] and roughness to [0.045, 1].
+Base colors are linear; albedo textures retain their existing sRGB decoding.
+The directional BRDF conserves energy between diffuse and specular reflection.
+Ambient is still a diffuse approximation; environment specular IBL, HDR tone
+mapping and metallic/roughness texture import are not implemented. Existing
+legacy specular textures are retained in draw packets but are not used by PBR.
+Old Blinn-Phong image baselines no longer describe the expected lighting.
+GL mesh draws now preserve the shadow map binding during the main pass.

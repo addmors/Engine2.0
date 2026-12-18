@@ -24,8 +24,9 @@ public:
         glm::mat4 projection{1.0F};
         glm::vec3 cameraPosition{0.0F};
         glm::vec3 sunDirection{0.4F, -1.0F, 0.2F}; // pointing FROM the sun
-        glm::vec3 sunColor{1.0F, 0.98F, 0.92F};
-        glm::vec3 ambient{0.28F, 0.29F, 0.33F};
+        // Sun radiance compensates for the energy-conserving PBR diffuse BRDF.
+        glm::vec3 sunColor{3.5F, 3.43F, 3.22F};
+        glm::vec3 ambient{0.40F, 0.42F, 0.48F};
     };
 
     GlRenderer() = default;
@@ -52,10 +53,10 @@ public:
     void finishFrame(); // just restores viewport; ImGui renders afterwards
 
     // Draws (automatically dispatched to the active pass) --------------------
-    void drawMesh(uint32_t mesh, const glm::mat4& model, const glm::vec3& color = {0.45F, 0.47F, 0.52F}); // untextured, lit
-    void drawTerrain(uint32_t mesh, std::span<const uint32_t, 5> textures);
-    void drawSkinned(uint32_t mesh, const glm::mat4& model, const uint32_t textures[3]);
-    void drawInstanced(uint32_t mesh, std::span<const glm::mat4> instances, const glm::vec3& color);
+    void drawMesh(uint32_t mesh, const glm::mat4& model, const glm::vec3& color = {0.45F, 0.47F, 0.52F}, PbrMaterial material = {}); // untextured, lit
+    void drawTerrain(uint32_t mesh, std::span<const uint32_t, 5> textures, PbrMaterial material = {});
+    void drawSkinned(uint32_t mesh, const glm::mat4& model, const uint32_t textures[3], PbrMaterial material = {});
+    void drawInstanced(uint32_t mesh, std::span<const glm::mat4> instances, const glm::vec3& color, PbrMaterial material = {});
     void drawSky(); // procedural, call after beginFrame clears
 
     // Debug overlays (main pass only, no-ops in the shadow pass): unlit,

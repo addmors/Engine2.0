@@ -1,9 +1,13 @@
-// Shared lighting: directional sun + ambient + blinn-phong specular,
+// Shared physically based directional lighting,
 // with PCF 3x3 shadow mapping. Pulls in the camera/light/shadow UBO blocks.
 
 #include "inc/camera.ubo"
 #include "inc/light.ubo"
 #include "inc/shadow.ubo"
+
+#include "inc/pbr.glsl"
+uniform float uMetallic;
+uniform float uRoughness;
 
 layout(binding = 8) uniform sampler2D uShadowMap;
 
@@ -17,10 +21,9 @@ vec3 mappedNormal(sampler2D normalMap, vec3 vertexNormal, vec3 tangent, vec2 uv)
     return normalize(t * sampled.x + b * sampled.y + n * sampled.z);
 }
 
-vec3 shade(vec3 albedo, vec3 normal, float specularStrength, vec3 worldPos, float shininess)
+vec3 shade(vec3 albedo, vec3 normal, vec3 worldPos)
 {
     vec3 lightDir = normalize(-light.sunDirection.xyz); // towards the sun
-    float diffuse = max(dot(normal, lightDir), 0.0);
 
     // PCF 3x3 shadow sampling.
     float shadowFactor = 1.0;
@@ -41,10 +44,8 @@ vec3 shade(vec3 albedo, vec3 normal, float specularStrength, vec3 worldPos, floa
     }
 
     const vec3 viewDir = normalize(camera.position.xyz - worldPos);
-    const vec3 halfway = normalize(lightDir + viewDir);
-    const float specular = pow(max(dot(normal, halfway), 0.0), shininess) * specularStrength;
-
-    const vec3 color = albedo * (light.ambient.rgb + light.sunColor.rgb * diffuse * shadowFactor)
-        + light.sunColor.rgb * specular * shadowFactor;
-    return color;
+    float metallic = clamp(uMetallic, 0.0, 1.0);
+    vec3 direct = pbrDirect(albedo, normal, viewDir, lightDir, metallic, uRoughness);
+    return albedo * light.ambient.rgb * (1.0 - metallic)
+        + light.sunColor.rgb * direct * shadowFactor;
 }

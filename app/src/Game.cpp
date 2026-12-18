@@ -533,7 +533,10 @@ int run(engine::Window& window, engine::Input& input, engine::Ui& ui, engine::Re
                 panels::drawAnimationPanel(*animatorComponent->animator);
             }
             if (physics != nullptr) {
-                panels::drawPhysicsPanel(*physics, settings.ragdollToggleRequested, settings.ragdollSelfCollide,
+                panels::drawPhysicsPanel(scene,
+                    camera.target + camera.forward() * 3.0F + glm::vec3{0.0F, 3.0F, 0.0F},
+                    camera.forward() * 8.0F + glm::vec3{0.0F, 4.0F, 0.0F},
+                    settings.ragdollToggleRequested, settings.ragdollSelfCollide,
                     registry.all_of<engine::RagdollC>(avatar), settings.showPropColliders,
                     settings.showTerrainCollider);
             }

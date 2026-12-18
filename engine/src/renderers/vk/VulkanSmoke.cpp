@@ -107,9 +107,11 @@ namespace engine
             glm::mat4 model{1.0F};
             glm::vec4 color{1.0F};
             uint32_t terrain{}, instanced{}, skinned{}, boneOffset{};
+            glm::vec4 material{0.0F, 0.6F, 0.0F, 0.0F};
         };
-        static_assert(sizeof(SceneUniform) == 272 && sizeof(DrawConstants) == 96);
+        static_assert(sizeof(SceneUniform) == 272 && sizeof(DrawConstants) == 112);
         static_assert(offsetof(SceneUniform, camera) == 64 && offsetof(SceneUniform, ambient) == 112 && offsetof(SceneUniform, lightViewProjection) == 128 && offsetof(SceneUniform, shadowParams) == 192 && offsetof(SceneUniform, inverseViewProjection) == 208);
+        static_assert(offsetof(DrawConstants, material) == 96);
         static_assert(offsetof(DrawConstants, color) == 64 && offsetof(DrawConstants, terrain) == 80 && offsetof(DrawConstants, instanced) == 84 && offsetof(DrawConstants, skinned) == 88 && offsetof(DrawConstants, boneOffset) == 92);
         struct Packet
         {
@@ -382,6 +384,7 @@ namespace engine
                 Packet packet;
                 packet.mesh = value.mesh;
                 packet.constants.model = value.model;
+                packet.constants.material = glm::vec4{value.material.metallic, value.material.roughness, 0.0F, 0.0F};
                 packet.constants.color = glm::vec4{value.color, 1};
                 packet.pass = m_inShadow ? Packet::Pass::Shadow : Packet::Pass::Main;
                 m_packets.push_back(std::move(packet));
@@ -397,6 +400,7 @@ namespace engine
                 packet.instances = value.instances;
                 packet.constants.instanced = 1;
                 packet.constants.color = glm::vec4{value.color, 1};
+                packet.constants.material = glm::vec4{value.material.metallic, value.material.roughness, 0.0F, 0.0F};
                 packet.pass = m_inShadow ? Packet::Pass::Shadow : Packet::Pass::Main;
                 m_packets.push_back(std::move(packet));
             }
@@ -406,6 +410,7 @@ namespace engine
                 packet.mesh = value.mesh;
                 packet.textures = value.textures;
                 packet.constants.terrain = 1;
+                packet.constants.material = glm::vec4{value.material.metallic, value.material.roughness, 0.0F, 0.0F};
                 packet.pass = m_inShadow ? Packet::Pass::Shadow : Packet::Pass::Main;
                 m_packets.push_back(std::move(packet));
             }
@@ -431,6 +436,7 @@ namespace engine
                 Packet packet;
                 packet.mesh = value.mesh;
                 packet.constants.model = value.model;
+                packet.constants.material = glm::vec4{value.material.metallic, value.material.roughness, 0.0F, 0.0F};
                 packet.constants.skinned = 1;
                 packet.bones = value.bones;
                 std::copy(value.textures.begin(), value.textures.end(), packet.textures.begin());

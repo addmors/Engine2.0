@@ -65,6 +65,29 @@ inline bool runRendererContractTest(engine::Renderer& renderer, engine::Window& 
         return false;
     }
 
+    // Material factors must affect the rendered image and reset per draw.
+    auto metal = identity;
+    metal.material = {1.0F, 0.15F};
+    auto rough = identity;
+    rough.material = {1.0F, 0.95F};
+    const std::string metalPath = directory + "/contract_metal.png";
+    const std::string roughPath = directory + "/contract_rough.png";
+    const std::string resetPath = directory + "/contract_material_reset.png";
+    if (!capture(metal, metalPath) || !capture(rough, roughPath) || !capture(identity, resetPath)) {
+        return false;
+    }
+    const auto metalImage = engine::loadImage(metalPath, 4);
+    const auto roughImage = engine::loadImage(roughPath, 4);
+    const auto resetImage = engine::loadImage(resetPath, 4);
+    if (!metalImage || !roughImage || !resetImage
+        || metalImage->pixels == imageA1->pixels
+        || metalImage->pixels == roughImage->pixels
+        || resetImage->pixels != imageA1->pixels) {
+        engine::Log::error("renderer contract PBR material variation/reset failed");
+        return false;
+    }
+    engine::Log::info("renderer contract PBR passed: metallic, roughness, material reset");
+
     auto left = identity;
     auto right = animated;
     left.model = glm::translate(glm::mat4{1.0F}, glm::vec3{-1.0F, 0.0F, 0.0F}) * model;

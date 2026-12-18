@@ -1,12 +1,13 @@
 #pragma once
 
 #include <imgui.h>
+#include <glm/vec3.hpp>
 
 #include <engine/core/Time.hpp>
 
 namespace engine {
 class Animator;
-class PhysicsWorld;
+class Scene;
 }
 
 namespace game::panels {
@@ -20,7 +21,8 @@ void drawStatsWindow(const engine::FrameClock& clock, int frameIndex, bool& show
 
 void drawAnimationPanel(engine::Animator& animator);
 
-void drawPhysicsPanel(engine::PhysicsWorld& physics, bool& ragdollToggleRequested,
+void drawPhysicsPanel(engine::Scene& scene, const glm::vec3& spawnPoint,
+    const glm::vec3& spawnVelocity, bool& ragdollToggleRequested,
     bool& ragdollSelfCollide, bool ragdollActive, bool& showPropColliders, bool& showTerrainCollider);
 
 } // namespace game::panels

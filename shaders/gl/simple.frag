@@ -16,5 +16,5 @@ uniform vec3 uColor;
 
 void main()
 {
-    fragColor = vec4(shade(uColor, normalize(vNormal), 0.15, vWorldPos, 32.0), 1.0);
+    fragColor = vec4(shade(uColor, normalize(vNormal), vWorldPos), 1.0);
 }

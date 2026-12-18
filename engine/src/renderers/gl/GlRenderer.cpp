@@ -270,7 +270,7 @@ void GlRenderer::bindCommonState()
     glCullFace(GL_BACK);
 }
 
-void GlRenderer::drawMesh(uint32_t mesh, const glm::mat4& model, const glm::vec3& color)
+void GlRenderer::drawMesh(uint32_t mesh, const glm::mat4& model, const glm::vec3& color, PbrMaterial material)
 {
     if (mesh == 0) {
         return;
@@ -282,14 +282,15 @@ void GlRenderer::drawMesh(uint32_t mesh, const glm::mat4& model, const glm::vec3
         resetInstanceZero();
     } else {
         m_programs.simple.use();
+        m_programs.simple.setFloat("uMetallic", material.metallic);
+        m_programs.simple.setFloat("uRoughness", material.roughness);
         m_programs.simple.setVec3("uColor", color);
         resetInstanceZero();
-        glBindTextureUnit(8, 0);
     }
     m_meshes[mesh - 1].draw();
 }
 
-void GlRenderer::drawTerrain(uint32_t mesh, std::span<const uint32_t, 5> textures)
+void GlRenderer::drawTerrain(uint32_t mesh, std::span<const uint32_t, 5> textures, PbrMaterial material)
 {
     if (mesh == 0) {
         return;
@@ -301,6 +302,8 @@ void GlRenderer::drawTerrain(uint32_t mesh, std::span<const uint32_t, 5> texture
         m_programs.shadow.use();
     } else {
         m_programs.terrain.use();
+        m_programs.terrain.setFloat("uMetallic", material.metallic);
+        m_programs.terrain.setFloat("uRoughness", material.roughness);
         for (size_t i = 0; i < textures.size(); ++i) {
             if (textures[i] != 0) {
                 glBindTextureUnit(static_cast<GLuint>(i), m_textures[textures[i] - 1].handle());
@@ -311,7 +314,7 @@ void GlRenderer::drawTerrain(uint32_t mesh, std::span<const uint32_t, 5> texture
     m_meshes[mesh - 1].draw();
 }
 
-void GlRenderer::drawSkinned(uint32_t mesh, const glm::mat4& model, const uint32_t textures[3])
+void GlRenderer::drawSkinned(uint32_t mesh, const glm::mat4& model, const uint32_t textures[3], PbrMaterial material)
 {
     if (mesh == 0) {
         return;
@@ -323,6 +326,8 @@ void GlRenderer::drawSkinned(uint32_t mesh, const glm::mat4& model, const uint32
         m_programs.shadow.use();
     } else {
         m_programs.skinned.use();
+        m_programs.skinned.setFloat("uMetallic", material.metallic);
+        m_programs.skinned.setFloat("uRoughness", material.roughness);
         for (size_t i = 0; i < 3; ++i) {
             if (textures[i] != 0) {
                 glBindTextureUnit(static_cast<GLuint>(i), m_textures[textures[i] - 1].handle());
@@ -333,7 +338,7 @@ void GlRenderer::drawSkinned(uint32_t mesh, const glm::mat4& model, const uint32
     m_meshes[mesh - 1].draw();
 }
 
-void GlRenderer::drawInstanced(uint32_t mesh, std::span<const glm::mat4> instances, const glm::vec3& color)
+void GlRenderer::drawInstanced(uint32_t mesh, std::span<const glm::mat4> instances, const glm::vec3& color, PbrMaterial material)
 {
     if (mesh == 0 || instances.empty()) {
         return;
@@ -344,6 +349,8 @@ void GlRenderer::drawInstanced(uint32_t mesh, std::span<const glm::mat4> instanc
         m_programs.shadow.use();
     } else {
         m_programs.simple.use();
+        m_programs.simple.setFloat("uMetallic", material.metallic);
+        m_programs.simple.setFloat("uRoughness", material.roughness);
         m_programs.simple.setVec3("uColor", color);
         glBindTextureUnit(8, m_shadowDepthTexture);
     }
@@ -487,7 +494,7 @@ public:
 
     void draw(const MeshDraw& packet) override
     {
-        m_gl.drawMesh(packet.mesh.value, packet.model, packet.color);
+        m_gl.drawMesh(packet.mesh.value, packet.model, packet.color, packet.material);
     }
     void draw(const TerrainDraw& packet) override
     {
@@ -495,7 +502,7 @@ public:
         for (size_t i = 0; i < textures.size(); ++i) {
             textures[i] = packet.textures[i].value;
         }
-        m_gl.drawTerrain(packet.mesh.value, textures);
+        m_gl.drawTerrain(packet.mesh.value, textures, packet.material);
     }
     void draw(const SkinnedDraw& packet) override
     {
@@ -510,11 +517,11 @@ public:
         for (size_t i = 0; i < textures.size(); ++i) {
             textures[i] = packet.textures[i].value;
         }
-        m_gl.drawSkinned(packet.mesh.value, packet.model, textures.data());
+        m_gl.drawSkinned(packet.mesh.value, packet.model, textures.data(), packet.material);
     }
     void draw(const InstancedDraw& packet) override
     {
-        m_gl.drawInstanced(packet.mesh.value, packet.instances, packet.color);
+        m_gl.drawInstanced(packet.mesh.value, packet.instances, packet.color, packet.material);
     }
     void draw(const ColliderDraw& packet) override
     {

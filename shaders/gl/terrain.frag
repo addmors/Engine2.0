@@ -28,5 +28,5 @@ void main()
     const vec3 b = texture(uLayerB, tiled).rgb * blend.b;
 
     const vec3 albedo = base + r + g + b;
-    fragColor = vec4(shade(albedo, normalize(vNormal), 0.02, vWorldPos, 16.0), 1.0);
+    fragColor = vec4(shade(albedo, normalize(vNormal), vWorldPos), 1.0);
 }

@@ -21,7 +21,6 @@ void main()
     }
 
     const vec3 albedo = texture(uAlbedo, vUV).rgb;
-    const float specularStrength = texture(uSpecular, vUV).r;
 
-    fragColor = vec4(shade(albedo, normal, specularStrength, vWorldPos, 24.0), 1.0);
+    fragColor = vec4(shade(albedo, normal, vWorldPos), 1.0);
 }
