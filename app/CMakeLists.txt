@@ -2,6 +2,8 @@
 
 add_executable(candy
     src/main.cpp
+    src/Application.cpp
+    src/ProjectSelfTest.cpp
     src/ArmReach.cpp
     src/FootGrounding.cpp
     src/Game.cpp

@@ -29,6 +29,12 @@ cmake --build --preset release --target candy
 включает synchronization validation. `--frames=120` ограничивает обычный запуск
 Game. UI/resize и WSI stress описаны в [RENDERER.md](RENDERER.md).
 
+Контракт проекта и сериализации YAML: [PROJECT_FORMAT.md](PROJECT_FORMAT.md).
+Проверка проекта без окна/GPU: `candy.exe --check-project --project <файл.yaml>`.
+`--selftest-project` проверяет загрузчик, `--selftest-cpu` — проект и CPU-наборы.
+Пример: `examples/minimal/project.candy.yaml`. Запуск сцены проекта появится
+в пункте 4; текущая демонстрация запускается без `--project`.
+
 ## Структура и шейдеры
 
 - `engine/` — core, platform, ui, assets, animation, scene, physics;

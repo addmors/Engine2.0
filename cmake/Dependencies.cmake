@@ -4,6 +4,17 @@
 
 include(FetchContent)
 
+# YAML is the persistent data format for projects and subsequent engine data.
+set(YAML_CPP_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(YAML_CPP_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
+set(YAML_CPP_INSTALL OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(yaml_cpp
+    GIT_REPOSITORY https://github.com/jbeder/yaml-cpp.git
+    GIT_TAG        0.8.0
+    GIT_SHALLOW    TRUE
+)
+FetchContent_MakeAvailable(yaml_cpp)
+
 # Vulkan-Hpp is supplied by the installed SDK, alongside matching C headers.
 find_package(Vulkan 1.4 REQUIRED COMPONENTS glslc)
 set(VK_BOOTSTRAP_TEST OFF CACHE BOOL "" FORCE)

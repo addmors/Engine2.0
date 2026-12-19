@@ -2,6 +2,7 @@
 # Shared Renderer interface with Vulkan and OpenGL implementations.
 
 add_library(engine STATIC
+    src/project/ProjectContext.cpp
     src/core/Log.cpp
     src/core/Input.cpp
     src/platform/Window.cpp
@@ -45,7 +46,7 @@ target_link_libraries(engine PUBLIC
 )
 
 # assimp headers are not exposed in engine's public interface -> PRIVATE.
-target_link_libraries(engine PRIVATE assimp::assimp)
+target_link_libraries(engine PRIVATE assimp::assimp yaml-cpp::yaml-cpp)
 
 # bullet 3.25's old-style CMake doesn't export include dirs through its targets.
 target_include_directories(engine PUBLIC ${bullet3_SOURCE_DIR}/src)

@@ -1,0 +1,11 @@
+version: 1
+name: Minimal Candy project
+asset_root: assets
+startup_scene: scenes/main.scene.yaml
+cache_root: .candy/cache
+build_root: .candy/build
+window:
+    title: Minimal Candy project
+    width: 1280
+    height: 720
+    resizable: true
