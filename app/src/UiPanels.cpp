@@ -110,7 +110,7 @@ void drawPhysicsPanel(engine::Scene& scene, const glm::vec3& spawnPoint,
         }
 
         ImGui::Separator();
-        ImGui::Text("collider debug (green = where Bullet sees geometry):");
+        ImGui::Text("collider debug (green = where physics sees geometry):");
         ImGui::Checkbox("prop colliders (x-ray)", &showPropColliders);
         ImGui::Checkbox("terrain collider wireframe", &showTerrainCollider);
 

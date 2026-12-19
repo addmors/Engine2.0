@@ -14,7 +14,7 @@ namespace game {
 entt::entity spawnProp(engine::Scene& scene, const engine::PhysicsBodyDesc& desc)
 {
     engine::PhysicsWorld& physics = scene.ensurePhysics();
-    btRigidBody* body = physics.spawnBody(desc);
+    const JPH::BodyID body = physics.spawnBody(desc);
 
     const RenderAssets& assets = scene.registry().ctx().get<RenderAssets>();
 
@@ -42,15 +42,15 @@ void syncPropTransforms(engine::Scene& scene)
     auto& registry = scene.registry();
     auto view = registry.view<const engine::RigidBody, engine::WorldTransform>();
     for (const auto [entity, body, world] : view.each()) {
-        if (body.body == nullptr) {
+        if (body.body.IsInvalid() || scene.physics() == nullptr) {
             continue;
         }
-        btTransform transform;
-        body.body->getMotionState()->getWorldTransform(transform);
-        const btVector3 origin = transform.getOrigin();
-        const btQuaternion rotation = transform.getRotation();
-        world.matrix = glm::translate(glm::mat4{1.0F}, glm::vec3{origin.x(), origin.y(), origin.z()})
-            * glm::mat4_cast(glm::quat{rotation.w(), rotation.x(), rotation.y(), rotation.z()})
+        const auto& interface = scene.physics()->world()->GetBodyInterface();
+        JPH::RVec3 position;
+        JPH::Quat rotation;
+        interface.GetPositionAndRotation(body.body, position, rotation);
+        world.matrix = glm::translate(glm::mat4{1.0F}, engine::physicsToGlm(position))
+            * glm::mat4_cast(engine::physicsToGlm(rotation))
             * shapeInstanceScale(body.shape, body.extents);
     }
 }

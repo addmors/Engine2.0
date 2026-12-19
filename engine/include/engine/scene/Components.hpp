@@ -30,7 +30,7 @@ struct Name {
 // Unused names in this file are spelled out for the docs: components are plain
 // values, except the subsystem wrappers at the bottom.
 
-// Resolved world matrix. Physics-driven entities get it straight from Bullet;
+// Resolved world matrix. Physics-driven entities get it straight from Jolt;
 // hierarchy nodes get it from TransformSystem.
 struct WorldTransform {
     glm::mat4 matrix{1.0F};
@@ -79,7 +79,7 @@ struct TerrainRenderer {
 
 // ---- Assets / subsystems ---------------------------------------------------
 // These wrap objects whose ADDRESS MUST BE STABLE (they hold back-references,
-// Bullet objects by value or a const Model&). EnTT moves component values when
+// Physics objects by value or a const Model&). EnTT moves component values when
 // a pool grows or sorts, so anything with such invariants lives behind a
 // unique_ptr inside the component.
 
@@ -103,14 +103,14 @@ struct RagdollC {
 
 // ---- Physics ---------------------------------------------------------------
 
-// Body owned by PhysicsWorld; the component only borrows the pointer. On
+// Body owned by PhysicsWorld; the component only holds its Jolt ID. On
 // entity destruction the Scene hook calls PhysicsWorld::destroyBody().
 // `extents` mirrors PhysicsBodyDesc terms (sphere: x = radius; box: half
 // extents; cylinder: x = radius, y = half height) — the renderer scales its
 // unit templates from it, and it is read back from the collider at spawn so
 // the visual can never drift from the physics.
 struct RigidBody {
-    btRigidBody* body = nullptr;
+    JPH::BodyID body;
     PhysicsBodyDesc::Shape shape = PhysicsBodyDesc::Shape::Sphere;
     glm::vec3 extents{0.0F};
 };

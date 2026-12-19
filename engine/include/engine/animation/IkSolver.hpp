@@ -12,9 +12,9 @@
 namespace engine {
 
 // Analytic two-bone IK for a skinned humanoid limb over the Animator's flat
-// node hierarchy (e.g. RightArm -> RightForeArm -> RightHand). Bullet plays
+// node hierarchy (e.g. RightArm -> RightForeArm -> RightHand). Physics plays
 // no part in the solve — it only feeds clamped targets (see
-// PhysicsWorld::clampSphereTarget): "Bullet as a sensor, math as solver".
+// PhysicsWorld::clampSphereTarget): "Physics as a sensor, math as solver".
 //
 // Space conventions (same mapping as Ragdoll.hpp): node globals live in the
 // rig's own node space — the same space as the palette and the vertices — so

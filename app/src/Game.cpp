@@ -482,7 +482,7 @@ int run(engine::Window& window, engine::Input& input, engine::Ui& ui, engine::Re
                 // template is radius 0.5, so the caps scale by 2*radius. Full
                 // spheres parked at the cylinder part's ends cover exactly
                 // the hemispheres (their inner halves hide inside the
-                // cylinder volume), so the union is the exact btCapsuleShape
+                // cylinder volume), so the union is the exact capsule shape
                 // footprint â€” the bottom pole lands on the red marker above.
                 // Dimensions come from player.fit() (the collider's true
                 // size), never the spawn constants.

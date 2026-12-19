@@ -36,7 +36,7 @@ FetchContent_Declare(vma
 FetchContent_MakeAvailable(vma)
 
 # CMake 4.x removed compatibility with cmake_minimum_required(VERSION <3.5);
-# legacy third-party projects (bullet3 3.25) still declare those. This opt-in
+# legacy third-party projects still declare those. This opt-in
 # keeps them configurable.
 set(CMAKE_POLICY_VERSION_MINIMUM 3.5 CACHE STRING "Minimum policy version for legacy subprojects" FORCE)
 
@@ -104,20 +104,37 @@ FetchContent_MakeAvailable(stb)
 add_library(stb INTERFACE)
 target_include_directories(stb INTERFACE ${stb_SOURCE_DIR})
 
-# --- Bullet Physics: dynamics + character controller ------------------------------
-# Static build, no demos/extras/tests.
+# --- Jolt Physics: rigid bodies, ragdolls and virtual characters --------------
+# Match the engine's DLL CRT and keep compiler options scoped to Jolt.
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
-set(BUILD_BULLET2_DEMOS OFF CACHE BOOL "" FORCE)
-set(BUILD_BULLET3 OFF CACHE BOOL "" FORCE)
-set(BUILD_CPU_DEMOS OFF CACHE BOOL "" FORCE)
-set(BUILD_EXTRAS OFF CACHE BOOL "" FORCE)
-set(BUILD_UNIT_TESTS OFF CACHE BOOL "" FORCE)
-set(INSTALL_LIBS OFF CACHE BOOL "" FORCE)
-FetchContent_Declare(bullet3
-    GIT_REPOSITORY https://github.com/bulletphysics/bullet3.git
-    GIT_TAG        3.25
+set(USE_STATIC_MSVC_RUNTIME_LIBRARY OFF CACHE BOOL "" FORCE)
+set(OVERRIDE_CXX_FLAGS OFF CACHE BOOL "" FORCE)
+set(CPP_EXCEPTIONS_ENABLED ON CACHE BOOL "" FORCE)
+set(CPP_RTTI_ENABLED ON CACHE BOOL "" FORCE)
+set(INTERPROCEDURAL_OPTIMIZATION OFF CACHE BOOL "" FORCE)
+set(ENABLE_ALL_WARNINGS OFF CACHE BOOL "" FORCE)
+set(ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
+set(DOUBLE_PRECISION OFF CACHE BOOL "" FORCE)
+set(DEBUG_RENDERER_IN_DEBUG_AND_RELEASE OFF CACHE BOOL "" FORCE)
+set(PROFILER_IN_DEBUG_AND_RELEASE OFF CACHE BOOL "" FORCE)
+# Keep Jolt's intrinsics and exported header configuration on the same AVX2
+# baseline as Candy. Lower SSE levels remain enabled as AVX2 prerequisites.
+set(USE_SSE4_1 ON CACHE BOOL "" FORCE)
+set(USE_SSE4_2 ON CACHE BOOL "" FORCE)
+set(USE_AVX ON CACHE BOOL "" FORCE)
+set(USE_AVX2 ON CACHE BOOL "" FORCE)
+set(USE_AVX512 OFF CACHE BOOL "" FORCE)
+set(USE_F16C ON CACHE BOOL "" FORCE)
+set(USE_FMADD ON CACHE BOOL "" FORCE)
+set(USE_LZCNT ON CACHE BOOL "" FORCE)
+set(USE_TZCNT ON CACHE BOOL "" FORCE)
+FetchContent_Declare(jolt
+    GIT_REPOSITORY https://github.com/jrouwe/JoltPhysics.git
+    GIT_TAG        v5.3.0
+    GIT_SHALLOW    TRUE
+    SOURCE_SUBDIR Build
 )
-FetchContent_MakeAvailable(bullet3)
+FetchContent_MakeAvailable(jolt)
 
 # --- EnTT: ECS (registry, component pools, views) --------------------------------
 # Header-only. Pinned to the 3.x line: v4 renames/extents the API and the engine

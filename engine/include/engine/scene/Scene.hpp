@@ -16,7 +16,7 @@ namespace engine {
 //
 // Destruction order is deliberate: m_physics is declared FIRST, so it is
 // destroyed LAST (members die in reverse declaration order). Pool entities
-// holding Bodies/constraints are therefore torn down while the Bullet world
+// holding Bodies/constraints are therefore torn down while the physics world
 // is still alive.
 class Scene final {
 public:
@@ -29,7 +29,7 @@ public:
     [[nodiscard]] entt::registry& registry() noexcept { return m_registry; }
     [[nodiscard]] const entt::registry& registry() const noexcept { return m_registry; }
 
-    // Lazily constructs the Bullet world; nothing is simulated until a system
+    // Lazily constructs the physics world; nothing is simulated until a system
     // calls step().
     PhysicsWorld& ensurePhysics();
 
@@ -39,7 +39,7 @@ public:
     // Creates an entity, optionally tagging it with a Name.
     entt::entity createEntity(std::string name = {});
 
-    // Canonical removal path: unlinks the hierarchy, destroys the Bullet body
+    // Canonical removal path: unlinks the hierarchy, destroys the physics body
     // (ownership stays with PhysicsWorld), then destroys the entity.
     void destroyEntity(entt::entity entity);
 

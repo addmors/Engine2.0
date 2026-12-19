@@ -11,6 +11,7 @@
 
 #include <engine/assets/Animator.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
+#include <Jolt/Physics/Body/MotionProperties.h>
 #include <engine/renderers/Renderer.hpp>
 #include <engine/scene/Camera.hpp>
 
@@ -93,23 +94,25 @@ void ArmReach::update(engine::Animator& animator, const glm::mat4& modelToWorld,
         }
     }
     ik.punchSpeed = glm::length(handVelocity);
-    if (ik.punchSpeed > ik.punchThreshold && clamped.body != nullptr
-        && clamped.body->getMass() > 0.0F && ik.punchMass > 0.0F) {
-        btRigidBody* body = clamped.body;
-        const btVector3 center = body->getCenterOfMassPosition();
-        const btVector3 rel{clamped.hitPoint.x - center.x(), clamped.hitPoint.y - center.y(),
-            clamped.hitPoint.z - center.z()};
-        const btVector3 bodyVel = body->getVelocityInLocalPoint(rel);
+    float bodyMass = 0.0F;
+    if (!clamped.body.IsInvalid()) {
+        JPH::BodyLockRead lock(physics->world()->GetBodyLockInterface(), clamped.body);
+        if (lock.Succeeded() && lock.GetBody().IsDynamic()) {
+            bodyMass = 1.0F / lock.GetBody().GetMotionProperties()->GetInverseMass();
+        }
+    }
+    if (ik.punchSpeed > ik.punchThreshold && bodyMass > 0.0F && ik.punchMass > 0.0F) {
+        auto& interface = physics->world()->GetBodyInterface();
+        const JPH::RVec3 hitPoint = engine::toPhysics(clamped.hitPoint);
+        const glm::vec3 bodyVel = engine::physicsToGlm(interface.GetPointVelocity(clamped.body, hitPoint));
         // Sweep normal points from the body toward the hand; push along -n.
         const glm::vec3 pushDir = -clamped.hitNormal;
         const float closing = glm::dot(
-            handVelocity - glm::vec3{bodyVel.x(), bodyVel.y(), bodyVel.z()}, pushDir);
+            handVelocity - bodyVel, pushDir);
         if (closing > 0.0F) {
-            const float bodyMass = body->getMass();
             const float effectiveMass = ik.punchMass * bodyMass / (ik.punchMass + bodyMass);
             const glm::vec3 impulse = pushDir * (closing * effectiveMass);
-            body->activate(true);
-            body->applyImpulse(btVector3{impulse.x, impulse.y, impulse.z}, rel);
+            interface.AddImpulse(clamped.body, engine::toPhysics(impulse), hitPoint);
         }
     }
 
@@ -120,7 +123,7 @@ void ArmReach::update(engine::Animator& animator, const glm::mat4& modelToWorld,
     ik.desiredTarget = desired;
     ik.clampedTarget = clamped.position;
     ik.clamped = clamped.clamped;
-    ik.hitDynamic = clamped.body != nullptr && clamped.body->getMass() > 0.0F;
+    ik.hitDynamic = bodyMass > 0.0F;
     ik.hasDesired = true;
     ik.hasClamped = true;
     ik.hasTarget = true;

@@ -1,7 +1,7 @@
 # Candy — Engine 2.0
 
 Движок для Windows x64 / Visual Studio 2022, C++23. Vulkan 1.4 — по умолчанию;
-OpenGL 4.6 — через `--renderer=gl`. Dear ImGui docking, EnTT, Bullet и Assimp.
+OpenGL 4.6 — через `--renderer=gl`. Dear ImGui docking, EnTT, Jolt Physics и Assimp.
 
 ## Сборка и запуск
 
@@ -10,6 +10,11 @@ layers. Установщик SDK задаёт VULKAN_SDK; откройте но�
 Нужен драйвер Vulkan 1.4 с features/extensions из [RENDERER.md](RENDERER.md).
 При несовместимом устройстве выводится явная ошибка. Версии зависимостей
 закреплены в cmake/Dependencies.cmake; загрузка — через FetchContent.
+
+CPU-профиль — AVX2: нужны AVX2, FMA, F16C, BMI1/2 и LZCNT. Флаг
+`/arch:AVX2` задаётся через общий таргет `candy_cpu` для Debug и Release;
+Jolt использует согласованные SIMD-настройки, AVX-512 выключен. Профиль не
+привязан к конкретной модели процессора; переключения на SSE при запуске нет.
 
 Запускайте из корня репозитория (активы разрешаются относительно него):
 
@@ -58,7 +63,7 @@ Game. UI/resize и WSI stress описаны в [RENDERER.md](RENDERER.md).
 - **физика**: `RigidBody` (тело принадлежит `PhysicsWorld`, компонент лишь
   ссылается; удаление сущности освобождает тело через хук `on_destroy`);
 - **подсистемы**: `AnimatorC`, `PlayerControllerC`, `RagdollC` — за
-  `unique_ptr`, потому что держат обратные ссылки и Bullet-объекты, а хранилища
+  `unique_ptr`, потому что держат обратные ссылки и физические объекты, а хранилища
   EnTT перемещают значения. Наличие `RagdollC` и есть режим рэгдолла —
   переключение это `emplace`/`remove`, побочные эффекты живут в хуках.
 

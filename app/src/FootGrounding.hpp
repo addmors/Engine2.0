@@ -94,7 +94,7 @@ struct FootTuning {
 
 // FootGrounding.cpp -- the legs' share of the IK pass (the arms are
 // ArmReach): every frame both ankles are planted on the world the renderer
-// and the capsules agree on. Same doctrine ("Bullet as a sensor, math as
+// and the capsules agree on. Same doctrine ("Physics as a sensor, math as
 // solver"): PhysicsWorld::clampSphereTarget answers "which surface is under
 // this ankle" (the exact analytic heightfield clamp + prop sweeps), and the
 // generic TwoBoneIk bends hip -> knee -> ankle toward the answer.

@@ -19,8 +19,8 @@ Scene::Scene()
 
 Scene::~Scene()
 {
-    // Pools (and the subsystems they own) must die before the Bullet world:
-    // PlayerController unregisters its ghost and Ragdoll detaches its bodies
+    // Pools (and the subsystems they own) must die before the physics world:
+    // PlayerController unregisters itself and Ragdoll detaches its bodies
     // through PhysicsWorld references that are still valid here.
     m_registry.clear();
 }
@@ -28,7 +28,7 @@ Scene::~Scene()
 void Scene::releaseBody(entt::registry& registry, const entt::entity entity)
 {
     const RigidBody* body = registry.try_get<RigidBody>(entity);
-    if (body == nullptr || body->body == nullptr) {
+    if (body == nullptr || body->body.IsInvalid()) {
         return;
     }
     if (m_physics) {
@@ -68,11 +68,11 @@ void Scene::destroyEntity(const entt::entity entity)
     // Canonical order: release the physics body while the component is still
     // addressable, null it so the on_destroy hook is a no-op, then let the
     // registry tear everything else down (the Hierarchy hook relinks siblings).
-    if (RigidBody* body = m_registry.try_get<RigidBody>(entity); body != nullptr && body->body != nullptr) {
+    if (RigidBody* body = m_registry.try_get<RigidBody>(entity); body != nullptr && !body->body.IsInvalid()) {
         if (m_physics) {
             m_physics->destroyBody(body->body);
         }
-        body->body = nullptr;
+        body->body = JPH::BodyID{};
     }
     m_registry.destroy(entity);
 }

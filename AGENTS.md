@@ -1,6 +1,6 @@
 # AGENTS.md — шпаргалка для ИИ-агентов (Codex читает автоматически при старте)
 
-**Candy (Engine 2.0)** — игровой движок на C++23: OpenGL 4.6 (`--renderer=gl`, референс), Vulkan 1.4 по умолчанию, Dear ImGui (docking), EnTT ECS, Bullet Physics, Assimp. Развитие движка — по `ENGINE_ROADMAP.md`. Сборка — CMake 3.28+ с preset'ами; платформа **только Windows x64 / Visual Studio 2022 (MSVC)**.
+**Candy (Engine 2.0)** — игровой движок на C++23: OpenGL 4.6 (`--renderer=gl`, референс), Vulkan 1.4 по умолчанию, Dear ImGui (docking), EnTT ECS, Jolt Physics, Assimp. Развитие движка — по `ENGINE_ROADMAP.md`. Сборка — CMake 3.28+ с preset'ами; платформа **только Windows x64 / Visual Studio 2022 (MSVC)**.
 
 ## Карта модулей
 
@@ -63,7 +63,7 @@ cmake --build --preset debug                    # полная сборка (м�
 
 ## Жёсткие ограничения
 
-- **НЕ читать и НЕ искать (grep/rg) в:** `build/` (1.9 ГБ: объектники + `_deps/` с исходниками glfw, bullet3, assimp, imgui...), `third_party/` (автосгенерированный `glew.h` 1.3 МБ + prebuilt `glew32s.lib`), `assets/objects/` (бинарные модели). Полный список — `.codexignore`.
+- **НЕ читать и НЕ искать (grep/rg) в:** `build/` (1.9 ГБ: объектники + `_deps/` с исходниками glfw, Jolt, assimp, imgui...), `third_party/` (автосгенерированный `glew.h` 1.3 МБ + prebuilt `glew32s.lib`), `assets/objects/` (бинарные модели). Полный список — `.codexignore`.
 - **НЕ редактировать** ничего внутри `build/`, `third_party/` — правки в `_deps/` молча исчезнут при переконфигурации.
 - **НЕ запускать** полную пересборку / `--clean-first` / `cmake --fresh` / удаление `build/` без прямой необходимости — пересборка с нуля занимает десятки минут.
 - Версии зависимостей менять **только** в `cmake/Dependencies.cmake` (pinned-теги); не скачивать библиотеки вручную и не добавлять в `third_party/`.

@@ -10,7 +10,7 @@ class Scene;
 
 namespace game {
 
-// Spawns a simulated prop as a real entity: a Bullet body owned by the
+// Spawns a simulated prop as a real entity: a physics body owned by the
 // scene's PhysicsWorld, plus the transform, bounds and instanced visual that
 // make it renderable. The mesh handle comes from the RenderAssets singleton,
 // so callers pass only the physics description.

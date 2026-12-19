@@ -1,9 +1,7 @@
 #pragma once
 
-#include <btBulletDynamicsCommon.h>
-#include <BulletCollision/CollisionDispatch/btGhostObject.h>
-#include <BulletCollision/CollisionShapes/btCapsuleShape.h>
-#include <BulletDynamics/Character/btKinematicCharacterController.h>
+#include <Jolt/Jolt.h>
+#include <Jolt/Physics/Character/CharacterVirtual.h>
 #include <glm/glm.hpp>
 
 #include <memory>
@@ -45,7 +43,7 @@ struct CapsuleFit {
 // `scale` converts model units to world units.
 [[nodiscard]] CapsuleFit capsuleFitFromRig(const Model& model, float scale, float maxRadius);
 
-// First-person-ish character controller over Bullet's kinematic character
+// Character movement through Jolt collision queries
 // (replaces the 2017 `Player`). Movement is resolved by the physics world;
 // the camera simply follows `position()`.
 class PlayerController final {
@@ -71,18 +69,13 @@ public:
     // the capsule rests — never hovering, never sunken.
     [[nodiscard]] float halfHeight() const;
     // The fitted capsule dimensions (radius + the cylinder-part height) —
-    // the debug overlay reads them to draw the capsule exactly where Bullet
+    // the debug overlay reads them to draw the capsule exactly where physics
     // sees it (same doctrine as shapeInstanceScale: never trust spawn
     // constants).
     [[nodiscard]] const CapsuleFit& fit() const;
     void teleport(glm::vec3 position);
 
-    // Parks the character controller (ragdoll mode): removes the controller's
-    // action from the physics world so it stops stepping the capsule
-    // (gravity + residual walk direction) while the avatar is simulated by
-    // the ragdoll instead. The ghost object stays registered — position()
-    // keeps working and the world stays consistent; setEnabled(true) re-adds
-    // the action (same registration as the constructor).
+    // Suspends physical movement while the avatar is simulated as a ragdoll.
     void setEnabled(bool enabled);
 
     // Whether the character action is currently stepping the capsule. Read by
@@ -102,13 +95,15 @@ public:
     // walking into them; 0 makes props behave like walls again.
     float pushForce = 600.0F;
 
+    // Called by PhysicsWorld once per fixed simulation step.
+    void step(float deltaSeconds);
+
 private:
-    PhysicsWorld& m_world; // for unregistering the ghost on destruction
-    btPairCachingGhostObject m_ghost;
-    CapsuleFit m_fit; // fitted capsule dimensions (initializes m_capsule)
-    btCapsuleShape m_capsule;
-    std::unique_ptr<btKinematicCharacterController> m_controller;
-    glm::vec3 m_velocity{0.0F}; // last update()'s world velocity (ragdoll inheritance)
+    PhysicsWorld& m_world;
+    CapsuleFit m_fit;
+    std::unique_ptr<JPH::CharacterVirtual> m_controller;
+    glm::vec3 m_velocity{0.0F};
+    glm::vec3 m_walkVelocity{0.0F};
     bool m_enabled = true;
 };
 

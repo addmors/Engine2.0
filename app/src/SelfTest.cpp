@@ -4,6 +4,7 @@
 // frustum culling, the ragdoll and the full GL renderer (screenshots land
 // under artifacts/vulkan-baseline/). Every test returns false on failure so runHeadless()/
 // runRenderer() exit code 1.
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <filesystem>
@@ -20,6 +21,7 @@
 #include <engine/core/Time.hpp>
 #include <engine/platform/Window.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
+#include <Jolt/Physics/Body/BodyLock.h>
 #include <engine/physics/PlayerController.hpp>
 #include <engine/physics/Ragdoll.hpp>
 #include <engine/renderers/Renderer.hpp>
@@ -292,9 +294,9 @@ bool testIk()
             = physics.clampSphereTarget(glm::vec3{0.0F, 1.0F, 3.0F}, glm::vec3{0.0F, 1.0F, 0.0F}, 0.05F);
         const auto side
             = physics.clampSphereTarget(glm::vec3{3.0F, 1.0F, 0.0F}, glm::vec3{0.0F, 1.0F, 0.0F}, 0.05F);
-        engine::Log::info("testIk: box clamp front z {:.3f} (want 0.550), side x {:.3f}, body {:p}",
-            front.position.z, side.position.x, static_cast<void*>(front.body));
-        if (!front.clamped || glm::abs(front.position.z - 0.55F) > 0.01F || front.body != nullptr
+        engine::Log::info("testIk: box clamp front z {:.3f} (want 0.550), side x {:.3f}, body {}",
+            front.position.z, side.position.x, front.body.GetIndexAndSequenceNumber());
+        if (!front.clamped || glm::abs(front.position.z - 0.55F) > 0.01F || !front.body.IsInvalid()
             || !side.clamped || glm::abs(side.position.x - 0.55F) > 0.01F) {
             engine::Log::error("testIk: static box clamp failed");
             return false;
@@ -303,7 +305,7 @@ bool testIk()
         physics.spawnBody({engine::PhysicsBodyDesc::Shape::Box, {10.0F, 1.0F, 10.0F}, {0.5F, 0.5F, 0.5F}, 1.0F});
         const auto punch = physics.clampSphereTarget(
             glm::vec3{10.0F, 1.0F, 13.0F}, glm::vec3{10.0F, 1.0F, 10.0F}, 0.05F);
-        if (punch.body == nullptr || punch.body->getMass() <= 0.0F) {
+        if (punch.body.IsInvalid() || physics.world()->GetBodyInterface().GetMotionType(punch.body) != JPH::EMotionType::Dynamic) {
             engine::Log::error("testIk: dynamic clamp did not identify its body");
             return false;
         }
@@ -864,7 +866,7 @@ namespace {
 
 // Surface height of the RENDERED terrain mesh at (x, z): replicates the quad
 // triangulation of generateTerrainMesh (quads cut along the b-c anti-diagonal
-// to match btHeightfieldTerrainShape's flipQuadEdges = false layout) so the
+// to match the terrain mesh triangle layout) so the
 // collider-vs-mesh regression below compares like with like. Keep in sync
 // with TerrainMesh.cpp.
 [[nodiscard]] float meshSurfaceHeight(const engine::Terrain& terrain, float x, float z)
@@ -886,7 +888,7 @@ namespace {
     const float hd = grid[ix + 1, iz + 1]; // (x+1, z+1)
 
     // Triangles (a,c,b) + (b,c,d): the b-c anti-diagonal, exactly like the
-    // heightfield Bullet builds with flipQuadEdges = false.
+    // heightfield collision triangles.
     if (fx + fz <= 1.0F) {
         return ha + (hb - ha) * fx + (hc - ha) * fz; // plane of (a, c, b)
     }
@@ -920,8 +922,8 @@ bool testPhysics()
 
     // The snapshot must report the collider's TRUE size — the renderer scales
     // its unit-template meshes by these extents, and the box visual used to be
-    // exactly half its collider (btBoxShape takes half-extents, so a {1,1,1}
-    // spawn is a 2x2x2 collider). Sizes round-trip through Bullet's embedded
+    // exactly half its collider (box shapes take half-extents, so a {1,1,1}
+    // spawn is a 2x2x2 collider). Sizes round-trip through the collider
     // collision margin (half - margin + margin in float), so compare with a
     // small tolerance instead of exact equality.
     const auto nearEq = [](float a, float b) { return (a < b ? b - a : a - b) <= 1e-4F; };
@@ -957,16 +959,16 @@ bool testPhysics()
     // and probe the LIVE collider with sweeps, comparing its contact surface
     // against what the snapshot — and therefore the rendered instance — claims.
     {
-        btRigidBody* const flatBox = world.spawnBody({engine::PhysicsBodyDesc::Shape::Box, {-30.0F, 9.0F, 40.0F}, {0.5F, 0.5F, 0.5F}, 1.0F});
-        btRigidBody* const flatSphere = world.spawnBody({engine::PhysicsBodyDesc::Shape::Sphere, {-36.0F, 9.0F, 40.0F}, {0.5F, 0.0F, 0.0F}, 1.0F});
-        btRigidBody* const flatCylinder = world.spawnBody({engine::PhysicsBodyDesc::Shape::Cylinder, {-42.0F, 9.0F, 40.0F}, {0.5F, 1.0F, 0.0F}, 1.0F});
+        const JPH::BodyID flatBox = world.spawnBody({engine::PhysicsBodyDesc::Shape::Box, {-30.0F, 9.0F, 40.0F}, {0.5F, 0.5F, 0.5F}, 1.0F});
+        const JPH::BodyID flatSphere = world.spawnBody({engine::PhysicsBodyDesc::Shape::Sphere, {-36.0F, 9.0F, 40.0F}, {0.5F, 0.0F, 0.0F}, 1.0F});
+        const JPH::BodyID flatCylinder = world.spawnBody({engine::PhysicsBodyDesc::Shape::Cylinder, {-42.0F, 9.0F, 40.0F}, {0.5F, 1.0F, 0.0F}, 1.0F});
         // ... and a box + cylinder ON THE RAMP (z = -120, ~10 deg, mid-band
         // far from its kinks): the rotation-sensitive placement the flat
         // drops cannot cover.
         constexpr float rampZ = -120.0F;
-        btRigidBody* const rampBox = world.spawnBody({engine::PhysicsBodyDesc::Shape::Box,
+        const JPH::BodyID rampBox = world.spawnBody({engine::PhysicsBodyDesc::Shape::Box,
             {-30.0F, terrain.heightAt(-30.0F, rampZ) + 5.0F, rampZ}, {0.5F, 0.5F, 0.5F}, 1.0F});
-        btRigidBody* const rampCylinder = world.spawnBody({engine::PhysicsBodyDesc::Shape::Cylinder,
+        const JPH::BodyID rampCylinder = world.spawnBody({engine::PhysicsBodyDesc::Shape::Cylinder,
             {-42.0F, terrain.heightAt(-42.0F, rampZ) + 5.0F, rampZ}, {0.5F, 1.0F, 0.0F}, 1.0F});
         for (int i = 0; i < 300; ++i) {
             world.step(1.0F / 120.0F); // 2.5 s: gentle 5 m drops settle upright
@@ -1008,23 +1010,23 @@ bool testPhysics()
             engine::Log::info(
                 "testPhysics: shape {}: collider half-height {:.3f} (claimed {:.3f}), radius {:.3f} (claimed {:.3f}), bottom-ground {:+.3f}",
                 claim.name, colliderHalfHeight, claim.vertical, colliderRadius, claim.radial, bottomToGround);
-            shapeOk = shapeOk && top.clamped && top.body != nullptr && side.clamped && side.body != nullptr
+            shapeOk = shapeOk && top.clamped && !top.body.IsInvalid() && side.clamped && !side.body.IsInvalid()
                 && glm::abs(colliderHalfHeight - claim.vertical) < 0.02F
                 && glm::abs(colliderRadius - claim.radial) < 0.02F
                 && glm::abs(bottomToGround) < 0.05F;
         }
 
         // QUATERNION ROUND-TRIP: the snapshot rotation must BE the live
-        // body's rotation. btQuaternion's ctor/accessors are (x, y, z, w)
+        // body's rotation. Jolt quaternion's ctor/accessors are (x, y, z, w)
         // while glm::quat's four-scalar ctor is (w, x, y, z) — one slip
         // scrambles it into an unrelated orientation that flat drops cannot
         // expose (identity scrambles into a 180-degree Z turn and every prop
         // shape is symmetric under it; on a slope the visual is garbage).
-        const auto rotationMatches = [](const glm::quat& snapshotRotation, const btRigidBody* body) {
-            const btQuaternion live = body->getOrientation();
-            return glm::abs(glm::dot(snapshotRotation, glm::quat{live.w(), live.x(), live.y(), live.z()})) > 0.999F;
+        const auto rotationMatches = [&world](const glm::quat& snapshotRotation, const JPH::BodyID body) {
+            const JPH::Quat live = world.world()->GetBodyInterface().GetRotation(body);
+            return glm::abs(glm::dot(snapshotRotation, glm::quat{live.GetW(), live.GetX(), live.GetY(), live.GetZ()})) > 0.999F;
         };
-        const std::array<const btRigidBody*, 5> fidelityBodies
+        const std::array<JPH::BodyID, 5> fidelityBodies
             = {flatBox, flatSphere, flatCylinder, rampBox, rampCylinder};
         for (size_t i = 0; i < fidelityBodies.size(); ++i) {
             if (!rotationMatches(settled[4 + i].rotation, fidelityBodies[i])) {
@@ -1085,7 +1087,7 @@ bool testPhysics()
     engine::Log::info("testPhysics: simulation finished, destroying world...");
 
     // HILLS REGRESSION: the collider surface must sit ON the rendered mesh.
-    // The mesh and the Bullet heightfield used to cut each quad along
+    // The mesh and the physics heightfield used to cut each quad along
     // DIFFERENT diagonals — numerically invisible on the flat plain (both
     // cuts degenerate to the same plane) and on the axis-aligned ramp, but on
     // hills props rested on planes slightly BELOW the rendered surface.
@@ -1097,7 +1099,7 @@ bool testPhysics()
         // SURFACE CONTRACT, probed directly (no dynamic bodies in the world
         // yet, so every sweep can only hit the heightfield): sweep a tiny
         // sphere straight down on a 23x23 grid over the hills and compare the
-        // live Bullet heightfield's surface with the rendered mesh's surface
+        // live physics heightfield's surface with the rendered mesh's surface
         // (meshSurfaceHeight replicates the mesh's b-c quad diagonal). Asserts
         // the agreement in BOTH directions — a collider below the mesh sinks
         // props into the ground, a collider above it makes them hover.
@@ -1301,7 +1303,7 @@ bool testPlayer()
         engine::PhysicsWorld boxWorld;
         boxWorld.addStaticTerrain(terrain);
         const float ground = terrain.heightAt(0.0F, 0.0F);
-        btRigidBody* box = boxWorld.spawnBody({engine::PhysicsBodyDesc::Shape::Box,
+        JPH::BodyID box = boxWorld.spawnBody({engine::PhysicsBodyDesc::Shape::Box,
             {0.0F, ground + 0.5F, 0.0F}, {1.0F, 0.5F, 1.0F}, mass});
         engine::PlayerController boxPlayer(boxWorld, {0.0F, ground + 3.0F, 0.0F}, fit);
         engine::Input boxInput;
@@ -1310,11 +1312,11 @@ bool testPlayer()
                 boxPlayer.update(boxInput, 1.0F / 120.0F, forward, right);
                 boxWorld.step(1.0F / 120.0F);
                 if (checkEveryStep) {
-                    const float top = box->getWorldTransform().getOrigin().y() + 0.5F;
+                    const float top = boxWorld.world()->GetBodyInterface().GetPosition(box).GetY() + 0.5F;
                     ok = ok && boxPlayer.position().y - boxPlayer.halfHeight() >= top - 0.05F;
                 }
             }
-            const float top = box->getWorldTransform().getOrigin().y() + 0.5F;
+            const float top = boxWorld.world()->GetBodyInterface().GetPosition(box).GetY() + 0.5F;
             const float gap = boxPlayer.position().y - boxPlayer.halfHeight() - top;
             engine::Log::info("testPlayer: box mass {:.1f}, feet gap {:+.3f}", mass, gap);
             ok = ok && glm::abs(gap) < 0.05F;
@@ -1334,7 +1336,7 @@ bool testPlayer()
         ok = ok && boxPlayer.position().y > beforeJump + 0.2F;
         settle(true);
         glm::vec3 buried = boxPlayer.position();
-        buried.y = box->getWorldTransform().getOrigin().y() + boxPlayer.halfHeight();
+        buried.y = boxWorld.world()->GetBodyInterface().GetPosition(box).GetY() + boxPlayer.halfHeight();
         boxPlayer.teleport(buried);
         settle(false);
     }
@@ -1344,7 +1346,7 @@ bool testPlayer()
         engine::PhysicsWorld overheadWorld;
         overheadWorld.addStaticTerrain(terrain);
         const float ground = terrain.heightAt(0.0F, 0.0F);
-        btRigidBody* platform = overheadWorld.spawnBody({engine::PhysicsBodyDesc::Shape::Box,
+        JPH::BodyID platform = overheadWorld.spawnBody({engine::PhysicsBodyDesc::Shape::Box,
             {0.0F, ground + 4.5F, 0.0F}, {2.0F, 0.5F, 2.0F}, 0.0F});
         engine::PlayerController falling(overheadWorld, {0.0F, ground + 1.5F, 0.0F}, fit);
         engine::Input fallingInput;
@@ -1355,7 +1357,7 @@ bool testPlayer()
             maxFeet = glm::max(maxFeet, falling.position().y - falling.halfHeight());
         }
         const float gap = falling.position().y - falling.halfHeight() - ground;
-        ok = ok && platform != nullptr && maxFeet <= ground + 1.55F && glm::abs(gap) < 0.05F;
+        ok = ok && !platform.IsInvalid() && maxFeet <= ground + 1.55F && glm::abs(gap) < 0.05F;
         engine::Log::info("testPlayer: below overhead platform, max feet {:.3f}, ground gap {:.3f}",
             maxFeet - ground, gap);
     }
@@ -1534,6 +1536,85 @@ bool testRagdoll()
     physics.spawnBody({engine::PhysicsBodyDesc::Shape::Box, {0.0F, 0.5F, 0.0F}, {1.5F, 0.5F, 1.5F}, 0.0F});
     physics.spawnBody({engine::PhysicsBodyDesc::Shape::Cylinder, {0.0F, 0.5F, 0.0F}, {0.75F, 0.5F, 0.0F}, 0.0F});
 
+    // Collision filters must distinguish dolls while excluding linked parts.
+    // Read the live bodies after constructor-local settings have been destroyed.
+    {
+        engine::PhysicsWorld filterWorld;
+        engine::Animator firstAnimator{*dragon};
+        engine::Animator secondAnimator{*dragon};
+        engine::Animator isolatedAnimator{*dragon};
+        for (engine::Animator* animator : {&firstAnimator, &secondAnimator, &isolatedAnimator}) {
+            animator->play(0);
+            animator->update(1.0F / 60.0F);
+        }
+        engine::Ragdoll first(filterWorld, firstAnimator, modelToWorld, true);
+        engine::Ragdoll second(filterWorld, secondAnimator, modelToWorld, true);
+        engine::Ragdoll isolated(filterWorld, isolatedAnimator, modelToWorld, false);
+        if (!first.valid() || !second.valid() || !isolated.valid()) {
+            engine::Log::error("testRagdoll: collision filter fixtures failed to build");
+            return false;
+        }
+        struct GroupParts {
+            JPH::CollisionGroup::GroupID id;
+            std::array<JPH::CollisionGroup, 15> parts;
+            std::array<bool, 15> seen{};
+        };
+        std::vector<GroupParts> groups;
+        JPH::BodyIDVector bodies;
+        filterWorld.world()->GetBodies(bodies);
+        for (const JPH::BodyID body : bodies) {
+            JPH::BodyLockRead lock(filterWorld.world()->GetBodyLockInterface(), body);
+            if (!lock.Succeeded()) {
+                return false;
+            }
+            const JPH::CollisionGroup& group = lock.GetBody().GetCollisionGroup();
+            const auto subgroup = group.GetSubGroupID();
+            if (group.GetGroupID() == JPH::CollisionGroup::cInvalidGroup || subgroup >= 15) {
+                engine::Log::error("testRagdoll: invalid live collision group or subgroup");
+                return false;
+            }
+            auto found = std::find_if(groups.begin(), groups.end(), [&group](const GroupParts& entry) {
+                return entry.id == group.GetGroupID();
+            });
+            if (found == groups.end()) {
+                groups.push_back(GroupParts{group.GetGroupID(), {}, {}});
+                found = groups.end() - 1;
+            }
+            if (found->seen[subgroup]) {
+                engine::Log::error("testRagdoll: duplicate subgroup in one doll");
+                return false;
+            }
+            found->parts[subgroup] = group;
+            found->seen[subgroup] = true;
+        }
+        bool filtersOk = groups.size() == 3 && bodies.size() == 45;
+        size_t selfCollidingGroups = 0;
+        for (const GroupParts& group : groups) {
+            filtersOk = filtersOk && std::all_of(group.seen.begin(), group.seen.end(), [](bool seen) { return seen; });
+            filtersOk = filtersOk && !group.parts[0].CanCollide(group.parts[1]);
+            if (group.parts[11].CanCollide(group.parts[14])) {
+                ++selfCollidingGroups;
+            } else {
+                for (size_t a = 0; a < 15; ++a) {
+                    for (size_t b = a + 1; b < 15; ++b) {
+                        filtersOk = filtersOk && !group.parts[a].CanCollide(group.parts[b]);
+                    }
+                }
+            }
+        }
+        for (size_t a = 0; a < groups.size(); ++a) {
+            for (size_t b = a + 1; b < groups.size(); ++b) {
+                for (size_t part = 0; part < 15; ++part) {
+                    filtersOk = filtersOk && groups[a].parts[part].CanCollide(groups[b].parts[part]);
+                }
+            }
+        }
+        if (!filtersOk || selfCollidingGroups != 2) {
+            engine::Log::error("testRagdoll: live collision filter isolation failed");
+            return false;
+        }
+    }
+
     bool ok = true;
     for (const bool selfCollide : {false, true}) {
         // Fresh animator per phase so the previous phase's override pose does
@@ -1610,7 +1691,7 @@ bool testRagdoll()
         // A 2 m dynamic box spawned 15 m up: it reaches the settled pile at
         // ~15 m/s (0.26 m per step) — without CCD on spawned props it
         // tunnels through the thin limb capsules instead of landing on it.
-        btRigidBody* fastBox = physics.spawnBody(
+        JPH::BodyID fastBox = physics.spawnBody(
             {engine::PhysicsBodyDesc::Shape::Box, {0.0F, 15.0F, 0.0F}, {1.0F, 1.0F, 1.0F}, 1.0F});
 
         const float hipsStart = ragdoll.hipsPosition().y;
@@ -1624,7 +1705,7 @@ bool testRagdoll()
             finite = finite && std::isfinite(hips.x) && std::isfinite(hips.y) && std::isfinite(hips.z);
         }
         const float hipsEnd = ragdoll.hipsPosition().y;
-        const float boxEndY = fastBox->getWorldTransform().getOrigin().y();
+        const float boxEndY = physics.world()->GetBodyInterface().GetPosition(fastBox).GetY();
 
         engine::Log::info("testRagdoll: self={} hips {:.2f} -> {:.2f}, boxEndY {:.2f}, "
             "jointStretch end={:.4f} worst={:.4f}, maxSpeed={:.2f}, finite={}",
@@ -2025,7 +2106,7 @@ bool continueRendererTest(engine::Window& window, engine::Renderer& renderer,
             {seedCenter.x, platformTop - 0.5F, seedCenter.z}, {1.5F, 0.5F, 1.5F}, 0.0F});
         physics.spawnBody({engine::PhysicsBodyDesc::Shape::Cylinder,
             {seedCenter.x + 2.4F, platformTop - 0.5F, seedCenter.z}, {0.5F, 0.5F, 0.0F}, 0.0F});
-        btRigidBody* fastBox = physics.spawnBody(
+        JPH::BodyID fastBox = physics.spawnBody(
             {engine::PhysicsBodyDesc::Shape::Box, {seedCenter.x + 1.8F, seedLowest + 15.0F, seedCenter.z},
                 {1.0F, 1.0F, 1.0F}, 1.0F}); // offset: lands beside the corpse so it stays visible
 
@@ -2050,7 +2131,7 @@ bool continueRendererTest(engine::Window& window, engine::Renderer& renderer,
         }
         engine::Log::info("continueRendererTest: capsule clearance vs platform top: on-platform "
             "{:+.3f} m, any part {:+.3f} m; fast box rests at y {:.2f} (top {:.2f})",
-            clearanceOnPlatform, clearanceAny, fastBox->getWorldTransform().getOrigin().y(), platformTop);
+            clearanceOnPlatform, clearanceAny, physics.world()->GetBodyInterface().GetPosition(fastBox).GetY(), platformTop);
 
         // Static spawned bodies are intentionally excluded from snapshots()
         // ("static geometry is drawn by dedicated renderers"), and these test

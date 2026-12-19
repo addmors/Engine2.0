@@ -37,6 +37,7 @@ target_compile_definitions(engine PUBLIC
 )
 
 target_link_libraries(engine PUBLIC
+    candy_cpu
     imgui
     glfw
     spdlog::spdlog
@@ -48,13 +49,7 @@ target_link_libraries(engine PUBLIC
 # assimp headers are not exposed in engine's public interface -> PRIVATE.
 target_link_libraries(engine PRIVATE assimp::assimp yaml-cpp::yaml-cpp)
 
-# bullet 3.25's old-style CMake doesn't export include dirs through its targets.
-target_include_directories(engine PUBLIC ${bullet3_SOURCE_DIR}/src)
-target_link_libraries(engine PUBLIC
-    BulletDynamics
-    BulletCollision
-    LinearMath
-)
+target_link_libraries(engine PUBLIC Jolt)
 
 # --- GLEW (temporary vendored static lib from Engine1.0) --------------------------
 # TODO: replace with glad2 (FetchContent) once the GitHub credential manager

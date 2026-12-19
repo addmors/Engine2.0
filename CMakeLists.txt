@@ -9,6 +9,12 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+# CPU requirements belong to our targets, independently of dependency defaults.
+add_library(candy_cpu INTERFACE)
+if(MSVC AND CMAKE_GENERATOR_PLATFORM STREQUAL "x64")
+    target_compile_options(candy_cpu INTERFACE /arch:AVX2)
+endif()
+
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 include(CompilerWarnings)
 include(Dependencies)

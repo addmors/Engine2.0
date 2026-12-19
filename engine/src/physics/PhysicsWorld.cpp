@@ -1,306 +1,269 @@
 #include "engine/physics/PhysicsWorld.hpp"
 
-#include <algorithm>
+#include <Jolt/RegisterTypes.h>
+#include <Jolt/Core/Factory.h>
+#include <Jolt/Core/JobSystemThreadPool.h>
+#include <Jolt/Core/TempAllocator.h>
+#include <Jolt/Physics/Body/BodyCreationSettings.h>
+#include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
+#include <Jolt/Physics/Collision/CollideShape.h>
+#include <Jolt/Physics/Collision/ShapeCast.h>
+#include <Jolt/Physics/Collision/Shape/BoxShape.h>
+#include <Jolt/Physics/Collision/Shape/CylinderShape.h>
+#include <Jolt/Physics/Collision/Shape/HeightFieldShape.h>
+#include <Jolt/Physics/Collision/Shape/SphereShape.h>
 
-#include <BulletCollision/CollisionShapes/btBoxShape.h>
-#include <BulletCollision/CollisionShapes/btCylinderShape.h>
-#include <BulletCollision/CollisionShapes/btHeightfieldTerrainShape.h>
-#include <BulletCollision/CollisionShapes/btSphereShape.h>
-#include <glm/gtc/type_ptr.hpp>
+#include <algorithm>
+#include <cmath>
+#include <optional>
+#include <stdexcept>
+#include <thread>
 
 #include "engine/core/Log.hpp"
+#include "engine/physics/PlayerController.hpp"
 #include "engine/scene/Terrain.hpp"
 
+namespace engine {
 namespace {
 
-// Convex-cast filter for the IK hand sensor: static geometry and dynamic
-// props block the reach; kinematic objects are transparent. Inverted
-// GroundSnapCallback (PlayerController.cpp), which wants ONLY static/
-// kinematic for grounding. Skipping kinematics keeps the player's own
-// capsule ghost from blocking its character's hand; ragdoll parts are
-// dynamic and out of scope (IK is skipped while a ragdoll is active).
-class HandSweepCallback final : public btCollisionWorld::ClosestConvexResultCallback {
-public:
-    HandSweepCallback(const btVector3& from, const btVector3& to)
-        : btCollisionWorld::ClosestConvexResultCallback(from, to)
+// Registration is process-wide; simultaneous worlds share its lifetime.
+struct Runtime {
+    Runtime()
     {
+        JPH::RegisterDefaultAllocator();
+        JPH::Factory::sInstance = new JPH::Factory;
+        JPH::RegisterTypes();
     }
-
-    btScalar addSingleResult(btCollisionWorld::LocalConvexResult& convexResult,
-        bool normalInWorldSpace) override
+    ~Runtime()
     {
-        if (convexResult.m_hitCollisionObject->isKinematicObject()) {
-            return 0.0F; // keep searching
+        JPH::UnregisterTypes();
+        delete JPH::Factory::sInstance;
+        JPH::Factory::sInstance = nullptr;
+    }
+};
+std::shared_ptr<Runtime> acquireRuntime()
+{
+    static auto runtime = std::make_shared<Runtime>();
+    return runtime;
+}
+
+class BroadPhaseLayers final : public JPH::BroadPhaseLayerInterface {
+public:
+    JPH::uint GetNumBroadPhaseLayers() const override { return 2; }
+    JPH::BroadPhaseLayer GetBroadPhaseLayer(JPH::ObjectLayer layer) const override
+    {
+        return JPH::BroadPhaseLayer(layer == PhysicsLayers::NonMoving ? 0 : 1);
+    }
+#if defined(JPH_EXTERNAL_PROFILE) || defined(JPH_PROFILE_ENABLED)
+    const char* GetBroadPhaseLayerName(JPH::BroadPhaseLayer layer) const override
+    {
+        return layer.GetValue() == 0 ? "Static" : "Moving";
+    }
+#endif
+};
+class ObjectPairs final : public JPH::ObjectLayerPairFilter {
+public:
+    bool ShouldCollide(JPH::ObjectLayer a, JPH::ObjectLayer b) const override
+    {
+        if (a == PhysicsLayers::NonMoving && b == PhysicsLayers::NonMoving) return false;
+        if ((a == PhysicsLayers::Character && b == PhysicsLayers::Ragdoll)
+            || (b == PhysicsLayers::Character && a == PhysicsLayers::Ragdoll)) return false;
+        return true;
+    }
+};
+class ObjectBroadPhase final : public JPH::ObjectVsBroadPhaseLayerFilter {
+public:
+    bool ShouldCollide(JPH::ObjectLayer layer, JPH::BroadPhaseLayer broad) const override
+    {
+        return layer != PhysicsLayers::NonMoving || broad.GetValue() == 1;
+    }
+};
+class HandBodies final : public JPH::BodyFilter {
+public:
+    bool ShouldCollideLocked(const JPH::Body& body) const override
+    {
+        return !body.IsKinematic() && !body.IsSensor();
+    }
+};
+}
+
+struct PhysicsWorld::Impl {
+    // Runtime and filters must outlive every Jolt object referencing them.
+    std::shared_ptr<Runtime> runtime = acquireRuntime();
+    BroadPhaseLayers broadLayers;
+    ObjectPairs objectPairs;
+    ObjectBroadPhase objectBroad;
+    JPH::TempAllocatorImpl allocator{16 * 1024 * 1024};
+    JPH::JobSystemThreadPool jobs{JPH::cMaxPhysicsJobs, JPH::cMaxPhysicsBarriers,
+        static_cast<int>(std::clamp(std::thread::hardware_concurrency(), 2U, 5U) - 1U)};
+    JPH::PhysicsSystem system;
+    std::vector<JPH::BodyID> bodies;
+    std::vector<PlayerController*> characters;
+    std::optional<Terrain> terrain;
+    double remainder = 0.0;
+
+    Impl()
+    {
+        system.Init(65536, 0, 65536, 16384, broadLayers, objectBroad, objectPairs);
+        system.SetGravity(JPH::Vec3(0.0F, -9.81F, 0.0F));
+    }
+    ~Impl()
+    {
+        auto& interface = system.GetBodyInterface();
+        for (JPH::BodyID id : bodies) {
+            interface.RemoveBody(id);
+            interface.DestroyBody(id);
         }
-        return ClosestConvexResultCallback::addSingleResult(convexResult, normalInWorldSpace);
     }
 };
 
-// Overlap probe for the already-inside case: a sweep that STARTS inside a
-// convex shape reports nothing, so a prop that slid over the hand (or a
-// target that ended up past a face between two frames) would let the reach
-// sink into the collider. This only answers "is anything solid overlapping
-// the probe sphere".
-class HandContactCallback final : public btCollisionWorld::ContactResultCallback {
-public:
-    btScalar addSingleResult(btManifoldPoint&, const btCollisionObjectWrapper*, int, int,
-        const btCollisionObjectWrapper* object1Wrap, int, int) override
-    {
-        if (!object1Wrap->getCollisionObject()->isKinematicObject()) {
-            hit = true;
-        }
-        return 0.0F;
-    }
-
-    bool hit = false;
-};
-
-} // namespace
-
-namespace engine {
-
-PhysicsWorld::PhysicsWorld()
-    : m_collisionConfig()
-    , m_dispatcher(&m_collisionConfig)
-    , m_broadphase()
-    , m_solver()
-    , m_world(std::make_unique<btDiscreteDynamicsWorld>(&m_dispatcher, &m_broadphase, &m_solver, &m_collisionConfig))
+PhysicsWorld::PhysicsWorld() : m_impl(std::make_unique<Impl>())
 {
-    m_world->setGravity(btVector3(0.0F, -9.81F, 0.0F));
-    // Required for every btPairCachingGhostObject (the kinematic character):
-    // the pair cache only notifies ghosts about overlaps through this
-    // callback. Without it the ghost's overlapping list stays empty and
-    // btKinematicCharacterController's sweeps never hit anything (infinite
-    // fall). Same call as in Bullet's CharacterDemo.
-    m_broadphase.getOverlappingPairCache()->setInternalGhostPairCallback(&m_ghostPairCallback);
-    Log::info("physics world initialized (Bullet 3.25)");
+    Log::info("physics world initialized (Jolt 5.3.0)");
 }
-
-PhysicsWorld::~PhysicsWorld()
-{
-    // Explicit teardown in the order Bullet requires:
-    // world first, then bodies, then their motion states/shapes/data.
-    m_world.reset();
-    m_bodies.clear();
-    m_motionStates.clear();
-    m_shapes.clear();
-    m_heightfieldBuffers.clear();
-}
-
-void PhysicsWorld::setGravity(glm::vec3 gravity)
-{
-    m_world->setGravity(btVector3(gravity.x, gravity.y, gravity.z));
-}
+PhysicsWorld::~PhysicsWorld() = default;
+JPH::PhysicsSystem* PhysicsWorld::world() { return &m_impl->system; }
+JPH::TempAllocator& PhysicsWorld::tempAllocator() { return m_impl->allocator; }
+size_t PhysicsWorld::bodyCount() const { return m_impl->bodies.size(); }
+void PhysicsWorld::setGravity(glm::vec3 gravity) { m_impl->system.SetGravity(toPhysics(gravity)); }
 
 void PhysicsWorld::addStaticTerrain(const Terrain& terrain)
 {
     if (terrain.heights().empty() || terrain.resolution() < 2) {
-        Log::error("addStaticTerrain: terrain has no height data ({}x{}), skipping collider",
-            terrain.resolution(), terrain.resolution());
+        Log::error("addStaticTerrain: terrain has no height data, skipping collider");
         return;
     }
-
-    // Owned copy for the IK sensor's analytic heightfield clamp — the exact
-    // height query a sweep over the heightfield cannot reliably offer (see
-    // clampSphereTarget). Copied, not referenced: callers may pass a local.
-    m_terrain.emplace(terrain);
-
-    const size_t resolution = terrain.resolution();
+    const auto resolution = static_cast<JPH::uint32>(terrain.resolution());
+    const auto sampleCount = std::max(4U, (resolution + 1U) & ~1U);
+    const float half = terrain.worldSize() * 0.5F;
     const float spacing = terrain.worldSize() / static_cast<float>(resolution - 1);
-
-    // Bullet requires a mutable raw pointer -> keep our own copy alive.
-    m_heightfieldBuffers.emplace_back(terrain.heights().begin(), terrain.heights().end());
-    std::vector<float>& heights = m_heightfieldBuffers.back();
-
-    auto shape = std::make_unique<btHeightfieldTerrainShape>(
-        static_cast<int>(resolution), static_cast<int>(resolution), heights.data(),
-        1.0F, terrain.minHeight(), terrain.maxHeight(),
-        1 /* up axis Y */, PHY_FLOAT, false);
-    shape->setLocalScaling(btVector3(spacing, 1.0F, spacing));
-
-    // Diagnostic: verify the collider occupies the expected world volume.
-    {
-        btVector3 aabbMin(0, 0, 0);
-        btVector3 aabbMax(0, 0, 0);
-        shape->getAabb(btTransform::getIdentity(), aabbMin, aabbMax);
-        Log::info("heightfield aabb: [{:.1f} .. {:.1f}] x [{:.1f} .. {:.1f}] x [{:.1f} .. {:.1f}]",
-            aabbMin.x(), aabbMax.x(), aabbMin.y(), aabbMax.y(), aabbMin.z(), aabbMax.z());
+    // Jolt's main diagonal becomes the mesh's anti-diagonal after a quarter
+    // turn. Rotate the samples inversely so world-space heights stay fixed.
+    std::vector<float> heights(static_cast<size_t>(sampleCount) * sampleCount,
+        JPH::HeightFieldShapeConstants::cNoCollisionValue);
+    const auto source = terrain.heights();
+    for (JPH::uint32 z = 0; z < resolution; ++z)
+        for (JPH::uint32 x = 0; x < resolution; ++x)
+            heights[static_cast<size_t>(z) * sampleCount + x]
+                = source[static_cast<size_t>(resolution - 1 - x) * resolution + z];
+    JPH::HeightFieldShapeSettings settings(heights.data(),
+        JPH::Vec3(-half, 0.0F, -half), JPH::Vec3(spacing, 1.0F, spacing), sampleCount);
+    const auto shape = settings.Create();
+    if (shape.HasError()) throw std::runtime_error(shape.GetError().c_str());
+    JPH::BodyCreationSettings bodySettings(shape.Get(), JPH::RVec3::sZero(),
+        JPH::Quat::sRotation(JPH::Vec3::sAxisY(), 0.5F * JPH::JPH_PI),
+        JPH::EMotionType::Static, PhysicsLayers::NonMoving);
+    bodySettings.mFriction = 1.0F;
+    if (m_impl->bodies.size() == m_impl->bodies.capacity()) {
+        m_impl->bodies.reserve(std::max(size_t{1}, m_impl->bodies.capacity() * 2));
     }
-
-    btTransform groundTransform;
-    groundTransform.setIdentity();
-    groundTransform.setOrigin(btVector3(0.0F, (terrain.minHeight() + terrain.maxHeight()) / 2.0F, 0.0F));
-
-    auto motionState = std::make_unique<btDefaultMotionState>(groundTransform);
-    btRigidBody::btRigidBodyConstructionInfo info(0.0F, motionState.get(), shape.get(), btVector3(0, 0, 0));
-    auto body = std::make_unique<btRigidBody>(info);
-    body->setFriction(1.0F);
-
-    m_world->addRigidBody(body.get());
-
-    m_shapes.push_back(std::move(shape));
-    m_motionStates.push_back(std::move(motionState));
-    m_bodies.push_back(std::move(body));
-
+    const JPH::BodyID id = m_impl->system.GetBodyInterface().CreateAndAddBody(
+        bodySettings, JPH::EActivation::DontActivate);
+    if (id.IsInvalid()) throw std::runtime_error("Jolt terrain body capacity exhausted");
+    m_impl->bodies.push_back(id);
+    m_impl->terrain = terrain;
     Log::info("terrain collider added: {}x{} heightfield, spacing {:.2f}", resolution, resolution, spacing);
 }
 
-btRigidBody* PhysicsWorld::spawnBody(const PhysicsBodyDesc& desc)
+JPH::BodyID PhysicsWorld::spawnBody(const PhysicsBodyDesc& desc)
 {
-    std::unique_ptr<btCollisionShape> shape;
+    JPH::RefConst<JPH::Shape> shape;
     switch (desc.shape) {
     case PhysicsBodyDesc::Shape::Sphere:
-        shape = std::make_unique<btSphereShape>(desc.extents.x);
+        shape = new JPH::SphereShape(desc.extents.x);
         break;
     case PhysicsBodyDesc::Shape::Box:
-        shape = std::make_unique<btBoxShape>(btVector3(desc.extents.x, desc.extents.y, desc.extents.z));
+        shape = new JPH::BoxShape(toPhysics(desc.extents),
+            std::min(0.01F, 0.5F * std::min({desc.extents.x, desc.extents.y, desc.extents.z})));
         break;
     case PhysicsBodyDesc::Shape::Cylinder:
-        shape = std::make_unique<btCylinderShape>(btVector3(desc.extents.x, desc.extents.y, desc.extents.x));
-        // Bullet's default 4 cm margin on a 50 cm-radius cylinder rounds the
-        // cap rim into a fillet: the first contact after a drop lands on that
-        // rounded edge instead of the flat cap, so upright cylinders tip over
-        // from solver noise and contacts feel detached from the visual. 1 cm
-        // keeps the collision surface ~ on the mesh; setMargin() preserves the
-        // with-margin size, so the collider stays exactly {radius, halfHeight}.
-        static_cast<btCylinderShape*>(shape.get())->setMargin(0.01F);
+        shape = new JPH::CylinderShape(desc.extents.y, desc.extents.x,
+            std::min(0.01F, 0.5F * std::min(desc.extents.x, desc.extents.y)));
         break;
     }
-
-    btTransform start;
-    start.setIdentity();
-    start.setOrigin(btVector3(desc.position.x, desc.position.y, desc.position.z));
-
-    auto motionState = std::make_unique<btDefaultMotionState>(start);
-    btVector3 localInertia(0.0F, 0.0F, 0.0F);
-    if (desc.mass > 0.0F) {
-        shape->calculateLocalInertia(desc.mass, localInertia);
+    const bool dynamic = desc.mass > 0.0F;
+    JPH::BodyCreationSettings settings(shape, toPhysics(desc.position), JPH::Quat::sIdentity(),
+        dynamic ? JPH::EMotionType::Dynamic : JPH::EMotionType::Static,
+        dynamic ? PhysicsLayers::Moving : PhysicsLayers::NonMoving);
+    settings.mUserData = static_cast<JPH::uint64>(desc.shape);
+    settings.mLinearVelocity = toPhysics(desc.initialVelocity);
+    if (dynamic) {
+        settings.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
+        settings.mMassPropertiesOverride.mMass = desc.mass;
+        settings.mMotionQuality = JPH::EMotionQuality::LinearCast;
     }
-
-    btRigidBody::btRigidBodyConstructionInfo info(desc.mass, motionState.get(), shape.get(), localInertia);
-    auto body = std::make_unique<btRigidBody>(info);
-    body->setLinearVelocity(btVector3(desc.initialVelocity.x, desc.initialVelocity.y, desc.initialVelocity.z));
-    body->setUserIndex(static_cast<int>(desc.shape)); // shape kind for snapshot grouping
-
-    // Contact feel per shape. Round bodies (sphere/cylinder) "flexed" forever:
-    // restitution 0.3 kept micro-bouncing them off the bumpy heightfield, and
-    // Bullet has no rolling friction, so a spinning ball or a tipped cylinder
-    // rolled on indefinitely. Rough them up instead: friction 1.0 (the terrain
-    // collider also uses 1.0 and Bullet combines friction multiplicatively, so
-    // contacts run at full grip), almost no bounce, and angular damping as
-    // the rolling resistance Bullet itself lacks.
-    switch (desc.shape) {
-    case PhysicsBodyDesc::Shape::Sphere:
-    case PhysicsBodyDesc::Shape::Cylinder:
-        body->setFriction(1.0F);
-        body->setRestitution(0.05F);
-        body->setDamping(0.0F, 0.5F); // (linear, angular) angular = rolling resistance
-        break;
-    case PhysicsBodyDesc::Shape::Box:
-        body->setFriction(0.7F);
-        body->setRestitution(0.3F);
-        break;
+    settings.mLinearDamping = 0.0F;
+    settings.mAngularDamping = desc.shape == PhysicsBodyDesc::Shape::Box ? 0.0F : 0.5F;
+    settings.mFriction = desc.shape == PhysicsBodyDesc::Shape::Box ? 0.7F : 1.0F;
+    settings.mRestitution = desc.shape == PhysicsBodyDesc::Shape::Box ? 0.3F : 0.05F;
+    if (m_impl->bodies.size() == m_impl->bodies.capacity()) {
+        m_impl->bodies.reserve(std::max(size_t{1}, m_impl->bodies.capacity() * 2));
     }
-
-    // CCD for the props too: they spawn high (up to 15 m) and hit ~15-17 m/s
-    // — 0.26-0.29 m per step, which tunnels straight through the ragdoll's
-    // thin limb capsules (4-11 cm radius). The corpse bodies carry CCD
-    // themselves; without it here the props sail inside the corpse instead
-    // of landing on it (and through each other when stacked).
-    const float minHalfExtent = desc.shape == PhysicsBodyDesc::Shape::Sphere
-        ? desc.extents.x
-        : desc.shape == PhysicsBodyDesc::Shape::Cylinder
-        // Cylinder extents are {radius, halfHeight, unused} (the shape is
-        // built as {x, y, x}): min() must skip the unused axis, else the swept
-        // radius is 0, CCD stays off and fast cylinders tunnel into props.
-        ? glm::min(desc.extents.x, desc.extents.y)
-        : glm::min(desc.extents.x, glm::min(desc.extents.y, desc.extents.z));
-    body->setCcdMotionThreshold(btScalar(0.2F)); // engage past ~12 m/s at 60 Hz
-    body->setCcdSweptSphereRadius(btScalar(0.5F * minHalfExtent));
-
-    btRigidBody* raw = body.get();
-    m_world->addRigidBody(raw);
-
-    m_shapes.push_back(std::move(shape));
-    m_motionStates.push_back(std::move(motionState));
-    m_bodies.push_back(std::move(body));
-    return raw;
+    const JPH::BodyID id = m_impl->system.GetBodyInterface().CreateAndAddBody(settings,
+        dynamic ? JPH::EActivation::Activate : JPH::EActivation::DontActivate);
+    if (id.IsInvalid()) throw std::runtime_error("Jolt prop body capacity exhausted");
+    m_impl->bodies.push_back(id);
+    return id;
 }
 
-bool PhysicsWorld::destroyBody(btRigidBody* body)
+bool PhysicsWorld::destroyBody(JPH::BodyID body)
 {
-    if (body == nullptr) {
-        return false;
-    }
-    const auto it = std::find_if(m_bodies.begin(), m_bodies.end(),
-        [body](const std::unique_ptr<btRigidBody>& owned) { return owned.get() == body; });
-    if (it == m_bodies.end()) {
-        return false; // not ours (ragdoll parts attach themselves)
-    }
-
-    m_world->removeRigidBody(body);
-    // Resolve the companions BEFORE the body dies: after removal from the
-    // dynamics world the body is still alive but we are about to free it.
-    const auto eraseOwned = [](auto& vec, auto* ptr) {
-        const auto found = std::find_if(vec.begin(), vec.end(),
-            [ptr](const auto& owned) { return owned.get() == ptr; });
-        if (found != vec.end()) {
-            vec.erase(found);
-        }
-    };
-    eraseOwned(m_shapes, body->getCollisionShape());
-    eraseOwned(m_motionStates, body->getMotionState());
-    m_bodies.erase(it); // destroys the body itself, last
+    const auto it = std::find(m_impl->bodies.begin(), m_impl->bodies.end(), body);
+    if (body.IsInvalid() || it == m_impl->bodies.end()) return false;
+    auto& interface = m_impl->system.GetBodyInterface();
+    interface.RemoveBody(body);
+    interface.DestroyBody(body);
+    m_impl->bodies.erase(it);
     return true;
 }
-
+void PhysicsWorld::registerCharacter(PlayerController* character)
+{
+    if (std::find(m_impl->characters.begin(), m_impl->characters.end(), character) == m_impl->characters.end())
+        m_impl->characters.push_back(character);
+}
+void PhysicsWorld::unregisterCharacter(PlayerController* character)
+{
+    std::erase(m_impl->characters, character);
+}
 void PhysicsWorld::step(float deltaSeconds)
 {
-    constexpr int maxSubSteps = 5;
-    m_world->stepSimulation(btScalar(deltaSeconds), maxSubSteps, btScalar(fixedStepTime()));
+    if (!std::isfinite(deltaSeconds) || deltaSeconds <= 0.0F) return;
+    constexpr double fixed = static_cast<double>(fixedStepTime());
+    m_impl->remainder += deltaSeconds;
+    const double requested = std::floor(m_impl->remainder / fixed);
+    m_impl->remainder -= requested * fixed;
+    const int steps = static_cast<int>(std::min(requested, 5.0));
+    for (int i = 0; i < steps; ++i) {
+        for (PlayerController* character : m_impl->characters) character->step(fixedStepTime());
+        const auto error = m_impl->system.Update(fixedStepTime(), 1, &m_impl->allocator, &m_impl->jobs);
+        if (error != JPH::EPhysicsUpdateError::None)
+            throw std::runtime_error("Jolt physics update capacity exhausted");
+    }
 }
 
 std::vector<PhysicsWorld::BodySnapshot> PhysicsWorld::snapshots() const
 {
     std::vector<BodySnapshot> out;
-    out.reserve(m_bodies.size());
-
-    for (const auto& body : m_bodies) {
-        if (body->getMass() <= 0.0F) {
-            continue; // static geometry is drawn by dedicated renderers
-        }
-        btTransform transform;
-        body->getMotionState()->getWorldTransform(transform);
-
+    const auto& system = m_impl->system;
+    for (JPH::BodyID id : m_impl->bodies) {
+        JPH::BodyLockRead lock(system.GetBodyLockInterface(), id);
+        if (!lock.Succeeded() || !lock.GetBody().IsDynamic()) continue;
+        const auto& body = lock.GetBody();
         BodySnapshot snapshot;
-        snapshot.shape = static_cast<PhysicsBodyDesc::Shape>(body->getUserIndex());
-        const btVector3& origin = transform.getOrigin();
-        snapshot.position = {origin.x(), origin.y(), origin.z()};
-        const btQuaternion& rotation = transform.getRotation();
-        // btQuaternion's ctor/accessors are (x, y, z, w) but glm::quat's
-        // four-scalar ctor is (w, x, y, z) — feeding bt's components in bt's
-        // order scrambled every snapshot rotation. Invisible on flat ground
-        // (identity scrambles into a 180-degree Z turn and all three prop
-        // shapes are symmetric under it), but on a slope the rendered prop is
-        // arbitrarily tilted — the box/cylinder-on-a-hillside symptom.
-        snapshot.rotation = {rotation.w(), rotation.x(), rotation.y(), rotation.z()};
-
-        // Collider dimensions, read back from the live shape so the snapshot
-        // cannot lie about them. getHalfExtentsWithMargin() reconstructs the
-        // constructor's half-extents (Bullet embeds the collision margin
-        // inside them), so this is exactly what the collider occupies.
-        const btCollisionShape* collider = body->getCollisionShape();
+        snapshot.shape = static_cast<PhysicsBodyDesc::Shape>(body.GetUserData());
+        snapshot.position = physicsToGlm(body.GetPosition());
+        snapshot.rotation = physicsToGlm(body.GetRotation());
+        const JPH::Shape* shape = body.GetShape();
         switch (snapshot.shape) {
         case PhysicsBodyDesc::Shape::Sphere:
-            snapshot.extents = {
-                static_cast<const btSphereShape*>(collider)->getRadius(), 0.0F, 0.0F};
+            snapshot.extents = {static_cast<const JPH::SphereShape*>(shape)->GetRadius(), 0.0F, 0.0F};
             break;
         case PhysicsBodyDesc::Shape::Box:
+            snapshot.extents = physicsToGlm(static_cast<const JPH::BoxShape*>(shape)->GetHalfExtent());
+            break;
         case PhysicsBodyDesc::Shape::Cylinder: {
-            const btVector3 half = snapshot.shape == PhysicsBodyDesc::Shape::Box
-                ? static_cast<const btBoxShape*>(collider)->getHalfExtentsWithMargin()
-                : static_cast<const btCylinderShape*>(collider)->getHalfExtentsWithMargin();
-            snapshot.extents = {half.x(), half.y(), half.z()};
+            const auto* cylinder = static_cast<const JPH::CylinderShape*>(shape);
+            snapshot.extents = {cylinder->GetRadius(), cylinder->GetHalfHeight(), cylinder->GetRadius()};
             break;
         }
         }
@@ -313,81 +276,53 @@ PhysicsWorld::TargetClamp PhysicsWorld::clampSphereTarget(glm::vec3 from, glm::v
 {
     TargetClamp result;
     result.position = to;
-
-    // 1) Analytic terrain clamp: sample along the segment and stop at the
-    // first point that dips under the heightmap. The lift is radius- AND
-    // slope-aware — a sphere resting on the surface keeps its center at
-    // radius / n.y above the ground (n.y = cos of the slope), not at a fixed
-    // skin: a skin-only lift sinks the ball radius - skin into the terrain
-    // AND leaves the next frame's sweep starting from a penetrating center,
-    // where Bullet's heightfield cast reports nothing and the burial sticks.
-    // Exact against heightAt()/normalAt() — the sweep below stays only as a
-    // backstop (convex casts are unreliable over heightfield polygons).
-    if (m_terrain.has_value()) {
+    // Preserve the existing IK terrain sensor; the IK solver itself is unchanged.
+    if (m_impl->terrain.has_value()) {
         constexpr int samples = 24;
         constexpr float skin = 0.01F;
         for (int i = 1; i <= samples; ++i) {
             const float t = static_cast<float>(i) / static_cast<float>(samples);
             const glm::vec3 p = from + (to - from) * t;
-            const float ground = m_terrain->heightAt(p.x, p.z);
-            const glm::vec3 normal = m_terrain->normalAt(p.x, p.z);
+            const float ground = m_impl->terrain->heightAt(p.x, p.z);
+            const glm::vec3 normal = m_impl->terrain->normalAt(p.x, p.z);
             const float clearance = skin + radius / glm::max(normal.y, 0.25F);
             if (p.y < ground + clearance) {
-                result.position = glm::vec3{p.x, ground + clearance, p.z};
-                result.hitPoint = glm::vec3{p.x, ground, p.z};
+                result.position = {p.x, ground + clearance, p.z};
+                result.hitPoint = {p.x, ground, p.z};
                 result.hitNormal = normal;
                 result.clamped = true;
                 break;
             }
         }
     }
-
-    // 2) Props (heightfield included as a backstop): sweep the hand sphere
-    // from `from` toward the terrain-clamped target; the FIRST surface
-    // crossed wins, whatever moves under it right now (the sweep reads live
-    // body transforms, so moving props block automatically). Braced init:
-    // parens would most-vexing-parse into a function declaration.
-    btSphereShape sphere{btScalar(radius)};
-    btTransform start;
-    start.setIdentity();
-    start.setOrigin(btVector3{from.x, from.y, from.z});
-    btTransform end;
-    end.setIdentity();
-    end.setOrigin(btVector3{result.position.x, result.position.y, result.position.z});
-    HandSweepCallback sweep(start.getOrigin(), end.getOrigin());
-    m_world->convexSweepTest(&sphere, start, end, sweep);
-    if (sweep.hasHit()) {
-        const btVector3& normal = sweep.m_hitNormalWorld;
-        result.hitPoint = {sweep.m_hitPointWorld.x(), sweep.m_hitPointWorld.y(), sweep.m_hitPointWorld.z()};
-        result.hitNormal = {normal.x(), normal.y(), normal.z()};
-        result.position = from + (result.position - from) * sweep.m_closestHitFraction;
-        // The callback reports a const object; the world owns non-const
-        // bodies, so peel the const for the impulse path. Statics carry no
-        // impulse target (terrain / static props -> nullptr).
-        btCollisionObject* object = const_cast<btCollisionObject*>(sweep.m_hitCollisionObject);
-        result.body = object->isStaticObject() ? nullptr : btRigidBody::upcast(object);
+    JPH::SphereShape sphere(radius);
+    const HandBodies filter;
+    const JPH::RShapeCast cast(&sphere, JPH::Vec3::sReplicate(1.0F),
+        JPH::RMat44::sTranslation(toPhysics(from)), toPhysics(result.position - from));
+    JPH::ShapeCastSettings settings;
+    settings.mReturnDeepestPoint = true;
+    JPH::ClosestHitCollisionCollector<JPH::CastShapeCollector> sweep;
+    m_impl->system.GetNarrowPhaseQuery().CastShape(cast, settings, JPH::RVec3::sZero(), sweep,
+        {}, {}, filter);
+    if (sweep.HadHit()) {
+        const auto& hit = sweep.mHit;
+        result.hitPoint = physicsToGlm(hit.mContactPointOn2);
+        result.hitNormal = physicsToGlm(-hit.mPenetrationAxis.NormalizedOr(JPH::Vec3::sAxisY()));
+        result.position = from + (result.position - from) * hit.mFraction;
+        const auto& interface = m_impl->system.GetBodyInterface();
+        if (interface.GetMotionType(hit.mBodyID2) == JPH::EMotionType::Dynamic) result.body = hit.mBodyID2;
         result.clamped = true;
     }
-
-    // 3) Already-inside probe (only when nothing clamped this frame): if the
-    // final position overlaps something solid, hold at `from` — the hand's
-    // previous position, outside by construction. A prop that moved onto the
-    // reach, or a target that landed past a face between two frames, can no
-    // longer pull the hand deeper into the collider. This Bullet's
-    // contactTest probes a registered-ish btCollisionObject, not a bare shape.
     if (!result.clamped) {
-        btCollisionObject probeObject;
-        probeObject.setCollisionShape(&sphere);
-        probeObject.setWorldTransform(end);
-        HandContactCallback contact;
-        m_world->contactTest(&probeObject, contact);
-        if (contact.hit) {
+        JPH::AnyHitCollisionCollector<JPH::CollideShapeCollector> overlap;
+        m_impl->system.GetNarrowPhaseQuery().CollideShape(&sphere, JPH::Vec3::sReplicate(1.0F),
+            JPH::RMat44::sTranslation(toPhysics(result.position)), JPH::CollideShapeSettings{},
+            JPH::RVec3::sZero(), overlap, {}, {}, filter);
+        if (overlap.HadHit()) {
             result.position = from;
             result.clamped = true;
-            result.body = nullptr; // a held hand does not punch
         }
     }
-
     return result;
 }
 

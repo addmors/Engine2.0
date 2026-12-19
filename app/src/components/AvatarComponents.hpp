@@ -16,7 +16,7 @@ namespace game {
 // Everything the avatar needs that is not a general engine concept. ArmReach
 // and FootGrounding are movable value types (no self-references), so they sit
 // in components directly; the animator and the player controller are behind
-// unique_ptr because they hold back-references and Bullet objects.
+// unique_ptr because they hold back-references and physics objects.
 
 // Model -> capsule fit, plus the per-clip foot anchors measured at load time.
 struct AvatarFit {

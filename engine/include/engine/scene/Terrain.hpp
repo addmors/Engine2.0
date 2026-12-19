@@ -56,7 +56,7 @@ public:
     [[nodiscard]] std::span<const float> heights() const { return m_heights; }
 
     // 2D view over the height grid: heights2d()[ix, iz] (x is the fast axis,
-    // matching both our linear sampling and bullet's heightfield layout).
+    // matching both our linear sampling and the heightfield sample layout).
     using HeightGrid = std::mdspan<const float, std::dextents<size_t, 2>, std::layout_left>;
     [[nodiscard]] HeightGrid heights2d() const
     {

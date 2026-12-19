@@ -39,7 +39,7 @@ struct IkTuning {
 };
 
 // The right-arm reach feature: while the reach key is held, the avatar's hand
-// is driven along the view axis through a physics-clamped target (Bullet as a
+// is driven along the view axis through a physics-clamped target (Physics as a
 // sensor: terrain + props), fast swings punch dynamic props, and the two-bone
 // solve blends over the freshly sampled clips via Animator::commitPose (the
 // crossfade underneath keeps running). Owns the solver instance, the tuning

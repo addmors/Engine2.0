@@ -2,6 +2,13 @@
 
 #include <array>
 #include <cmath>
+#include <atomic>
+#include <stdexcept>
+#include <Jolt/Physics/PhysicsSystem.h>
+#include <Jolt/Physics/Body/BodyCreationSettings.h>
+#include <Jolt/Physics/Body/BodyLockMulti.h>
+#include <Jolt/Physics/Constraints/SwingTwistConstraint.h>
+#include <glm/gtc/matrix_transform.hpp>
 
 #include "engine/core/Log.hpp"
 #include "engine/physics/PhysicsWorld.hpp"
@@ -38,25 +45,15 @@ constexpr std::array<PartDef, 15> kPartDefs{{
     {"RightHand", "RightHandMiddle1", 0.035F, 0.4F}, // 14 right hand (fingers stay posed)
 }};
 
-// btMatrix3x3 stores rows, glm stores columns.
-glm::mat4 toGlm(const btTransform& t)
+glm::mat4 toGlm(JPH::RMat44Arg t)
 {
-    const btMatrix3x3& basis = t.getBasis();
-    const btVector3& origin = t.getOrigin();
-    glm::mat4 m{1.0F};
-    for (int column = 0; column < 3; ++column) {
-        for (int row = 0; row < 3; ++row) {
-            m[column][row] = basis[row][column];
-        }
-    }
-    m[3] = glm::vec4{origin.x(), origin.y(), origin.z(), 1.0F};
-    return m;
+    const auto q = t.GetQuaternion();
+    const auto v = t.GetTranslation();
+    return glm::translate(glm::mat4{1.0F}, glm::vec3{v.GetX(), v.GetY(), v.GetZ()})
+        * glm::mat4_cast(glm::quat{q.GetW(), q.GetX(), q.GetY(), q.GetZ()});
 }
-
-btVector3 toBt(const glm::vec3& v)
-{
-    return btVector3{v.x, v.y, v.z};
-}
+JPH::Vec3 toJolt(const glm::vec3& v) { return {v.x, v.y, v.z}; }
+JPH::RVec3 toPosition(const glm::vec3& v) { return {v.x, v.y, v.z}; }
 
 // Quaternion rotating +Y onto `dir` (short arc): capsule bodies use +Y as
 // their axis, so this orients the collider along the bone segment.
@@ -74,30 +71,6 @@ glm::quat yRotationTo(const glm::vec3& dir)
     return glm::normalize(glm::quat{1.0F + d, axis.x, axis.y, axis.z});
 }
 
-// World-space frame whose X axis = `dir`. btConeTwistConstraint twists around
-// its frame's X and swings around the perpendicular axes, so with X aligned
-// to the bone direction the limits mean: swing = bend away from the bone,
-// twist = roll around the bone — for ANY animated pose. The frame is then
-// pulled into each body's local space, which keeps the seed pose exactly on
-// zero deviation.
-btTransform worldTwistFrame(const glm::vec3& dir, const glm::vec3& pivot)
-{
-    const glm::vec3& x = dir;
-    glm::vec3 helper{0.0F, 1.0F, 0.0F};
-    if (std::abs(glm::dot(x, helper)) > 0.95F) {
-        helper = {0.0F, 0.0F, 1.0F};
-    }
-    const glm::vec3 y = glm::normalize(glm::cross(helper, x));
-    const glm::vec3 z = glm::normalize(glm::cross(x, y));
-    btTransform frame;
-    frame.setBasis(btMatrix3x3{
-        x.x, y.x, z.x, // row 0 = X components of the three basis columns
-        x.y, y.y, z.y, //
-        x.z, y.z, z.z});
-    frame.setOrigin(toBt(pivot));
-    return frame;
-}
-
 // `v` projected onto the plane perpendicular to `ref` and normalized; when
 // `v` is (nearly) parallel to `ref`, any perpendicular to `ref` is returned.
 glm::vec3 orthogonalized(const glm::vec3& v, const glm::vec3& ref)
@@ -111,25 +84,6 @@ glm::vec3 orthogonalized(const glm::vec3& v, const glm::vec3& ref)
     return glm::normalize(out);
 }
 
-// World-space hinge frame at `pivot`: Z = hinge axis (btHingeConstraint
-// rotates around its frame's Z), X = `refDir` orthogonalized in-plane as the
-// angle reference. Both bodies receive this SAME world frame, so the seed
-// pose sits at exactly 0 rad and setLimit() ranges are seed-relative.
-btTransform worldHingeFrame(const glm::vec3& pivot, const glm::vec3& axis,
-    const glm::vec3& refDir)
-{
-    const glm::vec3 z = glm::normalize(axis);
-    const glm::vec3 x = orthogonalized(refDir, z);
-    const glm::vec3 y = glm::normalize(glm::cross(z, x));
-    btTransform frame;
-    frame.setBasis(btMatrix3x3{
-        x.x, y.x, z.x, // row 0 = X components of the three basis columns
-        x.y, y.y, z.y, //
-        x.z, y.z, z.z});
-    frame.setOrigin(toBt(pivot));
-    return frame;
-}
-
 } // namespace
 
 Ragdoll::Ragdoll(PhysicsWorld& world, Animator& animator, const glm::mat4& modelToWorld,
@@ -139,6 +93,13 @@ Ragdoll::Ragdoll(PhysicsWorld& world, Animator& animator, const glm::mat4& model
     , m_selfCollide(enableSelfCollision)
     , m_inheritedVelocity(inheritedVelocity)
 {
+    static std::atomic<JPH::uint32> nextGroup{0};
+    m_collisionGroup = nextGroup.fetch_add(1);
+    if (m_collisionGroup == JPH::CollisionGroup::cInvalidGroup) {
+        throw std::runtime_error("Ragdoll collision group IDs exhausted");
+    }
+    // One subgroup per part; this filters individual limb pairs, not object layers.
+    m_collisionFilter = new JPH::GroupFilterTable(static_cast<JPH::uint>(kPartDefs.size()));
     // Seed pose: everything the ragdoll does not drive stays on this
     // snapshot (neck, shoulders, fingers...), and the node globals resolve
     // the bone joints the bodies are seeded from.
@@ -149,41 +110,59 @@ Ragdoll::Ragdoll(PhysicsWorld& world, Animator& animator, const glm::mat4& model
     }
     m_backRoot = glm::inverse(modelToWorld);
 
-    for (const PartDef& def : kPartDefs) {
-        Part& part = m_parts.emplace_back();
-        part.bone = def.bone;
-        part.endBone = def.endBone;
-        part.radius = def.radius;
-        part.mass = def.mass;
-        if (!buildPart(part, modelToWorld)) {
-            return; // m_valid stays false; the destructor detaches what exists
+    try {
+        for (const PartDef& def : kPartDefs) {
+            Part& part = m_parts.emplace_back();
+            part.bone = def.bone;
+            part.endBone = def.endBone;
+            part.radius = def.radius;
+            part.mass = def.mass;
+            if (!buildPart(part, modelToWorld)) {
+                return; // m_valid stays false; the destructor detaches what exists
+            }
         }
-    }
 
-    for (Part& part : m_parts) {
-        resolveParent(part);
-    }
-
-    // Medio-lateral body axis from the shoulder line (left shoulder joint ->
-    // right shoulder joint, toward the character's right): the knee/elbow
-    // hinges flex around it, human-style, in whatever pose the seed is.
-    if (m_parts.size() > 12) {
-        const glm::vec3 leftToRight = m_parts[12].startJoint - m_parts[9].startJoint;
-        if (glm::length(leftToRight) > 1e-5F) {
-            m_characterRight = glm::normalize(leftToRight);
+        for (Part& part : m_parts) {
+            resolveParent(part);
         }
+
+        // Medio-lateral body axis from the shoulder line (left shoulder joint ->
+        // right shoulder joint, toward the character's right): the knee/elbow
+        // hinges flex around it, human-style, in whatever pose the seed is.
+        if (m_parts.size() > 12) {
+            const glm::vec3 leftToRight = m_parts[12].startJoint - m_parts[9].startJoint;
+            if (glm::length(leftToRight) > 1e-5F) {
+                m_characterRight = glm::normalize(leftToRight);
+            }
+        }
+
+        buildJoints();
+
+        // Momentum handover: the capsule's rigid velocity plus every part's own
+        // animation velocity (see seedMomentum).
+        seedMomentum(modelToWorld);
+
+        m_valid = true;
+        Log::info("ragdoll built: {} bodies, {} joints ({} ball, {} hinge), self-collision: {}",
+            m_parts.size(), m_joints.size(), m_joints.size() - m_hinges.size(), m_hinges.size(),
+            m_selfCollide ? "on" : "off");
+    } catch (...) {
+        // A failed constructor has no destructor: detach already registered objects here.
+        for (const auto& joint : m_joints) {
+            m_world.world()->RemoveConstraint(joint.GetPtr());
+        }
+        m_joints.clear();
+        auto& bodies = m_world.world()->GetBodyInterface();
+        for (Part& part : m_parts) {
+            if (!part.body.IsInvalid()) {
+                bodies.RemoveBody(part.body);
+                bodies.DestroyBody(part.body);
+                part.body = JPH::BodyID{};
+            }
+        }
+        throw;
     }
 
-    buildJoints();
-
-    // Momentum handover: the capsule's rigid velocity plus every part's own
-    // animation velocity (see seedMomentum).
-    seedMomentum(modelToWorld);
-
-    m_valid = true;
-    Log::info("ragdoll built: {} bodies, {} joints ({} ball, {} hinge), self-collision: {}",
-        m_parts.size(), m_joints.size(), m_joints.size() - m_hinges.size(), m_hinges.size(),
-        m_selfCollide ? "on" : "off");
 }
 
 // Seed-time momentum handover. Base: the rigid `inheritedVelocity` — the
@@ -278,8 +257,8 @@ void Ragdoll::seedMomentum(const glm::mat4& modelToWorld)
     }
 
     for (size_t i = 0; i < m_parts.size(); ++i) {
-        m_parts[i].body->setLinearVelocity(toBt(linear[i]));
-        m_parts[i].body->setAngularVelocity(toBt(angular[i]));
+        m_world.world()->GetBodyInterface().SetLinearVelocity(m_parts[i].body, toJolt(linear[i]));
+        m_world.world()->GetBodyInterface().SetAngularVelocity(m_parts[i].body, toJolt(angular[i]));
     }
     Log::info("ragdoll inherited velocity: {:.2f}, {:.2f}, {:.2f}",
         m_inheritedVelocity.x, m_inheritedVelocity.y, m_inheritedVelocity.z);
@@ -287,17 +266,15 @@ void Ragdoll::seedMomentum(const glm::mat4& modelToWorld)
 
 Ragdoll::~Ragdoll()
 {
-    // Mirror of Bullet's ragdoll teardown order: constraints first, then
-    // bodies, then motion states/shapes (dropped with m_parts).
     for (const auto& joint : m_joints) {
-        if (joint != nullptr) {
-            m_world.world()->removeConstraint(joint.get());
-        }
+        m_world.world()->RemoveConstraint(joint.GetPtr());
     }
     m_joints.clear();
+    auto& bodies = m_world.world()->GetBodyInterface();
     for (Part& part : m_parts) {
-        if (part.body != nullptr) {
-            m_world.world()->removeRigidBody(part.body.get());
+        if (!part.body.IsInvalid()) {
+            bodies.RemoveBody(part.body);
+            bodies.DestroyBody(part.body);
         }
     }
     m_parts.clear();
@@ -336,47 +313,28 @@ bool Ragdoll::buildPart(Part& part, const glm::mat4& modelToWorld)
         : glm::normalize(glm::mat3(part.boneWorldSeed) * glm::vec3{1.0F, 0.0F, 0.0F});
     const float cylinder = glm::max(length - 2.0F * part.radius, 0.01F);
 
-    part.shape = std::make_unique<btCapsuleShape>(btScalar(part.radius), btScalar(cylinder));
-    part.bodySeed.setIdentity();
+    part.shape = new JPH::CapsuleShape(0.5F * cylinder, part.radius);
     const glm::quat axisRotation = yRotationTo(part.dirSeed);
-    part.bodySeed.setRotation(btQuaternion(axisRotation.x, axisRotation.y, axisRotation.z, axisRotation.w));
-    part.bodySeed.setOrigin(toBt(0.5F * (part.startJoint + endJoint)));
-    part.invBodySeed = glm::inverse(toGlm(part.bodySeed));
-
-    btVector3 localInertia(0.0F, 0.0F, 0.0F);
-    part.shape->calculateLocalInertia(btScalar(part.mass), localInertia);
-    part.motionState = std::make_unique<btDefaultMotionState>(part.bodySeed);
-    btRigidBody::btRigidBodyConstructionInfo info(
-        btScalar(part.mass), part.motionState.get(), part.shape.get(), localInertia);
-    part.body = std::make_unique<btRigidBody>(info);
-
-    // Damping keeps capsules from rolling forever. The sleep thresholds are
-    // the default-ish Bullet values (0.3, NOT 0.1): in Bullet a body sleeps
-    // when |v|^2 < threshold^2, so a threshold BELOW the default makes it
-    // HARDER to fall asleep — a slightly jittering pile would then never
-    // settle. 0.3 lets the pile sleep while still requiring it to actually
-    // come to rest.
-    part.body->setDamping(btScalar(0.05F), btScalar(0.85F));
-    part.body->setSleepingThresholds(btScalar(0.3F), btScalar(0.3F));
-    part.body->setFriction(btScalar(0.8F));
-    part.body->setRestitution(btScalar(0.05F));
-    // CCD for thin fast limbs vs. the heightfield's large flat triangles.
-    // TEMPORARILY DISABLED while chasing jitter: on tiny parts (hands, feet)
-    // the swept sphere is 1.5–2 cm, CCD fires on micro-motion and can feed
-    // the oscillation. Re-enable once the ragdoll settles cleanly.
-    // part.body->setCcdMotionThreshold(btScalar(0.2F));
-    // part.body->setCcdSweptSphereRadius(btScalar(part.radius * 0.5F));
-
-    // DebrisFilter group keeps the ragdoll OFF the player capsule's ghost
-    // (CharacterFilter): the bodies are seeded exactly on that capsule, and
-    // any ghost pair would shove them away on the first step. Terrain
-    // (StaticFilter), spawned props (DefaultFilter) and other ragdoll parts
-    // still collide; linked pairs are excluded per joint below (unless
-    // self-collision was requested).
-    m_world.world()->addRigidBody(part.body.get(),
-        btBroadphaseProxy::DebrisFilter,
-        btBroadphaseProxy::DefaultFilter | btBroadphaseProxy::StaticFilter
-            | btBroadphaseProxy::DebrisFilter);
+    const glm::vec3 center = 0.5F * (part.startJoint + endJoint);
+    part.bodySeed = glm::translate(glm::mat4{1.0F}, center) * glm::mat4_cast(axisRotation);
+    part.invBodySeed = glm::inverse(part.bodySeed);
+    JPH::BodyCreationSettings settings(part.shape.GetPtr(), toPosition(center),
+        JPH::Quat{axisRotation.x, axisRotation.y, axisRotation.z, axisRotation.w},
+        JPH::EMotionType::Dynamic, PhysicsLayers::Ragdoll);
+    settings.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
+    settings.mMassPropertiesOverride.mMass = part.mass;
+    settings.mLinearDamping = 0.05F;
+    settings.mAngularDamping = 0.85F;
+    settings.mFriction = 0.8F;
+    settings.mRestitution = 0.05F;
+    // Sleeping uses the default Jolt thresholds.
+    settings.mCollisionGroup = JPH::CollisionGroup(m_collisionFilter.GetPtr(), m_collisionGroup,
+        static_cast<JPH::uint32>(m_parts.size() - 1));
+    part.body = m_world.world()->GetBodyInterface().CreateAndAddBody(settings, JPH::EActivation::Activate);
+    if (part.body.IsInvalid()) {
+        Log::error("Ragdoll: body capacity exhausted");
+        return false;
+    }
     return true;
 }
 
@@ -387,14 +345,14 @@ std::vector<Ragdoll::ColliderSnapshot> Ragdoll::colliderSnapshots() const
     std::vector<ColliderSnapshot> result;
     result.reserve(m_parts.size());
     for (const Part& part : m_parts) {
-        const btTransform& transform = part.body->getWorldTransform();
-        const btQuaternion rotation = transform.getRotation();
-        const btVector3& origin = transform.getOrigin();
+        const auto& bodies = m_world.world()->GetBodyInterface();
+        const auto origin = bodies.GetPosition(part.body);
+        const auto rotation = bodies.GetRotation(part.body);
         ColliderSnapshot snapshot;
-        snapshot.center = glm::vec3{origin.x(), origin.y(), origin.z()};
-        snapshot.rotation = glm::quat{rotation.w(), rotation.x(), rotation.y(), rotation.z()};
-        snapshot.radius = part.shape->getRadius();
-        snapshot.halfCylinder = part.shape->getHalfHeight();
+        snapshot.center = {origin.GetX(), origin.GetY(), origin.GetZ()};
+        snapshot.rotation = {rotation.GetW(), rotation.GetX(), rotation.GetY(), rotation.GetZ()};
+        snapshot.radius = part.shape->GetRadius();
+        snapshot.halfCylinder = part.shape->GetHalfHeightOfCylinder();
         result.push_back(snapshot);
     }
     return result;
@@ -436,32 +394,6 @@ void Ragdoll::resolveParent(Part& part)
 
 void Ragdoll::buildJoints()
 {
-    // Human-like joint anatomy; every limit is a deviation from the seed pose
-    // (0 rad = exactly the pose at activation):
-    // - waist/neck: tight cones — the spine barely folds or twists, the head
-    //   nods and turns but never spins;
-    // - shoulders/hips: generous cones, small roll;
-    // - wrists/ankles: small cones;
-    // - knees/elbows: HINGES around the body's medio-lateral axis (the
-    //   shoulder line) — the shin only folds heel-to-butt, the forearm only
-    //   folds hand-to-shoulder; no hyperextension, no backwards bending, no
-    //   forearm spin.
-    // Hinge angle sign — verified against the vendored Bullet source AND
-    // pinned by testRagdoll's hinge-sign audit, which measures the rig
-    // handedness from the seed skeleton (keep the two in sync):
-    // btHingeConstraint::getHingeAngle() = m_referenceSign * atan2(...), with
-    // m_referenceSign = +1 for useReferenceFrameA=false, so a POSITIVE angle
-    // = the child frame rotating LEFT-handed around the frame's Z. Our frames
-    // put Z along the shoulder line and X down the parent bone (down for a
-    // hanging limb). For THIS rig the audit measures:
-    //   knee flexion  (heel to butt)     -> getHingeAngle POSITIVE;
-    //   elbow flexion (hand to shoulder) -> getHingeAngle NEGATIVE.
-    // (The audit's rig-handedness log shows why a textbook "axis = the
-    // character's right" derivation does not apply verbatim to this DAE: its
-    // Left/Right bone layout is mirrored versus anatomy.)
-    // Do NOT "fix" these to look symmetric: swapping them hyperextends the
-    // elbow ~143° backwards (hands end up behind the back — the "broken arm"
-    // look) and lets the knee bend forwards instead of folding.
     enum class Kind {
         Ball,  // cone-twist: swing cone + twist roll around the bone
         Hinge, // one axis with a signed range (knees, elbows)
@@ -498,88 +430,52 @@ void Ragdoll::buildJoints()
         const Part& parent = m_parts[static_cast<size_t>(spec.parent)];
         const Part& child = m_parts[static_cast<size_t>(spec.child)];
 
-        // The joint pivots at the child part's start joint (its bone origin).
-        const btVector3 pivot = toBt(child.startJoint);
-        std::unique_ptr<btTypedConstraint> joint;
+        const JPH::BodyID ids[]{parent.body, child.body};
+        JPH::BodyLockMultiWrite lock(m_world.world()->GetBodyLockInterface(), ids, 2);
+        JPH::Body* bodyA = lock.GetBody(0);
+        JPH::Body* bodyB = lock.GetBody(1);
+        if (bodyA == nullptr || bodyB == nullptr) {
+            throw std::runtime_error("Ragdoll constraint body unavailable");
+        }
+        JPH::Ref<JPH::TwoBodyConstraint> joint;
         if (spec.kind == Kind::Ball) {
-            // Cone around the CHILD's bone direction: both frames map to the
-            // same world frame at seed, so the seed sits at exactly zero
-            // swing/twist. (Frames on parent.dir/child.dir separately would
-            // put the seed pose itself far outside the cone whenever the
-            // bones are not collinear — hips, shoulders, ankles.)
-            const btTransform frameA
-                = parent.bodySeed.inverse() * worldTwistFrame(child.dirSeed, child.startJoint);
-            const btTransform frameB
-                = child.bodySeed.inverse() * worldTwistFrame(child.dirSeed, child.startJoint);
-            auto ball = std::make_unique<btConeTwistConstraint>(
-                *parent.body, *child.body, frameA, frameB);
-            ball->setLimit(btScalar(spec.swing1), btScalar(spec.swing2), btScalar(spec.twist));
-            joint = std::move(ball);
+            JPH::SwingTwistConstraintSettings settings;
+            settings.mPosition1 = settings.mPosition2 = toPosition(child.startJoint);
+            settings.mTwistAxis1 = settings.mTwistAxis2 = toJolt(child.dirSeed);
+            const glm::vec3 helper = std::abs(child.dirSeed.y) > 0.95F
+                ? glm::vec3{0, 0, 1} : glm::vec3{0, 1, 0};
+            settings.mPlaneAxis1 = settings.mPlaneAxis2 = toJolt(glm::normalize(glm::cross(helper, child.dirSeed)));
+            settings.mNormalHalfConeAngle = spec.swing1;
+            settings.mPlaneHalfConeAngle = spec.swing2;
+            settings.mTwistMinAngle = -spec.twist;
+            settings.mTwistMaxAngle = spec.twist;
+            settings.mNumVelocityStepsOverride = 20;
+            joint = settings.Create(*bodyA, *bodyB);
         } else {
-            // Hinge around the body's medio-lateral axis, orthogonalized
-            // against the parent's bone direction; the shared world frame
-            // puts the seed pose at exactly 0 rad. Sign convention: see the
-            // big comment above kSpecs. Knee: [-0.10, +2.40] — 2.40 rad of
-            // flexion (shin folds heel-to-butt) on the HIGH side, 0.10 rad
-            // of straightening margin past the seed. Elbow: [-2.50, +0.10]
-            // — 2.50 rad of flexion (forearm folds hand-to-shoulder) on the
-            // LOW side, because elbow flexion measures NEGATIVE on this rig.
-            // Both windows must CONTAIN the seed's 0 angle: an angle outside
-            // [low, high] makes btAngularLimit::test() (it normalizes the
-            // deviation from the window center modulo 2π) treat the untouched
-            // rest pose itself as a violated limit, and the solver wrestles
-            // the joint from the very first step.
-            const glm::vec3 axis = orthogonalized(m_characterRight, parent.dirSeed);
-            const btTransform frameA
-                = parent.bodySeed.inverse() * worldHingeFrame(child.startJoint, axis, parent.dirSeed);
-            const btTransform frameB
-                = child.bodySeed.inverse() * worldHingeFrame(child.startJoint, axis, parent.dirSeed);
-            auto hinge
-                = std::make_unique<btHingeConstraint>(*parent.body, *child.body, frameA, frameB);
-            hinge->setLimit(btScalar(spec.low), btScalar(spec.high));
-            m_hinges.push_back(hinge.get());
-            joint = std::move(hinge);
+            JPH::HingeConstraintSettings settings;
+            settings.mPoint1 = settings.mPoint2 = toPosition(child.startJoint);
+            // Negation preserves the original left-handed diagnostic angle convention.
+            const glm::vec3 axis = -orthogonalized(m_characterRight, parent.dirSeed);
+            settings.mHingeAxis1 = settings.mHingeAxis2 = toJolt(axis);
+            settings.mNormalAxis1 = settings.mNormalAxis2 = toJolt(orthogonalized(parent.dirSeed, axis));
+            settings.mLimitsMin = spec.low;
+            settings.mLimitsMax = spec.high;
+            settings.mNumVelocityStepsOverride = 20;
+            auto* hinge = static_cast<JPH::HingeConstraint*>(settings.Create(*bodyA, *bodyB));
+            m_hinges.push_back(hinge);
+            joint = hinge;
         }
-
-        // The 14 joints get their own solver budget: at the world's default
-        // 10 iterations a violent landing (walking inertia) drives impulse
-        // spikes through the cone/hinge limits faster than they can correct,
-        // and limbs whip past their stops — the "wrenched arms" artifact.
-        // The extra iterations only cost time inside these constraints.
-        joint->setOverrideNumSolverIterations(20);
-
-        // Diagnostics: both anchor points (co-located while the joint holds).
-        m_jointProbes.push_back({parent.body.get(), child.body.get(),
-            parent.bodySeed.inverse()(pivot), child.bodySeed.inverse()(pivot)});
-        // Adjacent capsules overlap at the joints by design; contacts there
-        // fight the constraints (plank-like bracing during the fall +
-        // persistent convulsive jitter), so they are ALWAYS excluded from
-        // collision, in both modes. m_selfCollide only decides whether the
-        // NON-adjacent parts collide (hands resting on the chest, crossed
-        // legs) — see below.
-        m_world.world()->addConstraint(joint.get(), true);
-        m_joints.push_back(std::move(joint));
+        m_jointProbes.push_back({parent.body, child.body,
+            toJolt(glm::vec3{parent.invBodySeed * glm::vec4{child.startJoint, 1.0F}}),
+            toJolt(glm::vec3{child.invBodySeed * glm::vec4{child.startJoint, 1.0F}})});
+        m_collisionFilter->DisableCollision(static_cast<JPH::uint32>(spec.parent), static_cast<JPH::uint32>(spec.child));
+        m_world.world()->AddConstraint(joint.GetPtr());
+        m_joints.push_back(joint);
     }
-
     if (!m_selfCollide) {
-        // Smooth mode: no ragdoll-internal contacts at all. Every pair the
-        // constraint refs did not already cover (all non-adjacent parts)
-        // goes into the same ignore list. Limbs pass through each other,
-        // but no contact ever fights a joint.
-        // setIgnoreCollisionCheck asserts on duplicates, which is why the
-        // adjacent pairs (already registered above) are skipped here.
-        constexpr size_t kPartCount = kSpecs.size() + 1; // + the pelvis root
-        static_assert(kPartCount == 15, "adjacency matrix assumes 15 parts");
-        bool adjacent[kPartCount][kPartCount]{};
-        for (const JointSpec& spec : kSpecs) {
-            adjacent[spec.parent][spec.child] = true;
-            adjacent[spec.child][spec.parent] = true;
-        }
-        for (size_t i = 0; i < m_parts.size(); ++i) {
-            for (size_t j = i + 1; j < m_parts.size(); ++j) {
-                if (!adjacent[i][j]) {
-                    m_parts[i].body->setIgnoreCollisionCheck(m_parts[j].body.get(), true);
-                }
+        for (JPH::uint32 i = 0; i < static_cast<JPH::uint32>(m_parts.size()); ++i) {
+            for (JPH::uint32 j = i + 1; j < static_cast<JPH::uint32>(m_parts.size()); ++j) {
+                m_collisionFilter->DisableCollision(i, j);
             }
         }
     }
@@ -598,13 +494,13 @@ void Ragdoll::update()
     constexpr float kMaxSpeed = 40.0F; // m/s
     constexpr float kMaxSpin = 20.0F;  // rad/s (~3 rev/s)
     for (Part& part : m_parts) {
-        const btVector3 linear = part.body->getLinearVelocity();
-        if (linear.length2() > kMaxSpeed * kMaxSpeed) {
-            part.body->setLinearVelocity(linear.normalized() * kMaxSpeed);
+        const auto linear = m_world.world()->GetBodyInterface().GetLinearVelocity(part.body);
+        if (linear.LengthSq() > kMaxSpeed * kMaxSpeed) {
+            m_world.world()->GetBodyInterface().SetLinearVelocity(part.body, linear.Normalized() * kMaxSpeed);
         }
-        const btVector3 angular = part.body->getAngularVelocity();
-        if (angular.length2() > kMaxSpin * kMaxSpin) {
-            part.body->setAngularVelocity(angular.normalized() * kMaxSpin);
+        const auto angular = m_world.world()->GetBodyInterface().GetAngularVelocity(part.body);
+        if (angular.LengthSq() > kMaxSpin * kMaxSpin) {
+            m_world.world()->GetBodyInterface().SetAngularVelocity(part.body, angular.Normalized() * kMaxSpin);
         }
     }
 
@@ -612,8 +508,7 @@ void Ragdoll::update()
     // current and the seeded capsule transform, applied to the seeded bone
     // world global, mapped back into node space.
     for (Part& part : m_parts) {
-        btTransform bodyNow;
-        part.body->getMotionState()->getWorldTransform(bodyNow);
+        const auto bodyNow = m_world.world()->GetBodyInterface().GetWorldTransform(part.body);
         const glm::mat4 delta = toGlm(bodyNow) * part.invBodySeed;
         part.nodeCurrent = m_backRoot * (delta * part.boneWorldSeed);
     }
@@ -640,13 +535,11 @@ void Ragdoll::update()
 
 glm::vec3 Ragdoll::hipsPosition() const
 {
-    if (m_parts.empty() || m_parts.front().body == nullptr) {
+    if (m_parts.empty() || m_parts.front().body.IsInvalid()) {
         return glm::vec3{0.0F};
     }
-    btTransform transform;
-    m_parts.front().body->getMotionState()->getWorldTransform(transform);
-    const btVector3& origin = transform.getOrigin();
-    return {origin.x(), origin.y(), origin.z()};
+    const auto origin = m_world.world()->GetBodyInterface().GetPosition(m_parts.front().body);
+    return {origin.GetX(), origin.GetY(), origin.GetZ()};
 }
 
 float Ragdoll::maxJointStretch() const
@@ -656,9 +549,9 @@ float Ragdoll::maxJointStretch() const
         // World gap between the two anchor points of one joint: 0.0 while
         // the joint holds exactly, growing when the solver lets the pair
         // drift apart (contacts fighting the constraint).
-        const btVector3 pivotA = probe.bodyA->getWorldTransform()(probe.pivotInA);
-        const btVector3 pivotB = probe.bodyB->getWorldTransform()(probe.pivotInB);
-        worst = glm::max(worst, (pivotA - pivotB).length());
+        const auto pivotA = m_world.world()->GetBodyInterface().GetWorldTransform(probe.bodyA) * probe.pivotInA;
+        const auto pivotB = m_world.world()->GetBodyInterface().GetWorldTransform(probe.bodyB) * probe.pivotInB;
+        worst = glm::max(worst, (pivotA - pivotB).Length());
     }
     return worst;
 }
@@ -667,8 +560,8 @@ float Ragdoll::maxBodySpeed() const
 {
     float worst = 0.0F;
     for (const Part& part : m_parts) {
-        if (part.body != nullptr) {
-            worst = glm::max(worst, part.body->getLinearVelocity().length());
+        if (!part.body.IsInvalid()) {
+            worst = glm::max(worst, m_world.world()->GetBodyInterface().GetLinearVelocity(part.body).Length());
         }
     }
     return worst;
@@ -677,29 +570,29 @@ float Ragdoll::maxBodySpeed() const
 glm::vec3 Ragdoll::partLinearVelocity(int partIndex) const
 {
     if (partIndex < 0 || partIndex >= static_cast<int>(m_parts.size())
-        || m_parts[static_cast<size_t>(partIndex)].body == nullptr) {
+        || m_parts[static_cast<size_t>(partIndex)].body.IsInvalid()) {
         return glm::vec3{0.0F};
     }
-    const btVector3 velocity = m_parts[static_cast<size_t>(partIndex)].body->getLinearVelocity();
-    return {velocity.x(), velocity.y(), velocity.z()};
+    const auto velocity = m_world.world()->GetBodyInterface().GetLinearVelocity(m_parts[static_cast<size_t>(partIndex)].body);
+    return {velocity.GetX(), velocity.GetY(), velocity.GetZ()};
 }
 
 glm::vec3 Ragdoll::partAngularVelocity(int partIndex) const
 {
     if (partIndex < 0 || partIndex >= static_cast<int>(m_parts.size())
-        || m_parts[static_cast<size_t>(partIndex)].body == nullptr) {
+        || m_parts[static_cast<size_t>(partIndex)].body.IsInvalid()) {
         return glm::vec3{0.0F};
     }
-    const btVector3 velocity = m_parts[static_cast<size_t>(partIndex)].body->getAngularVelocity();
-    return {velocity.x(), velocity.y(), velocity.z()};
+    const auto velocity = m_world.world()->GetBodyInterface().GetAngularVelocity(m_parts[static_cast<size_t>(partIndex)].body);
+    return {velocity.GetX(), velocity.GetY(), velocity.GetZ()};
 }
 
 std::vector<float> Ragdoll::hingeAngles()
 {
     std::vector<float> angles;
     angles.reserve(m_hinges.size());
-    for (btHingeConstraint* hinge : m_hinges) {
-        angles.push_back(static_cast<float>(hinge->getHingeAngle()));
+    for (JPH::HingeConstraint* hinge : m_hinges) {
+        angles.push_back(static_cast<float>(hinge->GetCurrentAngle()));
     }
     return angles;
 }

@@ -1,8 +1,11 @@
 #pragma once
 
-#include <btBulletDynamicsCommon.h>
-#include <BulletDynamics/ConstraintSolver/btConeTwistConstraint.h>
-#include <BulletDynamics/ConstraintSolver/btHingeConstraint.h>
+#include <Jolt/Jolt.h>
+#include <Jolt/Physics/Body/BodyID.h>
+#include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
+#include <Jolt/Physics/Collision/GroupFilterTable.h>
+#include <Jolt/Physics/Constraints/HingeConstraint.h>
+#include <Jolt/Physics/Constraints/TwoBodyConstraint.h>
 
 #include <glm/glm.hpp>
 
@@ -15,7 +18,7 @@ namespace engine {
 
 class PhysicsWorld;
 
-// Skeletal ragdoll for the player avatar. On construction it seeds one Bullet
+// Skeletal ragdoll for the player avatar. On construction it seeds one Jolt
 // capsule per body part (a bone segment of the rig) at the animator's CURRENT
 // animated pose — mapped through the renderer's model matrix, so the ragdoll
 // appears exactly where the skinned avatar was drawn — and links the parts
@@ -93,7 +96,7 @@ public:
     // Current angle of every hinge (rad, joint-table order: left knee, right
     // knee, left elbow, right elbow). 0 = the seed pose; knee flexion (heel
     // backwards) is positive, elbow flexion (hand forwards) is negative.
-    // Non-const because Bullet's btHingeConstraint::getHingeAngle() is.
+    // Angles preserve the existing seed-relative sign convention.
     [[nodiscard]] std::vector<float> hingeAngles();
 
     // Debug visualization: world transform + live dimensions of every part
@@ -135,17 +138,16 @@ private:
 
         // Seed data (fixed at build):
         glm::mat4 boneWorldSeed{1.0F};       // world bone global at seed time
-        btTransform bodySeed{};              // capsule world transform at seed time
+        glm::mat4 bodySeed{1.0F};              // capsule world transform at seed time
         glm::mat4 invBodySeed{1.0F};         // inverse of bodySeed (glm form)
         glm::vec3 dirSeed{0.0F, 1.0F, 0.0F}; // segment direction, world
         glm::vec3 startJoint{0.0F};          // pivot where joints attach, world
 
         glm::mat4 nodeCurrent{1.0F}; // per-frame back-converted node global
 
-        // Owned Bullet objects; detached from the world in ~Ragdoll.
-        std::unique_ptr<btCapsuleShape> shape;
-        std::unique_ptr<btDefaultMotionState> motionState;
-        std::unique_ptr<btRigidBody> body;
+        // Owned Jolt objects; detached from the world in ~Ragdoll.
+        JPH::RefConst<JPH::CapsuleShape> shape;
+        JPH::BodyID body;
     };
 
     // Joint between a child part and its parent part, pivoting at the
@@ -196,15 +198,17 @@ private:
     // the solver) plus the bodies that carry them — works for every joint
     // type, so maxJointStretch() needs no per-type casts.
     struct JointProbe {
-        const btRigidBody* bodyA = nullptr;
-        const btRigidBody* bodyB = nullptr;
-        btVector3 pivotInA{};
-        btVector3 pivotInB{};
+        JPH::BodyID bodyA;
+        JPH::BodyID bodyB;
+        JPH::Vec3 pivotInA{};
+        JPH::Vec3 pivotInB{};
     };
 
     std::vector<Part> m_parts;
-    std::vector<std::unique_ptr<btTypedConstraint>> m_joints;
-    std::vector<btHingeConstraint*> m_hinges; // non-owning, for hingeAngles()
+    JPH::Ref<JPH::GroupFilterTable> m_collisionFilter;
+    JPH::CollisionGroup::GroupID m_collisionGroup = 0;
+    std::vector<JPH::Ref<JPH::TwoBodyConstraint>> m_joints;
+    std::vector<JPH::HingeConstraint*> m_hinges; // non-owning, for hingeAngles()
     std::vector<JointProbe> m_jointProbes;    // non-owning, for maxJointStretch()
 
     // The body's medio-lateral axis (left shoulder joint -> right shoulder
