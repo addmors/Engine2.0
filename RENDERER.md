@@ -92,7 +92,7 @@ and swapchain creation each exited 1 with zero validation errors and no hangs.
 Invalid CLI/backend combinations exited 1 before creating a window.
 Normal close and close while minimized both exited 0 with zero validation errors.
 A zero-size framebuffer was not observed on Windows;
-iconify retained its size. See VULKAN_MIGRATION_PLAN.md for authoritative status.
+iconify retained its size. The Vulkan migration is complete. See ENGINE_ROADMAP.md for the current engine development plan; renderer details and limitations are documented here.
 
 ## Stage 2 validation
 

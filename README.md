@@ -58,3 +58,10 @@ Game. UI/resize и WSI stress описаны в [RENDERER.md](RENDERER.md).
 
 Синглтоны сцены (`PhysicsWorld`, `RenderAssets`, `DebugSettings`) лежат в
 `registry.ctx()`.
+
+## План развития
+
+[ENGINE_ROADMAP.md](ENGINE_ROADMAP.md) — этапы развития Candy до полноценного
+игрового движка: проекты и ресурсы, сцены, редактор, игровые системы и экспорт
+самостоятельной Windows-игры. Перенос на Vulkan завершён; устройство
+и ограничения рендерера описаны в [RENDERER.md](RENDERER.md).
