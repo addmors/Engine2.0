@@ -7,8 +7,14 @@
 
 namespace game {
 
-DemoSession::DemoSession(engine::Window& window, engine::Input& input, engine::Ui& ui, engine::Renderer& renderer)
-    : window(window), input(input), ui(ui), renderer(renderer)
+DemoSession::DemoSession(engine::Window& window, engine::Input& input, engine::Ui& ui, engine::Renderer& renderer, const engine::ProjectContext& project)
+    : window(window), input(input), ui(ui), renderer(renderer), project(project),
+      assetRegistry([&] {
+          engine::AssetRegistry assets{project.assetRoot};
+          assets.scan();
+          return assets;
+      }()), assetStore(assetRegistry, &renderer),
+      loaded(project.startupScene, assetRegistry, &assetStore)
 {
 }
 
@@ -30,13 +36,17 @@ int DemoSession::run(unsigned frameLimit)
         if (frameLimit && --frameLimit == 0) { window.requestClose(); }
         ++frameIndex;
     }
+    scene.registry().clear();
+    assetStore.close();
+    adapterStore.close();
+    engine::Log::info("Demo AssetStore closed before renderer; references invalidated");
     engine::Log::info("clean exit after {} frames", frameIndex);
     return 0;
 }
 
-int run(engine::Window& window, engine::Input& input, engine::Ui& ui, engine::Renderer& renderer, unsigned frameLimit)
+int run(engine::Window& window, engine::Input& input, engine::Ui& ui, engine::Renderer& renderer, const engine::ProjectContext& project, unsigned frameLimit)
 {
-    DemoSession session{window, input, ui, renderer};
+    DemoSession session{window, input, ui, renderer, project};
     return session.run(frameLimit);
 }
 

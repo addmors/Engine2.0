@@ -1,0 +1,274 @@
+#include <engine/scene/Descriptions.hpp>
+#include <engine/scene/systems/TransformSystem.hpp>
+#include <algorithm>
+#include <cmath>
+#include <stdexcept>
+
+namespace engine
+{
+    namespace
+    {
+        void check(bool condition, const std::string &message)
+        {
+            if (!condition)
+            {
+                throw std::runtime_error("Description: " + message);
+            }
+        }
+        const ComponentSpec &spec(const std::string &name)
+        {
+            for (const auto &item : componentSpecs())
+            {
+                if (item.name == name)
+                {
+                    return item;
+                }
+            }
+            throw std::runtime_error("Unknown component: " + name);
+        }
+        template <class T>
+        const T &get(const ComponentDescription &c, const char *name)
+        {
+            return std::get<T>(property(c, name));
+        }
+    }
+    const std::vector<ComponentSpec> &componentSpecs()
+    {
+        static const std::vector<ComponentSpec> specs{
+            {"Name", 1, {{"value", std::string{"Object"}, "UTF-8"}}},
+            {"Transform", 1, {{"position", glm::vec3{0}, "m"}, {"rotation", glm::vec3{0}, "degrees XYZ"}, {"scale", glm::vec3{1}, "ratio"}}},
+            {"Camera", 1, {{"fov", 60.0F, "degrees vertical"}, {"near", 0.1F, "m"}, {"far", 1000.0F, "m"}}},
+            {"Mesh", 1, {{"model", AssetId{}, "AssetId<Model>"}}},
+            {"Material", 1, {{"color", glm::vec3{1}, "linear RGB"}, {"texture", AssetId{}, "AssetId<Texture>"}, {"metallic", 0.0F, "ratio"}, {"roughness", 0.5F, "ratio"}}},
+            {"Light", 1, {{"color", glm::vec3{1}, "linear RGB"}, {"intensity", 1.0F, "relative"}}},
+            {"Rigidbody", 1, {{"mass", 1.0F, "kg (0 = static)"}, {"velocity", glm::vec3{0}, "m/s"}}},
+            {"Collider", 1, {{"shape", std::string{"box"}, "box/sphere/cylinder"}, {"extents", glm::vec3{0.5F}, "m: box half extents; sphere x radius; cylinder x radius/y half height"}}},
+        };
+        return specs;
+    }
+    ComponentDescription describe(const std::string &type)
+    {
+        ComponentDescription result{type};
+        for (const auto &field : spec(type).fields)
+        {
+            result.properties.emplace(field.name, field.initial);
+        }
+        return result;
+    }
+    const PropertyValue &property(const ComponentDescription &c, const std::string &field)
+    {
+        return c.properties.at(field);
+    }
+    void validate(const ComponentDescription &c)
+    {
+        const auto &schema = spec(c.type);
+        check(c.version == schema.version, "unsupported version: " + c.type);
+        check(c.properties.size() == schema.fields.size(), "unknown or missing fields: " + c.type);
+        for (const auto &field : schema.fields)
+        {
+            const auto it = c.properties.find(field.name);
+            check(it != c.properties.end() && it->second.index() == field.initial.index(), "field type: " + field.name);
+            if (const auto *f = std::get_if<float>(&it->second))
+            {
+                check(std::isfinite(*f), "nonfinite " + field.name);
+            }
+            if (const auto *v = std::get_if<glm::vec3>(&it->second))
+            {
+                check(std::isfinite(v->x) && std::isfinite(v->y) && std::isfinite(v->z), "nonfinite " + field.name);
+            }
+        }
+        if (c.type == "Name")
+        {
+            check(get<std::string>(c, "value").size() <= 1024, "name too long");
+        }
+        if (c.type == "Transform")
+        {
+            check(glm::all(glm::greaterThan(get<glm::vec3>(c, "scale"), glm::vec3{0})), "scale must be positive");
+        }
+        if (c.type == "Camera")
+        {
+            check(get<float>(c, "fov") > 1 && get<float>(c, "fov") < 179, "fov range");
+            check(get<float>(c, "near") > 0 && get<float>(c, "far") > get<float>(c, "near"), "camera planes");
+        }
+        if (c.type == "Material" || c.type == "Light")
+        {
+            const auto color = get<glm::vec3>(c, "color");
+            check(glm::all(glm::greaterThanEqual(color, glm::vec3{0})) && glm::all(glm::lessThanEqual(color, glm::vec3{1})), "color range");
+        }
+        if (c.type == "Material")
+        {
+            for (const auto *key : {"metallic", "roughness"})
+            {
+                check(get<float>(c, key) >= 0 && get<float>(c, key) <= 1, "material range");
+            }
+        }
+        if (c.type == "Light")
+        {
+            check(get<float>(c, "intensity") >= 0, "negative intensity");
+        }
+        if (c.type == "Rigidbody")
+        {
+            check(get<float>(c, "mass") >= 0, "negative mass");
+        }
+        if (c.type == "Collider")
+        {
+            const auto &shape = get<std::string>(c, "shape");
+            check(shape == "box" || shape == "sphere" || shape == "cylinder", "collider shape");
+            const auto extents = get<glm::vec3>(c, "extents");
+            check(glm::all(glm::greaterThanEqual(extents, glm::vec3{0})) && extents.x > 0 && (shape == "sphere" || extents.y > 0) && (shape != "box" || extents.z > 0), "collider extents");
+        }
+    }
+    void setProperty(ComponentDescription &c, const std::string &field, PropertyValue value)
+    {
+        auto candidate = c;
+        candidate.properties.at(field) = std::move(value);
+        validate(candidate);
+        c = std::move(candidate);
+    }
+    void validate(const std::vector<EntityDescription> &entities, const AssetRegistry *assets)
+    {
+        std::map<EntityId, const EntityDescription *> index;
+        for (const auto &entity : entities)
+        {
+            check(bool(entity.id) && index.emplace(entity.id, &entity).second, "zero or duplicate EntityId");
+            check(entity.components.contains("Transform"), "Transform required");
+            for (const auto &[type, c] : entity.components)
+            {
+                check(type == c.type, "component key mismatch");
+                validate(c);
+                for (const auto &[field, value] : c.properties)
+                {
+                    if (const auto *id = std::get_if<AssetId>(&value); id && *id && assets)
+                    {
+                        const auto expected = type == "Mesh" ? AssetType::Model : AssetType::Texture;
+                        check(assets->find(*id).type == expected, "asset type mismatch: " + field);
+                        check(std::filesystem::is_regular_file(assets->source(*id)), "missing asset source: " + field);
+                    }
+                }
+            }
+            const auto &c = entity.components;
+            check(!c.contains("Material") || c.contains("Mesh"), "Material requires Mesh");
+            check(!c.contains("Rigidbody") || c.contains("Collider"), "Rigidbody requires Collider");
+            if (c.contains("Collider"))
+            {
+                check(!entity.parent, "physics must be a root");
+                const auto &t = c.at("Transform");
+                check(get<glm::vec3>(t, "scale") == glm::vec3{1} && get<glm::vec3>(t, "rotation") == glm::vec3{0}, "physics requires unit scale and zero rotation in this version");
+            }
+        }
+        for (const auto &entity : entities)
+        {
+            auto parent = entity.parent;
+            size_t depth = 0;
+            while (parent)
+            {
+                check(index.contains(parent), "missing parent");
+                check(parent != entity.id && ++depth <= entities.size(), "hierarchy cycle");
+                parent = index.at(parent)->parent;
+            }
+        }
+    }
+    namespace
+    {
+        entt::entity createRuntimeEntity(Scene &scene, const EntityDescription &description, AssetStore *assets)
+        {
+            auto &registry = scene.registry();
+            entt::entity created = entt::null;
+            try
+            {
+                const auto &c = description.components;
+                const auto entity = scene.createEntity(c.contains("Name") ? get<std::string>(c.at("Name"), "value") : "");
+                created = entity;
+                registry.emplace<EntityId>(entity, description.id);
+                auto &transform = registry.emplace<Transform>(entity);
+                const auto &t = c.at("Transform");
+                transform.setPosition(get<glm::vec3>(t, "position"));
+                transform.setEulerRotation(get<glm::vec3>(t, "rotation"));
+                transform.setScale(get<glm::vec3>(t, "scale"));
+                transform.computeModelMatrix();
+                registry.emplace<WorldTransform>(entity, WorldTransform{transform.modelMatrix()});
+                // Keep supported authoring settings in a runtime copy, never aliases.
+                registry.emplace<EntityDescription>(entity, description);
+                if (c.contains("Mesh"))
+                {
+                    const auto id = get<AssetId>(c.at("Mesh"), "model");
+                    if (id)
+                    {
+                        check(assets != nullptr, "AssetStore required");
+                        const auto model = assets->model(id);
+                        check(model.get() != nullptr, model.error());
+                        registry.emplace<AssetRef<ModelAsset>>(entity, model);
+                        if (!model.get()->gpu.empty())
+                        {
+                            registry.emplace<MeshRenderer>(entity, MeshRenderer{model.get()->gpu.front(), c.contains("Material") ? get<glm::vec3>(c.at("Material"), "color") : glm::vec3{1}});
+                        }
+                    }
+                }
+                if (c.contains("Material"))
+                {
+                    const auto id = get<AssetId>(c.at("Material"), "texture");
+                    if (id)
+                    {
+                        check(assets != nullptr, "AssetStore required");
+                        const auto texture = assets->texture(id);
+                        check(texture.get() != nullptr, texture.error());
+                        registry.emplace<AssetRef<TextureAsset>>(entity, texture);
+                    }
+                }
+                if (c.contains("Collider"))
+                {
+                    const auto &collider = c.at("Collider");
+                    const auto shape = get<std::string>(collider, "shape");
+                    PhysicsBodyDesc body;
+                    body.shape = shape == "box" ? PhysicsBodyDesc::Shape::Box : shape == "sphere" ? PhysicsBodyDesc::Shape::Sphere
+                                                                                                  : PhysicsBodyDesc::Shape::Cylinder;
+                    body.position = transform.position();
+                    body.extents = get<glm::vec3>(collider, "extents");
+                    body.mass = c.contains("Rigidbody") ? get<float>(c.at("Rigidbody"), "mass") : 0;
+                    body.initialVelocity = c.contains("Rigidbody") ? get<glm::vec3>(c.at("Rigidbody"), "velocity") : glm::vec3{0};
+                    // Install the ownership hook before allocating the body.
+                    auto &owned = registry.emplace<RigidBody>(entity);
+                    owned.shape = body.shape;
+                    owned.extents = body.extents;
+                    owned.body = scene.ensurePhysics().spawnBody(body);
+                    check(!owned.body.IsInvalid(), "physics allocation failed");
+                }
+                return entity;
+            }
+            catch (...)
+            {
+                if (created != entt::null)
+                {
+                    scene.destroyEntity(created);
+                }
+                throw;
+            }
+        }
+    }
+    entt::entity instantiateRoot(Scene &scene, const EntityDescription &description, AssetStore *assets)
+    {
+        validate(std::vector{description});
+        for (const auto entity : scene.registry().view<const EntityId>())
+        {
+            check(scene.registry().get<EntityId>(entity) != description.id, "duplicate runtime EntityId");
+        }
+        return createRuntimeEntity(scene, description, assets);
+    }
+    std::unique_ptr<Scene> instantiate(const std::vector<EntityDescription> &entities, AssetStore *assets)
+    {
+        validate(entities);
+        auto scene = std::make_unique<Scene>();
+        auto &registry = scene->registry();
+        std::map<EntityId, entt::entity> index;
+        for (const auto &description : entities)
+        {
+            index.emplace(description.id, createRuntimeEntity(*scene, description, assets));
+        }
+        for (const auto &description : entities)
+        {
+            attachToParent(registry, index.at(description.id), description.parent ? index.at(description.parent) : entt::null);
+        }
+        updateWorldTransforms(registry);
+        return scene;
+    }
+} // namespace engine

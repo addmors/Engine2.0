@@ -1,0 +1,11 @@
+version: 1
+name: Candy Demo
+asset_root: assets
+startup_scene: examples/demo/main.scene.yaml
+cache_root: .candy/cache
+build_root: .candy/build
+window:
+    title: Candy Demo
+    width: 1920
+    height: 1080
+    resizable: true

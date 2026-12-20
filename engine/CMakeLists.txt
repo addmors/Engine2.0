@@ -16,6 +16,8 @@ add_library(engine STATIC
     src/scene/Terrain.cpp
     src/scene/TerrainMesh.cpp
     src/scene/Primitives.cpp
+    src/scene/SceneDocument.cpp
+    src/scene/Descriptions.cpp
     src/scene/Scene.cpp
     src/scene/TransformSystem.cpp
     src/physics/PhysicsWorld.cpp

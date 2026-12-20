@@ -1,0 +1,7 @@
+﻿version: 1
+name: Saved Demo Edit
+asset_root: assets
+startup_scene: scenes/main.scene.yaml
+cache_root: .candy/cache
+build_root: .candy/build
+window: {title: Saved Demo Edit, width: 1280, height: 720, resizable: true}

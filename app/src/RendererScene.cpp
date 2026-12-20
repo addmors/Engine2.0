@@ -15,7 +15,7 @@
 
 int application::runRendererScene(const LaunchOptions& options)
 {
-    const auto& [exitCode, selftest, smoke, staticScene, skinnedScene, uiScene, passesScene, renderer, frameLimit] = options;
+    const auto& [exitCode, selftest, smoke, staticScene, skinnedScene, uiScene, passesScene, renderer, frameLimit, project] = options;
     engine::WindowDesc desc;
     desc.width = 960;
     desc.height = 540;

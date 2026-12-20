@@ -5,6 +5,7 @@
 
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Scene.hpp>
+#include <engine/scene/Descriptions.hpp>
 
 #include "RenderAssets.hpp"
 #include "ShapeVisuals.hpp"
@@ -13,15 +14,21 @@ namespace game {
 
 entt::entity spawnProp(engine::Scene& scene, const engine::PhysicsBodyDesc& desc)
 {
-    engine::PhysicsWorld& physics = scene.ensurePhysics();
-    const JPH::BodyID body = physics.spawnBody(desc);
-
-    const RenderAssets& assets = scene.registry().ctx().get<RenderAssets>();
-
-    const entt::entity entity = scene.createEntity("prop");
+    engine::EntityDescription description;
+    for (const char* type : {"Name", "Transform", "Collider", "Rigidbody"}) {
+        description.components.emplace(type, engine::describe(type));
+    }
+    engine::setProperty(description.components.at("Name"), "value", std::string{"prop"});
+    engine::setProperty(description.components.at("Transform"), "position", desc.position);
+    const auto shape = desc.shape == engine::PhysicsBodyDesc::Shape::Box ? "box"
+        : desc.shape == engine::PhysicsBodyDesc::Shape::Sphere ? "sphere" : "cylinder";
+    engine::setProperty(description.components.at("Collider"), "shape", std::string{shape});
+    engine::setProperty(description.components.at("Collider"), "extents", desc.extents);
+    engine::setProperty(description.components.at("Rigidbody"), "mass", desc.mass);
+    engine::setProperty(description.components.at("Rigidbody"), "velocity", desc.initialVelocity);
+    const entt::entity entity = engine::instantiateRoot(scene, description);
     entt::registry& registry = scene.registry();
-    registry.emplace<engine::RigidBody>(entity, engine::RigidBody{body, desc.shape, desc.extents});
-    registry.emplace<engine::WorldTransform>(entity);
+    const RenderAssets& assets = registry.ctx().get<RenderAssets>();
     registry.emplace<engine::MeshRenderer>(entity,
         engine::MeshRenderer{assets.meshFor(desc.shape), RenderAssets::colorFor(desc.shape)});
 

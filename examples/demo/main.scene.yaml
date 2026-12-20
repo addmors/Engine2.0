@@ -1,0 +1,47 @@
+version: 1
+name: Candy Demo
+entities:
+  - id: "20000000000000000000000000000001"
+    parent: "00000000000000000000000000000000"
+    components:
+      Name:
+        version: 1
+        properties: {value: Resource triangle 1}
+      Transform:
+        version: 1
+        properties:
+          position: [2, 3, 0]
+          rotation: [0, 0, 0]
+          scale: [1, 1, 1]
+      Mesh:
+        version: 1
+        properties: {model: "10000000000000000000000000000001"}
+      Material:
+        version: 1
+        properties:
+          color: [1, 1, 1]
+          texture: "00000000000000000000000000000000"
+          metallic: 0
+          roughness: 0.5
+  - id: "20000000000000000000000000000002"
+    parent: "00000000000000000000000000000000"
+    components:
+      Name:
+        version: 1
+        properties: {value: Resource triangle 2}
+      Transform:
+        version: 1
+        properties:
+          position: [-2, 3, 0]
+          rotation: [0, 0, 0]
+          scale: [1, 1, 1]
+      Mesh:
+        version: 1
+        properties: {model: "10000000000000000000000000000001"}
+      Material:
+        version: 1
+        properties:
+          color: [1, 1, 1]
+          texture: "00000000000000000000000000000000"
+          metallic: 0
+          roughness: 0.5

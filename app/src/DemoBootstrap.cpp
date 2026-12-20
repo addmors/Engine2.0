@@ -57,16 +57,26 @@ void DemoSession::bootstrap()
             }
             return renderer.createTexture(*image, srgb);
         };
-        const auto uploadTexture = [&uploadImage](auto& pending, bool srgb) {
-            return uploadImage(pending.get(), srgb);
+        const auto texture = [this](const char* path) {
+            const bool projectAssets = project.assetRoot == std::filesystem::path{CANDY_ASSETS_DIR};
+            auto& resources = projectAssets ? assetRegistry : adapterRegistry;
+            auto& store = projectAssets ? assetStore : adapterStore;
+            const auto id = resources.import(path, engine::AssetType::Texture, true);
+            const auto ref = store.texture(id);
+            if (!ref.get()) { throw std::runtime_error(ref.error()); }
+            return ref.get()->gpu;
         };
-        std::array terrainImages{
-            decodeTexture(assetsDir / "terrain/blendMap.png"),
-            decodeTexture(assetsDir / "terrain/grass.png"),
-            decodeTexture(assetsDir / "terrain/rTexture.png"),
-            decodeTexture(assetsDir / "terrain/gTexture.png"),
-            decodeTexture(assetsDir / "terrain/bTexture.png"),
+        const std::array terrainTextures{
+            texture("terrain/blendMap.png"), texture("terrain/grass.png"),
+            texture("terrain/rTexture.png"), texture("terrain/gTexture.png"),
+            texture("terrain/bTexture.png"),
         };
+        engine::Log::info("Scene '{}' loaded: {} entities from {}", document.name,
+            document.entities.size(), project.startupScene.string());
+        for (const auto& entity : document.entities) {
+            const auto position = std::get<glm::vec3>(engine::property(entity.components.at("Transform"), "position"));
+            engine::Log::info("Authored entity {} position [{}, {}, {}]", entity.id.value.string(), position.x, position.y, position.z);
+        }
         // Assimp uses an independent importer per read. Keep all renderer and
         // registry operations on the main thread while the rig loads.
         auto dragonLoad = std::async(std::launch::async, [assetsDir, decodeTexture] {
@@ -118,11 +128,11 @@ void DemoSession::bootstrap()
                 engine::TerrainRenderer{
                     renderer.uploadMesh(terrainMesh),
                     {
-                        uploadTexture(terrainImages[0], true),
-                        uploadTexture(terrainImages[1], true),
-                        uploadTexture(terrainImages[2], true),
-                        uploadTexture(terrainImages[3], true),
-                        uploadTexture(terrainImages[4], true),
+                        terrainTextures[0],
+                        terrainTextures[1],
+                        terrainTextures[2],
+                        terrainTextures[3],
+                        terrainTextures[4],
                     },
                 });
 

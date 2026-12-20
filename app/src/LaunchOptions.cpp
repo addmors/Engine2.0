@@ -2,6 +2,7 @@
 #include "ProjectSelfTest.hpp"
 #include "AssetSelfTest.hpp"
 #include "SelfTest.hpp"
+#include "SceneSelfTest.hpp"
 #include <engine/core/Log.hpp>
 #include <engine/project/ProjectContext.hpp>
 #include <filesystem>
@@ -24,6 +25,9 @@ application::LaunchOptions application::parseLaunchOptions(int argc, char* argv[
     }
     if (std::ranges::find(args, std::string_view{"--selftest-assets"}) != args.end()) {
         return LaunchOptions{.exitCode = selftest::runAssetStore() ? 0 : 1};
+    }
+    if (std::ranges::find(args, std::string_view{"--selftest-scenes"}) != args.end()) {
+        return LaunchOptions{.exitCode = selftest::runScenes() ? 0 : 1};
     }
     if (std::ranges::find(args, std::string_view{"--selftest-cpu"}) != args.end()) {
         return LaunchOptions{.exitCode = selftest::runProject() && selftest::runHeadless() ? 0 : 1};
@@ -50,8 +54,8 @@ application::LaunchOptions application::parseLaunchOptions(int argc, char* argv[
             project->name, project->assetRoot.string(), project->startupScene.string());
         return LaunchOptions{.exitCode = 0};
     }
-    if (mode != "demo" || project) {
-        throw std::runtime_error("Project runtime/editor is not implemented yet; use --check-project to validate data or run demo without --project");
+    if (mode != "demo") {
+        throw std::runtime_error("Editor/player is not implemented yet; use --mode=demo");
     }
     std::string_view renderer = "vulkan";
     for (size_t index = 0; index < args.size(); ++index) {
@@ -85,7 +89,10 @@ application::LaunchOptions application::parseLaunchOptions(int argc, char* argv[
             if (value.starts_with("--frames=")) { frameLimit = static_cast<unsigned>(std::stoul(std::string{value.substr(9)})); }
         }
     }
+    if (!selftest && !smoke && !staticScene && !skinnedScene && !passesScene && !project) {
+        project = engine::ProjectContext::load(std::filesystem::path{CANDY_ASSETS_DIR}.parent_path() / "demo.candy.yaml");
+    }
     return {.selftest = selftest, .smoke = smoke, .staticScene = staticScene,
         .skinnedScene = skinnedScene, .uiScene = uiScene, .passesScene = passesScene,
-        .renderer = renderer, .frameLimit = frameLimit};
+        .renderer = renderer, .frameLimit = frameLimit, .project = std::move(project)};
 }

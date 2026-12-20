@@ -15,7 +15,7 @@
 
 int application::runRuntime(const LaunchOptions& options)
 {
-    const auto& [exitCode, selftest, smoke, staticScene, skinnedScene, uiScene, passesScene, renderer, frameLimit] = options;
+    const auto& [exitCode, selftest, smoke, staticScene, skinnedScene, uiScene, passesScene, renderer, frameLimit, project] = options;
     engine::Log::info("starting (selftest: {}, renderer: {})", selftest, renderer);
 
     if (smoke && renderer != "vulkan") {
@@ -49,6 +49,12 @@ int application::runRuntime(const LaunchOptions& options)
         desc.title = "candy [selftest]";
     }
 
+    if (!selftest && project) {
+        desc.width = project->windowWidth;
+        desc.height = project->windowHeight;
+        desc.title = project->windowTitle;
+        desc.resizable = project->resizable;
+    }
     desc.api = renderer == "vulkan" ? engine::WindowApi::Vulkan : engine::WindowApi::OpenGL;
     engine::Window window{desc};
     std::unique_ptr<engine::Renderer> graphics;
@@ -84,7 +90,8 @@ int application::runRuntime(const LaunchOptions& options)
         return 0;
     }
 
-    const int result = game::run(window, input, *ui, *graphics, frameLimit);
+    if (!project) { throw std::runtime_error("Demo requires a project"); }
+    const int result = game::run(window, input, *ui, *graphics, *project, frameLimit);
     ui.reset();
     if (renderer == "vulkan" && !engine::finishVulkanValidation(*graphics)) { return 1; }
     return result;

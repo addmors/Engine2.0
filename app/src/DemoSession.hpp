@@ -1,6 +1,8 @@
 #pragma once
 
 #include <engine/core/Time.hpp>
+#include <engine/scene/SceneDocument.hpp>
+#include <engine/project/ProjectContext.hpp>
 #include <engine/scene/Camera.hpp>
 #include <engine/scene/Scene.hpp>
 #include "Game.hpp"
@@ -10,7 +12,7 @@ namespace game {
 // Owns the demo world; platform services outlive the session.
 class DemoSession final {
 public:
-    DemoSession(engine::Window& window, engine::Input& input, engine::Ui& ui, engine::Renderer& renderer);
+    DemoSession(engine::Window& window, engine::Input& input, engine::Ui& ui, engine::Renderer& renderer, const engine::ProjectContext& project);
     ~DemoSession();
     DemoSession(const DemoSession&) = delete;
     DemoSession& operator=(const DemoSession&) = delete;
@@ -28,7 +30,14 @@ private:
     engine::Input& input;
     engine::Ui& ui;
     engine::Renderer& renderer;
-    engine::Scene scene;
+    engine::ProjectContext project;
+    engine::AssetRegistry assetRegistry;
+    engine::AssetStore assetStore;
+    engine::AssetRegistry adapterRegistry{CANDY_ASSETS_DIR};
+    engine::AssetStore adapterStore{adapterRegistry, &renderer};
+    engine::SceneInstance loaded;
+    engine::SceneDocument& document = loaded.document;
+    engine::Scene& scene = *loaded.runtime;
     entt::registry& registry = scene.registry();
     engine::PhysicsWorld* physics = nullptr;
     entt::entity terrainEntity = entt::null;

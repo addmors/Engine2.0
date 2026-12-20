@@ -1,5 +1,6 @@
 #pragma once
 #include <optional>
+#include <engine/project/ProjectContext.hpp>
 #include <string_view>
 
 namespace application {
@@ -13,6 +14,7 @@ struct LaunchOptions {
     bool passesScene = false;
     std::string_view renderer = "vulkan";
     unsigned frameLimit = 0;
+    std::optional<engine::ProjectContext> project;
 };
 LaunchOptions parseLaunchOptions(int argc, char* argv[]);
 int runRendererScene(const LaunchOptions& options);

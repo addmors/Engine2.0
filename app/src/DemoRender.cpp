@@ -23,6 +23,13 @@ void DemoSession::render()
         std::span<const glm::mat4> instances, const glm::vec3& color) {
         renderer.draw(engine::InstancedDraw{mesh, {instances.begin(), instances.end()}, color});
     };
+    const auto drawDescriptions = [this, &drawInstanced] {
+        const auto view = registry.view<const engine::MeshRenderer, const engine::WorldTransform, const engine::AssetRef<engine::ModelAsset>>();
+        for (const auto [entity, mesh, world, model] : view.each()) {
+            const std::array instances{world.matrix};
+            drawInstanced(mesh.mesh, instances, mesh.color);
+        }
+    };
     const auto drawColliders = [&overlays](engine::MeshHandle mesh,
         std::span<const glm::mat4> instances, const glm::vec3& color, float alpha) {
         overlays.push_back(engine::ColliderDraw{mesh, {instances.begin(), instances.end()}, color, alpha});
@@ -93,10 +100,12 @@ void DemoSession::render()
             assets.sphereMesh, buildInstances(engine::PhysicsBodyDesc::Shape::Sphere), {0.3F, 0.5F, 0.7F});
         drawInstanced(
             assets.cylinderMesh, buildInstances(engine::PhysicsBodyDesc::Shape::Cylinder), {0.4F, 0.6F, 0.4F});
+        drawDescriptions();
         renderer.endShadowPass();
 
         renderer.beginMainPass();
         renderer.drawSky();
+        drawDescriptions();
         if (terrainRenderer != nullptr) {
             renderer.draw(engine::TerrainDraw{terrainRenderer->mesh, terrainRenderer->textures});
         }

@@ -39,6 +39,8 @@
 #include "FootGrounding.hpp"
 #include "SelfTest.hpp"
 #include "AssetSelfTest.hpp"
+#include "DescriptionSelfTest.hpp"
+#include "SceneSelfTest.hpp"
 #include "RendererContractTest.hpp"
 #include "ShapeVisuals.hpp"
 #include "systems/AvatarSystem.hpp"
@@ -60,7 +62,7 @@ bool testRagdoll();
 // Headless suites: everything but the GL renderer. True = all passed.
 bool runHeadless()
 {
-    return runAssetStore() && testAssets() && testAnimation() && testIk() && testFootIk() && testPhysics()
+    return runScenes() && runDescriptions() && runAssetStore() && testAssets() && testAnimation() && testIk() && testFootIk() && testPhysics()
         && testPlayer() && testSceneGraph() && testAvatarEcs() && testRagdoll();
 }
 // M1a asset-layer check: parse the models from the 2017 project and log stats.
