@@ -488,7 +488,35 @@ namespace {
 class GlBackend final : public Renderer {
 public:
     std::expected<void, AssetError> init() override { return m_gl.init(); }
-    void resize(int width, int height) override { m_gl.resize(width, height); }
+    ~GlBackend() override { releaseViewport(); }
+    void resize(int width, int height) override {
+        m_windowWidth = width; m_windowHeight = height;
+        if (!m_editor) { m_gl.resize(width, height); }
+    }
+    void setViewportSize(int width, int height) override {
+        m_editor = true;
+        width = std::max(0, width); height = std::max(0, height);
+        if (width == m_targetWidth && height == m_targetHeight) { return; }
+        releaseViewport();
+        m_targetWidth = width; m_targetHeight = height;
+        if (!width || !height) { return; }
+        glCreateFramebuffers(1, &m_viewportFbo);
+        glCreateTextures(GL_TEXTURE_2D, 1, &m_viewportColor);
+        glTextureStorage2D(m_viewportColor, 1, GL_RGBA8, width, height);
+        glTextureParameteri(m_viewportColor, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTextureParameteri(m_viewportColor, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTextureParameteri(m_viewportColor, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTextureParameteri(m_viewportColor, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glCreateRenderbuffers(1, &m_viewportDepth);
+        glNamedRenderbufferStorage(m_viewportDepth, GL_DEPTH_COMPONENT24, width, height);
+        glNamedFramebufferTexture(m_viewportFbo, GL_COLOR_ATTACHMENT0, m_viewportColor, 0);
+        glNamedFramebufferRenderbuffer(m_viewportFbo, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, m_viewportDepth);
+        if (glCheckNamedFramebufferStatus(m_viewportFbo, GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+            releaseViewport(); throw std::runtime_error("Editor viewport framebuffer is incomplete");
+        }
+    }
+    uintptr_t viewportTexture() const override { return m_viewportColor; }
+    bool viewportFlipped() const override { return true; }
     MeshHandle uploadMesh(const Mesh& mesh) override { return {m_gl.uploadMesh(mesh)}; }
     void releaseMesh(MeshHandle mesh) override { m_gl.releaseMesh(mesh.value); }
     void releaseTexture(TextureHandle texture) override { m_gl.releaseTexture(texture.value); }
@@ -508,6 +536,10 @@ public:
     void endShadowPass() override { m_gl.endShadowPass(); }
     void beginMainPass() override
     {
+        if (m_editor) {
+            glBindFramebuffer(GL_FRAMEBUFFER, m_viewportFbo);
+            m_gl.resize(m_targetWidth, m_targetHeight);
+        }
         m_gl.beginFrame(GlRenderer::Environment{
             .view = m_environment.view,
             .projection = m_environment.projection,
@@ -519,7 +551,15 @@ public:
     void endMainPass() override { m_gl.finishFrame(); }
     void beginOverlayPass() override {}
     void endOverlayPass() override {}
-    void renderUi(Ui& ui) override { ui.renderFrame(); }
+    void renderUi(Ui& ui) override {
+        if (m_editor) {
+            glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            glViewport(0, 0, m_windowWidth, m_windowHeight);
+            glClearColor(0.08F, 0.08F, 0.08F, 1.0F);
+            glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        }
+        ui.renderFrame();
+    }
     void present(Window& window) override { window.swapBuffers(); }
     bool saveScreenshot(const std::string& path) override { return saveGlScreenshot(path); }
 
@@ -565,6 +605,16 @@ public:
     void drawSky() override { m_gl.drawSky(); }
 
 private:
+    void releaseViewport() {
+        if (m_viewportFbo) { glDeleteFramebuffers(1, &m_viewportFbo); }
+        if (m_viewportDepth) { glDeleteRenderbuffers(1, &m_viewportDepth); }
+        if (m_viewportColor) { glDeleteTextures(1, &m_viewportColor); }
+        m_viewportFbo = m_viewportDepth = m_viewportColor = 0;
+    }
+    bool m_editor = false;
+    int m_windowWidth = 0, m_windowHeight = 0;
+    int m_targetWidth = 0, m_targetHeight = 0;
+    unsigned m_viewportFbo = 0, m_viewportColor = 0, m_viewportDepth = 0;
     GlRenderer m_gl;
     Environment m_environment;
 };

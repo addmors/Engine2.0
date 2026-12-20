@@ -208,6 +208,8 @@ namespace engine
                     {
                         frame.descriptors.reset();
                     }
+                    m_viewColor.reset();
+                    m_viewDepth.reset();
                     m_sampler.reset();
                     m_shadowSampler.reset();
                     for (auto &texture : m_textures)
@@ -263,6 +265,23 @@ namespace engine
                     return std::unexpected(AssetError{AssetError::Kind::Unknown, e.what()});
                 }
             }
+            void setViewportSize(int width, int height) override
+            {
+                m_editorViewport = true;
+                width = std::max(width, 1);
+                height = std::max(height, 1);
+                if (m_viewExtent == vk::Extent2D{static_cast<uint32_t>(width), static_cast<uint32_t>(height)}) { return; }
+                waitIdle();
+                if (m_viewDescriptor) { ImGui_ImplVulkan_RemoveTexture(m_viewDescriptor); m_viewDescriptor = VK_NULL_HANDLE; }
+                m_viewExtent = vk::Extent2D{static_cast<uint32_t>(width), static_cast<uint32_t>(height)};
+                m_viewColor = m_resources->image(m_vkDevice, m_viewExtent, static_cast<vk::Format>(m_swapchain->bootstrap.image_format),
+                    vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eSampled, vk::ImageAspectFlagBits::eColor);
+                m_viewDepth = m_resources->image(m_vkDevice, m_viewExtent, vk::Format::eD32Sfloat,
+                    vk::ImageUsageFlagBits::eDepthStencilAttachment, vk::ImageAspectFlagBits::eDepth);
+                m_viewDescriptor = ImGui_ImplVulkan_AddTexture(static_cast<VkSampler>(*m_sampler), static_cast<VkImageView>(*m_viewColor.view), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            }
+            uintptr_t viewportTexture() const override { return reinterpret_cast<uintptr_t>(m_viewDescriptor); }
+
             void resize(int width, int height) override { m_dirty = m_dirty || width != m_width || height != m_height; }
             MeshHandle uploadMesh(const Mesh &mesh) override
             {
@@ -653,6 +672,7 @@ namespace engine
                     Log::error("Vulkan UI shutdown wait: {}", e.what());
                 }
                 clearUiData();
+                if (m_viewDescriptor) { ImGui_ImplVulkan_RemoveTexture(m_viewDescriptor); m_viewDescriptor = VK_NULL_HANDLE; }
                 ImGui_ImplVulkan_Shutdown();
                 m_uiInitialized = false;
             }
@@ -1283,8 +1303,14 @@ namespace engine
                 command.pipelineBarrier2(vk::DependencyInfo{}.setImageMemoryBarriers(shadowBarrier));
                 auto barrier = vk::ImageMemoryBarrier2{}.setImage(m_swapchain->images[image]).setSrcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED).setDstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED).setSubresourceRange(vk::ImageSubresourceRange{vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1}).setOldLayout(vk::ImageLayout::eUndefined).setNewLayout(vk::ImageLayout::eColorAttachmentOptimal).setSrcStageMask(vk::PipelineStageFlagBits2::eColorAttachmentOutput).setDstStageMask(vk::PipelineStageFlagBits2::eColorAttachmentOutput).setDstAccessMask(vk::AccessFlagBits2::eColorAttachmentWrite);
                 command.pipelineBarrier2(vk::DependencyInfo{}.setImageMemoryBarriers(barrier));
+                const auto sceneExtent = m_editorViewport ? m_viewExtent : extent;
+                if (m_editorViewport) {
+                    auto targetBarrier = barrier;
+                    targetBarrier.setImage(m_viewColor.image).setSrcStageMask(vk::PipelineStageFlagBits2::eFragmentShader).setSrcAccessMask(vk::AccessFlagBits2::eShaderSampledRead);
+                    command.pipelineBarrier2(vk::DependencyInfo{}.setImageMemoryBarriers(targetBarrier));
+                }
                 const auto depthBarrier = vk::ImageMemoryBarrier2{}
-                                              .setImage(m_swapchain->depth[m_frame].image)
+                                              .setImage(m_editorViewport ? m_viewDepth.image : m_swapchain->depth[m_frame].image)
                                               .setSrcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
                                               .setDstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
                                               .setSubresourceRange(vk::ImageSubresourceRange{vk::ImageAspectFlagBits::eDepth, 0, 1, 0, 1})
@@ -1295,12 +1321,12 @@ namespace engine
                                               .setDstStageMask(vk::PipelineStageFlagBits2::eEarlyFragmentTests | vk::PipelineStageFlagBits2::eLateFragmentTests)
                                               .setDstAccessMask(vk::AccessFlagBits2::eDepthStencilAttachmentRead | vk::AccessFlagBits2::eDepthStencilAttachmentWrite);
                 command.pipelineBarrier2(vk::DependencyInfo{}.setImageMemoryBarriers(depthBarrier));
-                const auto depth = vk::RenderingAttachmentInfo{}.setImageView(*m_swapchain->depth[m_frame].view).setImageLayout(vk::ImageLayout::eDepthAttachmentOptimal).setLoadOp(vk::AttachmentLoadOp::eClear).setStoreOp(vk::AttachmentStoreOp::eDontCare).setClearValue(vk::ClearValue{vk::ClearDepthStencilValue{1.0f, 0}});
-                const auto color = vk::RenderingAttachmentInfo{}.setImageView(*m_swapchain->views[image]).setImageLayout(vk::ImageLayout::eColorAttachmentOptimal).setLoadOp(vk::AttachmentLoadOp::eClear).setStoreOp(vk::AttachmentStoreOp::eStore).setClearValue(vk::ClearValue{vk::ClearColorValue{std::array{0.18f, 0.30f, 0.48f, 1.0f}}});
-                command.beginRendering(vk::RenderingInfo{}.setRenderArea(vk::Rect2D{{0, 0}, extent}).setLayerCount(1).setColorAttachments(color).setPDepthAttachment(&depth));
+                const auto depth = vk::RenderingAttachmentInfo{}.setImageView(m_editorViewport ? *m_viewDepth.view : *m_swapchain->depth[m_frame].view).setImageLayout(vk::ImageLayout::eDepthAttachmentOptimal).setLoadOp(vk::AttachmentLoadOp::eClear).setStoreOp(vk::AttachmentStoreOp::eDontCare).setClearValue(vk::ClearValue{vk::ClearDepthStencilValue{1.0f, 0}});
+                const auto color = vk::RenderingAttachmentInfo{}.setImageView(m_editorViewport ? *m_viewColor.view : *m_swapchain->views[image]).setImageLayout(vk::ImageLayout::eColorAttachmentOptimal).setLoadOp(vk::AttachmentLoadOp::eClear).setStoreOp(vk::AttachmentStoreOp::eStore).setClearValue(vk::ClearValue{vk::ClearColorValue{std::array{0.18f, 0.30f, 0.48f, 1.0f}}});
+                command.beginRendering(vk::RenderingInfo{}.setRenderArea(vk::Rect2D{{0, 0}, sceneExtent}).setLayerCount(1).setColorAttachments(color).setPDepthAttachment(&depth));
                 command.bindPipeline(vk::PipelineBindPoint::eGraphics, *m_swapchain->pipeline);
-                command.setViewport(0, vk::Viewport{0, 0, static_cast<float>(extent.width), static_cast<float>(extent.height), 0, 1});
-                command.setScissor(0, vk::Rect2D{{0, 0}, extent});
+                command.setViewport(0, vk::Viewport{0, 0, static_cast<float>(sceneExtent.width), static_cast<float>(sceneExtent.height), 0, 1});
+                command.setScissor(0, vk::Rect2D{{0, 0}, sceneExtent});
                 for (const auto &packet : m_packets)
                 {
                     if (packet.pass == Packet::Pass::Shadow)
@@ -1322,6 +1348,20 @@ namespace engine
                     }
                     command.bindPipeline(vk::PipelineBindPoint::eGraphics, selected);
                     recordPacket(command, packet);
+                }
+                if (m_editorViewport) {
+                    command.endRendering();
+                    auto sampled = barrier;
+                    sampled.setImage(m_viewColor.image).setOldLayout(vk::ImageLayout::eColorAttachmentOptimal).setNewLayout(vk::ImageLayout::eShaderReadOnlyOptimal).setSrcAccessMask(vk::AccessFlagBits2::eColorAttachmentWrite).setDstStageMask(vk::PipelineStageFlagBits2::eFragmentShader).setDstAccessMask(vk::AccessFlagBits2::eShaderSampledRead);
+                    command.pipelineBarrier2(vk::DependencyInfo{}.setImageMemoryBarriers(sampled));
+                    auto uiDepthBarrier = depthBarrier;
+                    uiDepthBarrier.setImage(m_swapchain->depth[m_frame].image);
+                    command.pipelineBarrier2(vk::DependencyInfo{}.setImageMemoryBarriers(uiDepthBarrier));
+                    auto uiDepth = depth;
+                    uiDepth.setImageView(*m_swapchain->depth[m_frame].view);
+                    auto uiColor = color;
+                    uiColor.setImageView(*m_swapchain->views[image]);
+                    command.beginRendering(vk::RenderingInfo{}.setRenderArea(vk::Rect2D{{0, 0}, extent}).setLayerCount(1).setColorAttachments(uiColor).setPDepthAttachment(&uiDepth));
                 }
                 if (m_uiData.Valid)
                 {
@@ -1346,6 +1386,10 @@ namespace engine
                 command.end();
             }
 
+            bool m_editorViewport = false;
+            vk::Extent2D m_viewExtent{};
+            VulkanImage m_viewColor, m_viewDepth;
+            VkDescriptorSet m_viewDescriptor = VK_NULL_HANDLE;
             Window &m_window;
             Validation m_ownedValidation;
             Validation &m_validation;

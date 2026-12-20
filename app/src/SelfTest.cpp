@@ -1,4 +1,5 @@
 #include "TerrainSelfTest.hpp"
+#include "Editor.hpp"
 #include "engine/renderers/Components.hpp"
 #include "engine/physics/Components.hpp"
 #include "engine/animation/Components.hpp"
@@ -66,7 +67,7 @@ bool testRagdoll();
 // Headless suites: everything but the GL renderer. True = all passed.
 bool runHeadless()
 {
-    return runTerrainAssets() && runScenes() && runDescriptions() && runAssetStore() && testAssets() && testAnimation() && testIk() && testFootIk() && testPhysics()
+    return editor::testSettings() && runTerrainAssets() && runScenes() && runDescriptions() && runAssetStore() && testAssets() && testAnimation() && testIk() && testFootIk() && testPhysics()
         && testPlayer() && testSceneGraph() && testAvatarEcs() && testRagdoll();
 }
 // M1a asset-layer check: parse the models from the 2017 project and log stats.

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <expected>
+#include <cstdint>
 #include <memory>
 #include <string>
 
@@ -23,6 +24,11 @@ public:
 
     [[nodiscard]] virtual std::expected<void, AssetError> init() = 0;
     virtual void resize(int width, int height) = 0;
+    // Editor only: call between frames. Zero dimensions suspend scene rendering.
+    // The texture is a transient ImGui ID, valid until the next size change.
+    virtual void setViewportSize(int width, int height) = 0;
+    [[nodiscard]] virtual uintptr_t viewportTexture() const = 0;
+    [[nodiscard]] virtual bool viewportFlipped() const { return false; }
     [[nodiscard]] virtual MeshHandle uploadMesh(const Mesh& mesh) = 0;
     [[nodiscard]] virtual TextureHandle createTextureFromFile(
         const std::string& path, bool srgb = false) = 0;

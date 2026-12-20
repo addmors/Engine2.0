@@ -35,6 +35,7 @@ compile_commands.json
 # Local tool/IDE state
 CMakeUserPresets.json
 .cache/
+.candy/
 *.log
 *.dmp
 

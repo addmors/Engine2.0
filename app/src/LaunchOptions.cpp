@@ -3,6 +3,7 @@
 #include "AssetSelfTest.hpp"
 #include "SelfTest.hpp"
 #include "SceneSelfTest.hpp"
+#include "Editor.hpp"
 #include <engine/core/Log.hpp>
 #include <engine/project/ProjectContext.hpp>
 #include <filesystem>
@@ -22,6 +23,9 @@ application::LaunchOptions application::parseLaunchOptions(int argc, char* argv[
 
     if (std::ranges::find(args, std::string_view{"--selftest-project"}) != args.end()) {
         return LaunchOptions{.exitCode = selftest::runProject() ? 0 : 1};
+    }
+    if (std::ranges::find(args, std::string_view{"--selftest-editor"}) != args.end()) {
+        return LaunchOptions{.exitCode = editor::testSettings() ? 0 : 1};
     }
     if (std::ranges::find(args, std::string_view{"--selftest-assets"}) != args.end()) {
         return LaunchOptions{.exitCode = selftest::runAssetStore() ? 0 : 1};
@@ -54,8 +58,8 @@ application::LaunchOptions application::parseLaunchOptions(int argc, char* argv[
             project->name, project->assetRoot.string(), project->startupScene.string());
         return LaunchOptions{.exitCode = 0};
     }
-    if (mode != "demo") {
-        throw std::runtime_error("Editor/player is not implemented yet; use --mode=demo");
+    if (mode == "player") {
+        throw std::runtime_error("Player is not implemented yet; use --mode=demo or --mode=editor");
     }
     std::string_view renderer = "vulkan";
     for (size_t index = 0; index < args.size(); ++index) {
@@ -94,5 +98,6 @@ application::LaunchOptions application::parseLaunchOptions(int argc, char* argv[
     }
     return {.selftest = selftest, .smoke = smoke, .staticScene = staticScene,
         .skinnedScene = skinnedScene, .uiScene = uiScene, .passesScene = passesScene,
-        .renderer = renderer, .frameLimit = frameLimit, .project = std::move(project)};
+        .renderer = renderer, .frameLimit = frameLimit, .project = std::move(project), .editor = mode == "editor",
+        .editorVerify = std::ranges::find(args, std::string_view{"--editor-verify"}) != args.end()};
 }

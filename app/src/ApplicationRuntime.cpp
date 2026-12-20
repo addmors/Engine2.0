@@ -1,5 +1,6 @@
 #include "LaunchOptions.hpp"
 #include "Game.hpp"
+#include "Editor.hpp"
 #include "ProjectSelfTest.hpp"
 #include "AssetSelfTest.hpp"
 #include "SelfTest.hpp"
@@ -15,7 +16,7 @@
 
 int application::runRuntime(const LaunchOptions& options)
 {
-    const auto& [exitCode, selftest, smoke, staticScene, skinnedScene, uiScene, passesScene, renderer, frameLimit, project] = options;
+    const auto& [exitCode, selftest, smoke, staticScene, skinnedScene, uiScene, passesScene, renderer, frameLimit, project, editor, editorVerify] = options;
     engine::Log::info("starting (selftest: {}, renderer: {})", selftest, renderer);
 
     if (smoke && renderer != "vulkan") {
@@ -56,6 +57,7 @@ int application::runRuntime(const LaunchOptions& options)
         desc.resizable = project->resizable;
     }
     desc.api = renderer == "vulkan" ? engine::WindowApi::Vulkan : engine::WindowApi::OpenGL;
+    if (editor) { desc.resizable = true; desc.title = "Candy Editor"; }
     engine::Window window{desc};
     std::unique_ptr<engine::Renderer> graphics;
     if (renderer == "vulkan") { graphics = engine::createVulkanRenderer(window); }
@@ -91,7 +93,8 @@ int application::runRuntime(const LaunchOptions& options)
     }
 
     if (!project) { throw std::runtime_error("Demo requires a project"); }
-    const int result = game::run(window, input, *ui, *graphics, *project, frameLimit);
+    const int result = editor ? editor::run(window, *ui, *graphics, *project, frameLimit, editorVerify)
+                              : game::run(window, input, *ui, *graphics, *project, frameLimit);
     ui.reset();
     if (renderer == "vulkan" && !engine::finishVulkanValidation(*graphics)) { return 1; }
     return result;

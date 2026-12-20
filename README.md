@@ -39,8 +39,10 @@ Game. UI/resize и WSI stress описаны в [RENDERER.md](RENDERER.md).
 `--selftest-project` проверяет загрузчик, `--selftest-cpu` — проект и CPU-наборы.
 `--selftest-assets` проверяет реестр ресурсов, YAML-метаданные и CPU-владение;
 обычный `--selftest` также проверяет загрузку/освобождение ресурсов на GPU.
-Пример: `examples/minimal/project.candy.yaml`. Запуск сцены проекта появится
-в пункте 4; текущая демонстрация запускается без `--project`.
+Пример: `examples/minimal/project.candy.yaml`. Демо открывает стартовую сцену
+выбранного проекта; без `--project` открывается `demo.candy.yaml`.
+Режим редактора: `candy.exe --mode=editor` (также с `--project` и `--renderer=gl`).
+Управление, настройки и сценарий приёмки: [EDITOR.md](EDITOR.md).
 
 ## Структура и шейдеры
 

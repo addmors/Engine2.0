@@ -5,6 +5,7 @@ add_executable(candy
     src/Application.cpp
     src/LaunchOptions.cpp
     src/ApplicationRuntime.cpp
+    src/Editor.cpp
     src/RendererScene.cpp
     src/ProjectSelfTest.cpp
     src/AssetSelfTest.cpp
