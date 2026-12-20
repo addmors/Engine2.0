@@ -6,8 +6,10 @@
 
 | Путь | Что там | Таргет |
 |---|---|---|
-| `engine/` | Ядро (static lib). Публичные хедеры — `include/engine/`: `core/` (Log, Time, Input), `platform/` (Window), `ui/` (ImGui-оверлей), `assets/` (реестр/хранилище, Image, Model, Terrain), `geometry/` (Primitives, Aabb), `math/` (Frustum), `animation/` (Animator, IkSolver), `scene/` (Scene, Transform, иерархия, описания и YAML сцен; ECS на EnTT), `physics/` (PhysicsWorld, PlayerController, Ragdoll), `renderers/` (Renderer, Camera, SceneRenderer), `renderers/gl/` и `renderers/vk/`. Реализации — зеркально в `src/`. | `engine` |
-| `app/` | Exe `candy` — сцена: `Game.cpp`, `SelfTest.cpp` (селфтесты), `components/`, `systems/`. | `candy` |
+| `engine/` | Ядро (engine.dll). Публичные хедеры — `include/engine/`: `core/` (Log, Time, Input), `platform/` (Window), `ui/` (ImGui-оверлей), `assets/` (реестр/хранилище, Image, Model, Terrain), `geometry/` (Primitives, Aabb), `math/` (Frustum), `animation/` (Animator, IkSolver), `scene/` (Scene, Transform, иерархия, описания и YAML сцен; ECS на EnTT), `physics/` (PhysicsWorld, PlayerController, Ragdoll), `renderers/` (Renderer, Camera, SceneRenderer), `renderers/gl/` и `renderers/vk/`. Реализации — зеркально в `src/`. | `engine` |
+| `demo/` | Демо: свой `main.cpp`, Game/DemoSession, игровые `components/`, `systems/`, панели. | `candy` |
+| `editor/` | Редактор: свой `main.cpp`, Editor, локальные WorkspaceSettings. | `candy_editor` |
+| `tests/` | Свой `main.cpp`, TestRuntime, все CPU/GPU selftest-наборы и renderer fixtures; проверка настроек редактора — EditorSelfTest. | `candy_tests` |
 | `tools/` | Офлайн-инструменты (`blendmap_gen` — пересборка `assets/terrain/blendMap.png`). | `blendmap_gen` |
 | `shaders/gl/` | GLSL-шейдеры (`*.vert`/`*.frag`) + `inc/*.ubo` (общие UBO). Путь зашит в binary (`CANDY_SHADERS_DIR`). | — |
 | `assets/` | Ресурсы: `terrain/`, `effects/`, `water/` — текстуры (в git); `objects/` — бинарные модели 47 МБ (ignored, не читать). | — |
@@ -15,7 +17,7 @@
 
 Нужен Vulkan SDK 1.4 (VULKAN_SDK, glslc, validation layers) и драйвер Vulkan 1.4 с features/extensions из RENDERER.md. Debug включает synchronization validation. `shaders/vk/` компилируется при сборке в `build/<preset>/engine/shaders/` (CANDY_VK_SHADERS_DIR); includes отслеживает CMake.
 
-Тестового фреймворка (CTest/GTest) нет. Проверка кода — селфтесты внутри `candy` (см. ниже).
+Тестового фреймворка (CTest/GTest) нет. Проверка кода — селфтесты в отдельном `candy_tests` (см. ниже). Демо — `candy`, редактор — `candy_editor`; все exe и DLL лежат в `build/<preset>/bin/<Debug|Release>/`.
 
 ## Команды (PowerShell, из корня репо)
 
@@ -24,16 +26,16 @@
 cmake --preset debug              # или release
 
 # Сборка ОДНОГО таргета — предпочтительно:
-cmake --build --preset debug --target candy     # или: engine, blendmap_gen
+cmake --build --preset debug --target candy     # или: engine, candy_editor, candy_tests, blendmap_gen
 cmake --build --preset debug                    # полная сборка (медленнее)
 
 # Запуск — из корня репо (активы лежат относительно корня):
-.\build\debug\app\Debug\candy.exe
+.\build\debug\bin\Debug\candy.exe
 
 # Селфтесты (= тесты): headless-наборы (assets, animation, IK, foot IK, physics,
 # player, scene graph, avatar ECS, ragdoll) + выбранный рендерер (по умолчанию Vulkan). Exit code 1 = падение.
-.\build\debug\app\Debug\candy.exe --selftest
-.\build\debug\app\Debug\candy.exe --selftest --renderer=gl
+.\build\debug\bin\Debug\candy_tests.exe --selftest
+.\build\debug\bin\Debug\candy_tests.exe --selftest --renderer=gl
 ```
 
 - Правки в `engine/` → пересобрать `--target engine` (или сразу `candy` — подхватит).

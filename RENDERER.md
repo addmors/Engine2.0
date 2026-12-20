@@ -55,9 +55,9 @@ From the repository root in PowerShell:
 ```powershell
 cmake --preset debug
 cmake --build --preset debug --target candy
-.\build\debug\app\Debug\candy.exe --renderer=vulkan --vulkan-smoke
-.\build\debug\app\Debug\candy.exe --renderer=vulkan --selftest
-.\build\debug\app\Debug\candy.exe --renderer=gl --selftest
+.\build\debug\bin\Debug\candy_tests.exe --renderer=vulkan --vulkan-smoke
+.\build\debug\bin\Debug\candy_tests.exe --renderer=vulkan --selftest
+.\build\debug\bin\Debug\candy_tests.exe --renderer=gl --selftest
 ```
 
 The interactive smoke displays a textured mesh in a resizable GLFW_NO_API window;
@@ -157,8 +157,8 @@ future stages and are rejected explicitly. Skinned meshes are supported from sta
 Run the shared static fixture (Escape or close exits):
 
 ```powershell
-.\build\debug\app\Debug\candy.exe --static-scene --renderer=gl
-.\build\debug\app\Debug\candy.exe --static-scene --renderer=vulkan
+.\build\debug\bin\Debug\candy_tests.exe --static-scene --renderer=gl
+.\build\debug\bin\Debug\candy_tests.exe --static-scene --renderer=vulkan
 ```
 
 Add `--selftest` for 120 frames and automatic exit. The GL variant saves
@@ -219,8 +219,8 @@ changes to their algorithms.
 Run the same animated fixture on both backends:
 
 ```powershell
-.\build\debug\app\Debug\candy.exe --selftest --skinned-scene --renderer=gl
-.\build\debug\app\Debug\candy.exe --selftest --skinned-scene --renderer=vulkan
+.\build\debug\bin\Debug\candy_tests.exe --selftest --skinned-scene --renderer=gl
+.\build\debug\bin\Debug\candy_tests.exe --selftest --skinned-scene --renderer=vulkan
 ```
 
 Without --selftest the fixture remains interactive until Escape or close. The
@@ -247,11 +247,11 @@ existing fence-waiting readback path.
 ## Stage 7 shadows, sky and overlays
 
 ```powershell
-.\build\debug\app\Debug\candy.exe --selftest --passes-scene --renderer=gl
-.\build\debug\app\Debug\candy.exe --selftest --passes-scene --renderer=vulkan
+.\build\debug\bin\Debug\candy_tests.exe --selftest --passes-scene --renderer=gl
+.\build\debug\bin\Debug\candy_tests.exe --selftest --passes-scene --renderer=vulkan
 # Exercise the indexed-line fallback even on devices supporting polygon lines:
 $env:CANDY_VK_FORCE_LINES = '1'
-.\build\debug\app\Debug\candy.exe --selftest --passes-scene --renderer=vulkan
+.\build\debug\bin\Debug\candy_tests.exe --selftest --passes-scene --renderer=vulkan
 Remove-Item Env:CANDY_VK_FORCE_LINES
 ```
 
@@ -306,20 +306,20 @@ CPU and render selftests. Run from the repository root:
 
 ```powershell
 cmake --build --preset debug --target candy
-.\build\debug\app\Debug\candy.exe --renderer=vulkan
-.\build\debug\app\Debug\candy.exe --selftest --renderer=gl
-.\build\debug\app\Debug\candy.exe --selftest --renderer=vulkan
-.\build\debug\app\Debug\candy.exe --selftest --ui-scene --renderer=gl
-.\build\debug\app\Debug\candy.exe --selftest --ui-scene --renderer=vulkan
+.\build\debug\bin\Debug\candy.exe --renderer=vulkan
+.\build\debug\bin\Debug\candy_tests.exe --selftest --renderer=gl
+.\build\debug\bin\Debug\candy_tests.exe --selftest --renderer=vulkan
+.\build\debug\bin\Debug\candy_tests.exe --selftest --ui-scene --renderer=gl
+.\build\debug\bin\Debug\candy_tests.exe --selftest --ui-scene --renderer=vulkan
 # WSI/resource stress remains separately available:
-.\build\debug\app\Debug\candy.exe --selftest --vulkan-smoke --renderer=vulkan
+.\build\debug\bin\Debug\candy_tests.exe --selftest --vulkan-smoke --renderer=vulkan
 # Finite full-Game run, including the normal UI:
-.\build\debug\app\Debug\candy.exe --renderer=vulkan --frames=120
+.\build\debug\bin\Debug\candy.exe --renderer=vulkan --frames=120
 cmake --preset release
 cmake --build --preset release --target candy
-.\build\release\app\Release\candy.exe --selftest --renderer=vulkan
-.\build\release\app\Release\candy.exe --renderer=gl --frames=120
-.\build\release\app\Release\candy.exe --renderer=vulkan --frames=120
+.\build\release\bin\Release\candy_tests.exe --selftest --renderer=vulkan
+.\build\release\bin\Release\candy.exe --renderer=gl --frames=120
+.\build\release\bin\Release\candy.exe --renderer=vulkan --frames=120
 ```
 
 The pinned ImGui v1.93.0-docking Vulkan API uses PipelineInfoMain and dynamic
@@ -367,7 +367,7 @@ Stage 9 switches the default to Vulkan.
 
 ## Stage 9: Vulkan default
 
-Run candy.exe or candy.exe --selftest without a renderer option for Vulkan.
+Run candy.exe (demo) or candy_tests.exe (selftests) without a renderer option for Vulkan.
 --renderer=gl (also --renderer=opengl) selects the preserved GL renderer.
 Vulkan initialization failures remain explicit. README.md documents SDK/driver,
 shader compilation, builds and launches. Obsolete first-triangle shaders were

@@ -127,9 +127,9 @@ handles остаются до уничтожения renderer, GPU-память 
 Размеры, заголовок и resizable окна берутся из ProjectContext.
 
 ```powershell
-.\build\debug\app\Debug\candy.exe --check-project --project examples/minimal/project.candy.yaml
-.\build\debug\app\Debug\candy.exe --selftest-project
-.\build\debug\app\Debug\candy.exe --selftest-cpu
+.\build\debug\bin\Debug\candy.exe --check-project --project examples/minimal/project.candy.yaml
+.\build\debug\bin\Debug\candy_tests.exe --selftest-project
+.\build\debug\bin\Debug\candy_tests.exe --selftest-cpu
 ```
 
 Последние две команды не создают окно и не требуют GPU. Обычный `--selftest`
@@ -257,9 +257,9 @@ still require the existing local dragon files to show the legacy avatar; missing
 model data retains the existing fallback capsule. Packaging remains stage 17.
 
 ```powershell
-.\build\debug\app\Debug\candy.exe --selftest-scenes
-.\build\debug\app\Debug\candy.exe --project demo.candy.yaml --frames=120
-.\build\debug\app\Debug\candy.exe --project examples/minimal/project.candy.yaml --frames=120 --renderer=gl
+.\build\debug\bin\Debug\candy_tests.exe --selftest-scenes
+.\build\debug\bin\Debug\candy.exe --project demo.candy.yaml --frames=120
+.\build\debug\bin\Debug\candy.exe --project examples/minimal/project.candy.yaml --frames=120 --renderer=gl
 ```
 
 Scene CPU tests are also included in --selftest-cpu and renderer --selftest.

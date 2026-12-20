@@ -7,6 +7,12 @@
 
 namespace engine {
 
+std::shared_ptr<spdlog::logger>& Log::logger()
+{
+    static std::shared_ptr<spdlog::logger> instance = spdlog::default_logger();
+    return instance;
+}
+
 void Log::init(std::string_view loggerName)
 {
     auto consoleSink = std::make_shared<spdlog::sinks::stdout_color_sink_mt>();

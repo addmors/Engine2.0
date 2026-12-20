@@ -1,5 +1,5 @@
 #include "TerrainSelfTest.hpp"
-#include "Editor.hpp"
+#include "EditorSelfTest.hpp"
 #include "engine/renderers/Components.hpp"
 #include "engine/physics/Components.hpp"
 #include "engine/animation/Components.hpp"
@@ -41,7 +41,7 @@
 #include <engine/assets/Terrain.hpp>
 
 #include "components/AvatarComponents.hpp"
-#include "FootGrounding.hpp"
+#include <engine/animation/FootGrounding.hpp>
 #include "SelfTest.hpp"
 #include "AssetSelfTest.hpp"
 #include "DescriptionSelfTest.hpp"
@@ -67,7 +67,7 @@ bool testRagdoll();
 // Headless suites: everything but the GL renderer. True = all passed.
 bool runHeadless()
 {
-    return editor::testSettings() && runTerrainAssets() && runScenes() && runDescriptions() && runAssetStore() && testAssets() && testAnimation() && testIk() && testFootIk() && testPhysics()
+    return runEditorSettings() && runTerrainAssets() && runScenes() && runDescriptions() && runAssetStore() && testAssets() && testAnimation() && testIk() && testFootIk() && testPhysics()
         && testPlayer() && testSceneGraph() && testAvatarEcs() && testRagdoll();
 }
 // M1a asset-layer check: parse the models from the 2017 project and log stats.
@@ -437,7 +437,7 @@ bool testFootIk()
         reference.update(1.0F / 60.0F);
     }
 
-    game::FootGrounding feet;
+    engine::FootGrounding feet;
     engine::TwoBoneIk leftChain, rightChain;
     if (!feet.attach(animator, *dragon, scale, bindBottom)
         || !leftChain.attach(animator, "LeftUpLeg", "LeftLeg", "LeftFoot")

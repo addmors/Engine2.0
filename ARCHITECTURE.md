@@ -7,6 +7,32 @@
 
 ## Границы модулей
 
+Движок собирается в `engine.dll`; `candy` (демо), `candy_editor`, `candy_tests`
+и `blendmap_gen` — самостоятельные exe. Все runtime-файлы находятся рядом в
+`build/<preset>/bin/<Debug|Release>/`. Демо не линкует редактор и тесты;
+редактор не линкует DemoSession и игровые адаптеры. Исходники разнесены по
+`engine/`, `demo/`, `editor/`, `tests/` и `tools/`; общей папки `app/` больше нет.
+У каждого потребителя свой main.cpp и CMakeLists.txt. Тесты используют внутреннюю
+static support library демо и тип WorkspaceSettings из редактора; весь Editor.cpp
+в тестовый exe не линкуется. Проверка настроек находится в tests/src/EditorSelfTest.cpp.
+
+Общий `application/ApplicationHost` владеет окном, вводом, renderer и Ui,
+устанавливает input callbacks до ImGui и задаёт порядок уничтожения.
+`application/Application` и `LaunchOptions` также принадлежат DLL: общий запуск
+получает функции runtime/обработки команд от потребителя и не включает его хедеры.
+Специальные тестовые команды и GPU-проверки принадлежат tests/src/TestRuntime.cpp.
+`animation/FootGrounding` перенесён из демо в общий API; avatar ECS, ArmReach
+с игровыми настройками/панелью и DemoSession остаются адаптерами демо.
+
+GLFW, ImGui, spdlog и Jolt собираются как shared libraries: их глобальное
+состояние едино у движка и потребителей. Log::logger хранится внутри DLL.
+Публичный C++ API экспортируется через CMake WINDOWS_EXPORT_ALL_SYMBOLS;
+нужны согласованные MSVC x64, версии зависимостей, CRT (/MDd или /MD) и
+конфигурация. Стабильный ABI для смешивания компиляторов или Debug/Release
+не заявляется. Новые публичные глобальные данные потребуют явного
+dllimport/dllexport; предпочтительны функции доступа с реализацией в DLL.
+Отдельный player пока не реализован.
+
 | Модуль | Ответственность |
 |---|---|
 | `assets/` | AssetId, реестр, загрузка и владение ресурсами; CPU-данные mesh/model/image/terrain, анимационные клипы |
@@ -16,7 +42,9 @@
 | `renderers/` | Камера, draw-команды, GPU handles, компоненты отображения и backend Vulkan/GL |
 | `physics/` | Описания тел, коллайдеры, симуляция и компоненты физического состояния экземпляров |
 | `animation/` | Расчёт анимации/IK и компонент состояния аниматора |
-| `app/` | Игровая логика и адаптеры демонстрации, игровые теги, панели |
+| `demo/` | Игровая логика и адаптеры демонстрации, игровые теги, панели |
+| `editor/` | Оболочка редактора, UI и локальные настройки workspace |
+| `tests/` | CPU/GPU selftests, renderer fixtures и тестовые команды |
 
 `scene/Components.hpp` не является общим набором компонентов всего движка.
 Компоненты каждой подсистемы объявлены в её `Components.hpp`; потребитель подключает

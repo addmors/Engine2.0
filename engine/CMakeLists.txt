@@ -1,7 +1,11 @@
-# Engine static library: core (log/time), platform (window/input), ui (ImGui overlay).
+# Engine shared library: core (log/time), platform (window/input), ui (ImGui overlay).
 # Shared Renderer interface with Vulkan and OpenGL implementations.
 
-add_library(engine STATIC
+add_library(engine SHARED
+    src/application/Application.cpp
+    src/application/LaunchOptions.cpp
+    src/application/ApplicationHost.cpp
+    src/animation/FootGrounding.cpp
     src/project/ProjectContext.cpp
     src/core/Log.cpp
     src/core/Input.cpp
@@ -95,3 +99,6 @@ target_compile_definitions(engine PRIVATE
 )
 
 target_link_libraries(engine PUBLIC candy_warnings)
+
+# Export the existing C++ API; consumers must use the same MSVC/CRT/configuration.
+set_target_properties(engine PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON DEBUG_POSTFIX "")

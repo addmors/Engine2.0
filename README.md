@@ -20,17 +20,17 @@ Jolt использует согласованные SIMD-настройки, AV
 
 ```powershell
 cmake --preset debug
-cmake --build --preset debug --target candy
-.\build\debug\app\Debug\candy.exe
-.\build\debug\app\Debug\candy.exe --renderer=gl
-.\build\debug\app\Debug\candy.exe --selftest
-.\build\debug\app\Debug\candy.exe --selftest --renderer=gl
+cmake --build --preset debug --target candy candy_editor candy_tests blendmap_gen
+.\build\debug\bin\Debug\candy.exe
+.\build\debug\bin\Debug\candy.exe --renderer=gl
+.\build\debug\bin\Debug\candy_tests.exe --selftest
+.\build\debug\bin\Debug\candy_tests.exe --selftest --renderer=gl
 cmake --preset release
 cmake --build --preset release --target candy
-.\build\release\app\Release\candy.exe
+.\build\release\bin\Release\candy.exe
 ```
 
-`--selftest` проверяет CPU и выбранный backend, exit 0 — успех. Debug Vulkan
+`candy_tests.exe` без аргументов (или с `--selftest`) проверяет CPU и выбранный backend, exit 0 — успех. Debug Vulkan
 включает synchronization validation. `--frames=120` ограничивает обычный запуск
 Game. UI/resize и WSI stress описаны в [RENDERER.md](RENDERER.md).
 
@@ -41,14 +41,24 @@ Game. UI/resize и WSI stress описаны в [RENDERER.md](RENDERER.md).
 обычный `--selftest` также проверяет загрузку/освобождение ресурсов на GPU.
 Пример: `examples/minimal/project.candy.yaml`. Демо открывает стартовую сцену
 выбранного проекта; без `--project` открывается `demo.candy.yaml`.
-Режим редактора: `candy.exe --mode=editor` (также с `--project` и `--renderer=gl`).
+Режим редактора: `candy_editor.exe` (также с `--project` и `--renderer=gl`).
 Управление, настройки и сценарий приёмки: [EDITOR.md](EDITOR.md).
 
 ## Структура и шейдеры
 
+Движок — `engine.dll`; демо — `candy.exe`, редактор — `candy_editor.exe`,
+тесты и renderer fixtures — `candy_tests.exe`. Все exe и runtime DLL находятся
+рядом в `build/<preset>/bin/<Debug|Release>/`, включая `blendmap_gen.exe`.
+Флаги `--selftest-*` относятся к тестовому exe. Отдельный player появится
+при реализации его runtime.
+
 - `engine/` — core, platform, ui, assets, animation, scene, physics;
   `renderers/` — общий Renderer и реализации gl/vk.
-- `app/` — Game, SelfTest, компоненты и системы.
+- `demo/` — демо, игровые компоненты, системы и панели; свой main.cpp и CMakeLists.txt.
+- `editor/` — редактор и настройки workspace; свой main.cpp и CMakeLists.txt.
+- `tests/` — селфтесты, renderer fixtures и их запуск; свой main.cpp и CMakeLists.txt.
+- `engine/include/engine/application/` и `engine/src/application/` — общий запуск,
+  параметры командной строки и ApplicationHost внутри DLL; зависимостей от потребителей нет.
 - `shaders/vk/` — GLSL → SPIR-V через SDK glslc при сборке; includes
   отслеживаются CMake. Выход: `build/<preset>/engine/shaders/`, путь в binary
   задан через CANDY_VK_SHADERS_DIR.

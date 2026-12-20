@@ -10,7 +10,7 @@ class Model;
 class PhysicsWorld;
 }
 
-namespace game {
+namespace engine {
 
 // Tuning + live readouts for the foot pass (the ArmReach::IkTuning pattern):
 // constants live next to the per-frame blended state the loop inspects.
@@ -170,4 +170,4 @@ private:
     bool m_attached = false;
 };
 
-} // namespace game
+} // namespace engine

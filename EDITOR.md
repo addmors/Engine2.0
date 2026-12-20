@@ -4,9 +4,9 @@
 корня репозитория (путь проекта можно задать абсолютный, cwd менять не требуется):
 
 ```powershell
-.\build\debug\app\Debug\candy.exe --mode=editor
-.\build\debug\app\Debug\candy.exe --mode=editor --renderer=gl
-.\build\debug\app\Debug\candy.exe --mode=editor --project .\demo.candy.yaml
+.\build\debug\bin\Debug\candy_editor.exe
+.\build\debug\bin\Debug\candy_editor.exe --renderer=gl
+.\build\debug\bin\Debug\candy_editor.exe --project .\demo.candy.yaml
 ```
 
 Слева Scene Hierarchy, справа Inspector, снизу вкладки Assets / Console, в центре
@@ -51,9 +51,9 @@ Save / Discard / Cancel. Save As должен указывать существ�
 Автоматические проверки:
 
 ```powershell
-.\build\debug\app\Debug\candy.exe --selftest-editor
-.\build\debug\app\Debug\candy.exe --mode=editor --editor-verify
-.\build\debug\app\Debug\candy.exe --mode=editor --editor-verify --renderer=gl
+.\build\debug\bin\Debug\candy_tests.exe --selftest-editor
+.\build\debug\bin\Debug\candy_editor.exe --editor-verify
+.\build\debug\bin\Debug\candy_editor.exe --editor-verify --renderer=gl
 ```
 
 Первая проверка работает без окна/GPU и входит в `--selftest-cpu`. Она проверяет

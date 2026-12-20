@@ -1,4 +1,4 @@
-#include "LaunchOptions.hpp"
+#include "TestRuntime.hpp"
 #include "UiPanels.hpp"
 #include <engine/core/Log.hpp>
 #include <engine/platform/Window.hpp>
@@ -13,7 +13,7 @@
 #include <string>
 #include <utility>
 
-int application::runRendererScene(const LaunchOptions& options)
+int selftest::runRendererScene(const engine::application::LaunchOptions& options)
 {
     const auto& [exitCode, selftest, smoke, staticScene, skinnedScene, uiScene, passesScene, renderer, frameLimit, project, editor, editorVerify] = options;
     engine::WindowDesc desc;

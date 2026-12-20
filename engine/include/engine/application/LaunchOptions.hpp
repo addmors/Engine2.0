@@ -1,9 +1,13 @@
 #pragma once
 #include <optional>
+#include <filesystem>
+#include <engine/platform/Window.hpp>
 #include <engine/project/ProjectContext.hpp>
 #include <string_view>
 
-namespace application {
+namespace engine::application {
+enum class ApplicationKind { Demo, Editor, Tests };
+
 struct LaunchOptions {
     std::optional<int> exitCode;
     bool selftest = false;
@@ -18,7 +22,7 @@ struct LaunchOptions {
     bool editor = false;
     bool editorVerify = false;
 };
-LaunchOptions parseLaunchOptions(int argc, char* argv[]);
-int runRendererScene(const LaunchOptions& options);
-int runRuntime(const LaunchOptions& options);
-} // namespace application
+LaunchOptions parseLaunchOptions(int argc, char* argv[], ApplicationKind kind,
+    const std::filesystem::path& defaultProject);
+WindowDesc windowDescription(const LaunchOptions& options);
+} // namespace engine::application

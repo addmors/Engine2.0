@@ -39,11 +39,8 @@ public:
     }
 
     // Accesses the current application logger (rebindable via init()).
-    static std::shared_ptr<spdlog::logger>& logger()
-    {
-        static std::shared_ptr<spdlog::logger> instance = spdlog::default_logger();
-        return instance;
-    }
+    static std::shared_ptr<spdlog::logger>& logger();
+
 };
 
 } // namespace engine

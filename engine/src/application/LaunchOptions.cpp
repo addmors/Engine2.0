@@ -1,9 +1,4 @@
-#include "LaunchOptions.hpp"
-#include "ProjectSelfTest.hpp"
-#include "AssetSelfTest.hpp"
-#include "SelfTest.hpp"
-#include "SceneSelfTest.hpp"
-#include "Editor.hpp"
+#include <engine/application/LaunchOptions.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/project/ProjectContext.hpp>
 #include <filesystem>
@@ -14,31 +9,26 @@
 #include <string>
 #include <string_view>
 
-application::LaunchOptions application::parseLaunchOptions(int argc, char* argv[])
+engine::application::LaunchOptions engine::application::parseLaunchOptions(
+    int argc, char* argv[], ApplicationKind kind, const std::filesystem::path& defaultProject)
 {
     const std::span<char*> args{argv + 1, argv + argc};
-    const bool selftest = std::ranges::find(args, std::string_view{"--selftest"}) != args.end();
+    const bool selftest = kind == ApplicationKind::Tests;
     const bool smoke = std::ranges::find(args, std::string_view{"--vulkan-smoke"}) != args.end();
     const bool staticScene = std::ranges::find(args, std::string_view{"--static-scene"}) != args.end();
-
-    if (std::ranges::find(args, std::string_view{"--selftest-project"}) != args.end()) {
-        return LaunchOptions{.exitCode = selftest::runProject() ? 0 : 1};
-    }
-    if (std::ranges::find(args, std::string_view{"--selftest-editor"}) != args.end()) {
-        return LaunchOptions{.exitCode = editor::testSettings() ? 0 : 1};
-    }
-    if (std::ranges::find(args, std::string_view{"--selftest-assets"}) != args.end()) {
-        return LaunchOptions{.exitCode = selftest::runAssetStore() ? 0 : 1};
-    }
-    if (std::ranges::find(args, std::string_view{"--selftest-scenes"}) != args.end()) {
-        return LaunchOptions{.exitCode = selftest::runScenes() ? 0 : 1};
-    }
-    if (std::ranges::find(args, std::string_view{"--selftest-cpu"}) != args.end()) {
-        return LaunchOptions{.exitCode = selftest::runProject() && selftest::runHeadless() ? 0 : 1};
+    if (!selftest) {
+        for (const auto arg : args) {
+            const std::string_view value{arg};
+            if (value.starts_with("--selftest") || value == "--vulkan-smoke"
+                || value == "--static-scene" || value == "--skinned-scene"
+                || value == "--ui-scene" || value == "--passes-scene") {
+                throw std::runtime_error("Run renderer fixtures and selftests with candy_tests.exe");
+            }
+        }
     }
     std::optional<engine::ProjectContext> project;
     bool checkProject = false;
-    std::string_view mode = "demo";
+    std::string_view mode = kind == ApplicationKind::Editor ? "editor" : "demo";
     for (size_t index = 0; index < args.size(); ++index) {
         const std::string_view argument{args[index]};
         if (argument == "--check-project") { checkProject = true; }
@@ -60,6 +50,15 @@ application::LaunchOptions application::parseLaunchOptions(int argc, char* argv[
     }
     if (mode == "player") {
         throw std::runtime_error("Player is not implemented yet; use --mode=demo or --mode=editor");
+    }
+    if (kind == ApplicationKind::Editor && mode != "editor") {
+        throw std::runtime_error("Use candy.exe for the demo");
+    }
+    if (kind == ApplicationKind::Demo && mode != "demo") {
+        throw std::runtime_error("Use candy_editor.exe for the editor");
+    }
+    if (kind == ApplicationKind::Tests && mode != "demo") {
+        throw std::runtime_error("candy_tests.exe runs tests only");
     }
     std::string_view renderer = "vulkan";
     for (size_t index = 0; index < args.size(); ++index) {
@@ -94,10 +93,28 @@ application::LaunchOptions application::parseLaunchOptions(int argc, char* argv[
         }
     }
     if (!selftest && !smoke && !staticScene && !skinnedScene && !passesScene && !project) {
-        project = engine::ProjectContext::load(std::filesystem::path{CANDY_ASSETS_DIR}.parent_path() / "demo.candy.yaml");
+        project = engine::ProjectContext::load(defaultProject);
     }
     return {.selftest = selftest, .smoke = smoke, .staticScene = staticScene,
         .skinnedScene = skinnedScene, .uiScene = uiScene, .passesScene = passesScene,
         .renderer = renderer, .frameLimit = frameLimit, .project = std::move(project), .editor = mode == "editor",
         .editorVerify = std::ranges::find(args, std::string_view{"--editor-verify"}) != args.end()};
+}
+
+engine::WindowDesc engine::application::windowDescription(const LaunchOptions& options)
+{
+    WindowDesc desc;
+    if (options.selftest) {
+        desc.width = 1280;
+        desc.height = 720;
+        desc.title = "candy [selftest]";
+    } else if (options.project) {
+        desc.width = options.project->windowWidth;
+        desc.height = options.project->windowHeight;
+        desc.title = options.project->windowTitle;
+        desc.resizable = options.project->resizable;
+    }
+    desc.api = options.renderer == "vulkan" ? WindowApi::Vulkan : WindowApi::OpenGL;
+    if (options.editor) { desc.resizable = true; desc.title = "Candy Editor"; }
+    return desc;
 }

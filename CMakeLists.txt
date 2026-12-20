@@ -17,10 +17,17 @@ endif()
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 include(CompilerWarnings)
+# All consumers and DLL dependencies use the same dynamic MSVC runtime.
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
+# Keep executables and their runtime DLLs together, including offline tools.
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 include(Dependencies)
 
 add_subdirectory(engine)
-add_subdirectory(app)
+include(Applications)
+add_subdirectory(demo)
+add_subdirectory(editor)
+add_subdirectory(tests)
 add_subdirectory(tools)
 
 # candy as the startup project when opening the generated solution in Visual Studio.

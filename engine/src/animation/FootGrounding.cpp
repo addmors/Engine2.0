@@ -19,9 +19,9 @@
 #include <engine/core/Log.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
 
-#include "FootGrounding.hpp"
+#include <engine/animation/FootGrounding.hpp>
 
-namespace game {
+namespace engine {
 namespace {
 
 // Lowercased substring test (capsuleFitFromRig's bone-name matching).
@@ -444,4 +444,4 @@ void FootGrounding::updateFoot(engine::Animator& animator, const glm::mat4& mode
     animator.commitPose(pose);
 }
 
-} // namespace game
+} // namespace engine

@@ -5,7 +5,7 @@
 #include <glm/glm.hpp>
 
 #include "ArmReach.hpp"
-#include "FootGrounding.hpp"
+#include <engine/animation/FootGrounding.hpp>
 
 namespace engine {
 class Scene;
@@ -37,7 +37,7 @@ struct AvatarArmReach {
 };
 
 struct AvatarFootGrounding {
-    FootGrounding value;
+    engine::FootGrounding value;
 };
 
 // Avatar transform frozen at ragdoll activation: the doll seeded from it and
