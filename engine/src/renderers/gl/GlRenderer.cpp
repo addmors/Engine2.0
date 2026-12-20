@@ -409,7 +409,8 @@ void GlRenderer::drawColliders(uint32_t mesh, std::span<const glm::mat4> instanc
 
     glDisable(GL_DEPTH_TEST); // x-ray: visible through the visuals
     glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    // Compose coverage separately so an opaque scene stays opaque in a UI texture.
+    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     constexpr size_t chunk = static_cast<size_t>(maxInstances);
     for (size_t offset = 0; offset < instances.size(); offset += chunk) {
         const size_t count = std::min(chunk, instances.size() - offset);
@@ -437,7 +438,8 @@ void GlRenderer::drawTerrainWireframe(uint32_t mesh, const glm::vec3& color, flo
 
     glDepthMask(GL_FALSE); // lines only, scene underneath stays untouched
     glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    // Compose coverage separately so an opaque scene stays opaque in a UI texture.
+    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
     m_meshes[mesh - 1].draw();
     glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);

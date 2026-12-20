@@ -46,6 +46,8 @@ private:
     engine::FrameClock clock;
     int frameIndex = 0;
     bool rendererReady = false;
+    int viewportWidth = 1;
+    int viewportHeight = 1;
 };
 
 } // namespace game

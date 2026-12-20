@@ -1220,7 +1220,8 @@ namespace engine
                 pipeline.setStages(overlayStages);
                 // Overlay shaders consume only position; avoid unused-attribute validation warnings.
                 vertexInput.setVertexAttributeDescriptions(attributes.front());
-                attachment.setBlendEnable(true).setSrcColorBlendFactor(vk::BlendFactor::eSrcAlpha).setDstColorBlendFactor(vk::BlendFactor::eOneMinusSrcAlpha).setColorBlendOp(vk::BlendOp::eAdd).setSrcAlphaBlendFactor(vk::BlendFactor::eSrcAlpha).setDstAlphaBlendFactor(vk::BlendFactor::eOneMinusSrcAlpha).setAlphaBlendOp(vk::BlendOp::eAdd);
+                // Keep the composed scene opaque when sampled by ImGui.
+                attachment.setBlendEnable(true).setSrcColorBlendFactor(vk::BlendFactor::eSrcAlpha).setDstColorBlendFactor(vk::BlendFactor::eOneMinusSrcAlpha).setColorBlendOp(vk::BlendOp::eAdd).setSrcAlphaBlendFactor(vk::BlendFactor::eOne).setDstAlphaBlendFactor(vk::BlendFactor::eOneMinusSrcAlpha).setAlphaBlendOp(vk::BlendOp::eAdd);
                 blend.setAttachments(attachment);
                 depthState.setDepthTestEnable(false).setDepthWriteEnable(false);
                 next->colliderPipeline = m_vkDevice.createGraphicsPipelineUnique(nullptr, pipeline).value;

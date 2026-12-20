@@ -37,15 +37,8 @@ void DemoSession::update()
     // installed at bootstrap seed or tear the doll down.
     game::updateRagdollToggle(scene, avatar);
 
-    // Camera: editor-style controls â€” RMB drag orbits around the focus,
-    // MMB drag pans the focus point in the view plane, wheel dollies.
-    // Nothing responds to plain mouse movement, so reaching toward a
-    // panel can no longer swing the scene (the old always-on mouse-look
-    // did). WantCaptureMouse here lags one frame (read before ImGui's
-    // NewFrame); that only matters while a drag is already held â€” moving
-    // the pointer across a panel mid-drag freezes the camera instead of
-    // fighting the UI underneath.
-    if (!ImGui::GetIO().WantCaptureMouse) {
+    // The workspace handles viewport input; fullscreen uses raw input.
+    if (!settings.showUi) {
         const auto [mouseX, mouseY] = input.mouseDelta();
         if (input.mouseDown(GLFW_MOUSE_BUTTON_RIGHT)) {
             camera.orbitDrag(static_cast<float>(mouseX), static_cast<float>(mouseY));

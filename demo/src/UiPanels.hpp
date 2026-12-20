@@ -12,9 +12,8 @@ class Scene;
 
 namespace game::panels {
 
-// Full-viewport dockspace so panels can snap anywhere, like a real editor.
-// The host window is transparent and the central dock node is pass-through,
-// so the 3D scene stays visible and keeps receiving mouse clicks underneath.
+// Fixed demo workspace using the editor visual language.
+void initializeWorkspace();
 void drawDockspace(const ImGuiIO& io);
 
 void drawStatsWindow(const engine::FrameClock& clock, int frameIndex, bool& showDemo);

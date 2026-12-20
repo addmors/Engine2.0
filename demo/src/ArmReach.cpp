@@ -135,13 +135,8 @@ void ArmReach::drawPanel()
         return;
     }
     IkTuning& ik = m_tuning;
-    const ImGuiViewport* viewport = ImGui::GetMainViewport();
-    ImGui::SetNextWindowPos(ImVec2{viewport->WorkPos.x + 12.0F,
-        viewport->WorkPos.y + viewport->WorkSize.y - 480.0F}, ImGuiCond_FirstUseEver,
-        ImVec2{0.0F, 0.0F});
-    ImGui::SetNextWindowSize(ImVec2{300.0F, 240.0F}, ImGuiCond_FirstUseEver);
     if (ImGui::Begin("IK reach")) {
-        ImGui::TextDisabled("hold E: the arm reaches along the view axis");
+        ImGui::TextWrapped("Hold E: the arm reaches along the view axis.");
         ImGui::Checkbox("IK enabled", &ik.enabled);
         ImGui::Checkbox("draw targets", &ik.drawDebug);
         ImGui::SliderFloat("reach (m)", &ik.reachDistance, 0.2F, 1.0F);

@@ -1,6 +1,7 @@
 #include "TestRuntime.hpp"
 #include "UiPanels.hpp"
 #include <engine/core/Log.hpp>
+#include <engine/assets/Image.hpp>
 #include <engine/platform/Window.hpp>
 #include <engine/renderers/StaticSceneFixture.hpp>
 #include <engine/renderers/SkinnedSceneFixture.hpp>
@@ -8,6 +9,7 @@
 #include <engine/ui/Ui.hpp>
 #include <imgui.h>
 #include <filesystem>
+#include <array>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -124,6 +126,46 @@ int selftest::runRendererScene(const engine::application::LaunchOptions& options
             if (uiScene && frame == 145) { glfwIconifyWindow(window.handle()); engine::Window::pollEvents(); glfwRestoreWindow(window.handle()); }
         }
         ++frame;
+    }
+    if (selftest && uiScene) {
+        // A fully composed scene must not blend with the UI background again.
+        const auto [width, height] = window.framebufferSize();
+        graphics->setViewportSize(width, height);
+        std::filesystem::create_directories("artifacts/viewport-alpha");
+        std::array<std::string, 2> paths;
+        for (int background = 0; background < 2; ++background) {
+            engine::Window::pollEvents();
+            sceneUi->beginFrame();
+            auto* draw = ImGui::GetBackgroundDrawList();
+            const auto size = ImGui::GetMainViewport()->Size;
+            draw->AddRectFilled({0, 0}, size, background ? IM_COL32_WHITE : IM_COL32_BLACK);
+            const bool flipped = graphics->viewportFlipped();
+            draw->AddImage(static_cast<ImTextureID>(graphics->viewportTexture()), {0, 0}, size,
+                flipped ? ImVec2{0, 1} : ImVec2{0, 0}, flipped ? ImVec2{1, 0} : ImVec2{1, 1});
+            graphics->beginFrame(engine::staticSceneEnvironment(static_cast<float>(width) / static_cast<float>(height)));
+            graphics->beginMainPass();
+            graphics->endMainPass();
+            graphics->beginOverlayPass();
+            graphics->draw(engine::ColliderDraw{fixture.box,
+                {glm::scale(glm::mat4{1}, glm::vec3{10})}, {0.25F, 0.55F, 1.0F}, 0.30F});
+            graphics->endOverlayPass();
+            graphics->renderUi(*sceneUi);
+            paths[background] = std::string{"artifacts/viewport-alpha/"} + std::string{renderer}
+                + (background ? "-white.png" : "-black.png");
+            if (!graphics->saveScreenshot(paths[background])) { return 1; }
+            graphics->present(window);
+        }
+        const auto black = engine::loadImage(paths[0], 4);
+        const auto white = engine::loadImage(paths[1], 4);
+        if (!black || !white || black->width != white->width || black->height != white->height) { return 1; }
+        size_t changed = 0;
+        for (size_t pixel = 0; pixel < black->pixels.size(); pixel += 4) {
+            for (size_t channel = 0; channel < 3; ++channel) {
+                if (black->pixels[pixel + channel] != white->pixels[pixel + channel]) { ++changed; }
+            }
+        }
+        engine::Log::info("Viewport alpha regression: {} RGB channels depend on UI background", changed);
+        if (changed) { return 1; }
     }
     sceneUi.reset();
     if (skin && renderer == "vulkan" && !engine::finishVulkanValidation(*graphics)) { return 1; }

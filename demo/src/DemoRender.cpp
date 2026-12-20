@@ -37,7 +37,7 @@ void DemoSession::render()
     const engine::Environment environment{
         .view = camera.viewMatrix(),
         .projection = camera.projectionMatrix(
-            static_cast<float>(framebufferWidth) / static_cast<float>(framebufferHeight)),
+            static_cast<float>(viewportWidth) / static_cast<float>(viewportHeight)),
         .cameraPosition = camera.position(),
         .sunDirection = glm::normalize(glm::vec3{0.4F, -1.0F, 0.2F}),
     };

@@ -1,4 +1,6 @@
 #include "DemoSession.hpp"
+#include "UiPanels.hpp"
+#include <imgui.h>
 #include <engine/core/Input.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/platform/Window.hpp>
@@ -26,11 +28,13 @@ DemoSession::~DemoSession()
 
 int DemoSession::run(unsigned frameLimit)
 {
+    panels::initializeWorkspace();
+    ImGui::GetIO().IniFilename = nullptr;
     bootstrap();
     while (!window.shouldClose()) {
         update();
-        render();
         drawUi();
+        render();
         renderer.renderUi(ui);
         renderer.present(window);
         if (frameLimit && --frameLimit == 0) { window.requestClose(); }
