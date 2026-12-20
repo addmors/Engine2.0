@@ -108,7 +108,7 @@ void DemoSession::bootstrap()
             // flat spawn apron). Exact heights like the old plain+ramp â€” no
             // heightmap quantization, so heightAt(), the rendered mesh and
             // the physics collider agree to the last bit and grounding /
-            // foot IK stay verifiable on slopes.
+            // physical foot support stay verifiable on slopes.
             const engine::Terrain terrain = engine::Terrain::makeHills();
             startupStage("terrain heights");
             const auto terrainMesh = engine::generateTerrainMesh(terrain);
@@ -131,7 +131,7 @@ void DemoSession::bootstrap()
             physics->addStaticTerrain(terrain);
             startupStage("physics and terrain collider");
 
-            const glm::vec3 spawn{0.0F, terrain.heightAt(0.0F, 0.0F) + 2.0F, 0.0F};
+            const glm::vec3 spawn{0.0F, terrain.heightAt(0.0F, 0.0F) + 0.03F, 0.0F};
             camera.target = spawn; // capsule center â‰ˆ chest height of the avatar
             camera.distance = 7.0F;
 
@@ -221,14 +221,9 @@ void DemoSession::bootstrap()
                 input.addActionOnPress(GLFW_KEY_2, [this] { crossFadeAvatarTo(2); }); // Walking
                 input.addActionOnPress(GLFW_KEY_3, [this] { crossFadeAvatarTo(3); }); // Back-pedal
 
-                // IK chains: shoulder -> elbow -> wrist of the right arm, and
-                // both legs down to the ankles (the same bone names the
-                // ragdoll's part table uses). Attached once, updated per frame,
-                // reset when the ragdoll takes over.
+                // Hand sensor and reach target; physical legs own their stance.
                 auto& armComponent = registry.emplace<AvatarArmReach>(avatar);
                 armComponent.value.attach(animator);
-                auto& feetComponent = registry.emplace<AvatarFootGrounding>(avatar);
-                feetComponent.value.attach(animator, *model, avatarFit.scale, avatarFit.bindBottomY);
 
                 startupStage("avatar GPU upload and IK setup");
 
@@ -238,6 +233,11 @@ void DemoSession::bootstrap()
                 avatarFit.clipFeetY.reserve(animator.clipCount());
                 for (size_t clip = 0; clip < animator.clipCount(); ++clip) {
                     avatarFit.clipFeetY.push_back(animator.clipLowestPoint(clip));
+                    const auto gait = animator.measureGait(clip, avatarFit.scale);
+                    avatarFit.clipGroundSpeed.push_back(gait.groundSpeed);
+                    engine::Log::info("gait clip {} '{}': duration {:.3f}s, stance speed {:.3f} m/s, foot minima {:.3f}/{:.3f}m",
+                        clip, animator.clipName(clip), gait.duration, gait.groundSpeed,
+                        gait.leftMinHeight, gait.rightMinHeight);
                 }
                 startupStage("animation foot anchors");
                 engine::Log::info("avatar foot anchor: bind bottom {:.3f}, idle {:.3f}, walk {:.3f}, back {:.3f}",
@@ -265,6 +265,13 @@ void DemoSession::bootstrap()
             registry.ctx().get<game::RenderAssets>()
                 = game::RenderAssets{boxMesh, sphereMesh, cylinderMesh};
         }
+    }
+
+    if (auto* animation = registry.try_get<engine::AnimatorC>(avatar);
+        animation != nullptr && animation->animator != nullptr) {
+        animation->animator->update(0.0F);
+        game::updateAvatarWorldTransform(scene, avatar, camera.renderedYaw());
+        (void)registry.emplace<engine::RagdollC>(avatar);
     }
 
     engine::Log::info("Startup scene ready: {:.1f} ms",

@@ -8,7 +8,6 @@ add_executable(candy
     src/RendererScene.cpp
     src/ProjectSelfTest.cpp
     src/ArmReach.cpp
-    src/FootGrounding.cpp
     src/Game.cpp
     src/DemoInput.cpp
     src/DemoBootstrap.cpp

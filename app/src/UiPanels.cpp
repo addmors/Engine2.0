@@ -83,7 +83,7 @@ void drawAnimationPanel(engine::Animator& animator)
 
 void drawPhysicsPanel(engine::Scene& scene, const glm::vec3& spawnPoint,
     const glm::vec3& spawnVelocity, bool& ragdollToggleRequested,
-    bool& ragdollSelfCollide, bool ragdollActive, bool& showPropColliders, bool& showTerrainCollider)
+    bool& ragdollSelfCollide, bool avatarDead, bool& showPropColliders, bool& showTerrainCollider)
 {
     const auto& physics = scene.ensurePhysics();
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
@@ -115,11 +115,11 @@ void drawPhysicsPanel(engine::Scene& scene, const glm::vec3& spawnPoint,
         ImGui::Checkbox("terrain collider wireframe", &showTerrainCollider);
 
         ImGui::Separator();
-        ImGui::Text("avatar ragdoll: %s", ragdollActive ? "active" : "off");
-        if (ImGui::Button(ragdollActive ? "Restore animation" : "Make ragdoll")) {
+        ImGui::Text("avatar: %s", avatarDead ? "dead" : "alive (active physics)");
+        if (ImGui::Button(avatarDead ? "Respawn" : "Kill")) {
             ragdollToggleRequested = true; // applied in the next frame's update section
         }
-        ImGui::Checkbox("limb self-collision (on next activation)", &ragdollSelfCollide);
+        ImGui::Checkbox("limb self-collision (on respawn)", &ragdollSelfCollide);
         ImGui::TextDisabled(ragdollSelfCollide
                 ? "non-adjacent parts collide; joint-linked stay filtered"
                 : "parts never collide with each other (smoothest)");

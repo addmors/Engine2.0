@@ -23,6 +23,6 @@ void drawAnimationPanel(engine::Animator& animator);
 
 void drawPhysicsPanel(engine::Scene& scene, const glm::vec3& spawnPoint,
     const glm::vec3& spawnVelocity, bool& ragdollToggleRequested,
-    bool& ragdollSelfCollide, bool ragdollActive, bool& showPropColliders, bool& showTerrainCollider);
+    bool& ragdollSelfCollide, bool avatarDead, bool& showPropColliders, bool& showTerrainCollider);
 
 } // namespace game::panels

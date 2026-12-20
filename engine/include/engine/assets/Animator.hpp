@@ -50,6 +50,15 @@ public:
     [[nodiscard]] size_t currentClip() const { return m_currentClip; }
     [[nodiscard]] float currentTime() const { return m_time; }
     [[nodiscard]] float normalizedTime() const;
+    struct GaitProfile {
+        float duration = 0.0F;
+        float groundSpeed = 0.0F;
+        float leftMinHeight = 0.0F;
+        float rightMinHeight = 0.0F;
+    };
+    // Analyze in-place stance motion without changing the live animation.
+    [[nodiscard]] GaitProfile measureGait(size_t clipIndex, float modelScale, int samples = 120) const;
+    [[nodiscard]] std::string_view clipName(size_t clipIndex) const;
 
     // Lowest vertex Y of the model skinned by the given clip (model/render
     // space), sampled across the whole clip. Walk cycles dip the feet BELOW
@@ -57,6 +66,10 @@ public:
     // keep the planted foot exactly on the ground. Uses CPU skinning with the
     // same palette math as the GPU and does not disturb the live pose.
     [[nodiscard]] float clipLowestPoint(size_t clipIndex, int samples = 24) const;
+
+    // Current skinned vertices primarily weighted to this bone or its descendants.
+    // Used to fit physical shapes to the visible mesh, including heels and toes.
+    [[nodiscard]] std::vector<glm::vec3> skinnedVerticesForBone(std::string_view name) const;
 
     // ---- External pose driving (ragdoll) -----------------------------------
     // The ragdoll replaces clip sampling with simulated body transforms:

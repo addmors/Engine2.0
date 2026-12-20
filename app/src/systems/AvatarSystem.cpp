@@ -1,6 +1,7 @@
 #include "systems/AvatarSystem.hpp"
 
 #include <memory>
+#include <cmath>
 
 #include <GLFW/glfw3.h> // key codes for the reach binding (GLFW_INCLUDE_NONE is set globally)
 
@@ -23,9 +24,8 @@ engine::Scene* sceneFrom(entt::registry& registry)
     return found != nullptr ? *found : nullptr;
 }
 
-// Ragdoll activation. The caller only emplaced an empty RagdollC; everything
-// that must happen in lockstep lives here, so the mode can never be entered
-// half-way (the doll seeded from a stale transform, the capsule still walking).
+// Physical avatar construction shares one pose snapshot with the motor
+// target. A living avatar keeps its guide; a dead avatar parks it.
 void onRagdollConstruct(entt::registry& registry, const entt::entity entity)
 {
     engine::Scene* scene = sceneFrom(registry);
@@ -48,20 +48,22 @@ void onRagdollConstruct(entt::registry& registry, const entt::entity entity)
 
     ragdollComponent->ragdoll = std::make_unique<engine::Ragdoll>(
         *scene->physics(), *animatorComponent->animator, world->matrix, selfCollide, inertia);
+    registry.emplace_or_replace<RagdollAnimationTarget>(entity,
+        RagdollAnimationTarget{std::make_unique<engine::Animator>(*animatorComponent->animator)});
 
     // Freeze the pose the doll was seeded from: it must not spin with the
     // camera orbit afterwards.
-    (void)registry.emplace_or_replace<RagdollFrozenTransform>(entity, RagdollFrozenTransform{world->matrix});
+    const float yaw = glm::degrees(std::atan2(world->matrix[2].x, world->matrix[2].z)) - 180.0F;
+    (void)registry.emplace_or_replace<RagdollFrozenTransform>(entity, RagdollFrozenTransform{world->matrix, yaw});
 
     if (playerComponent != nullptr && playerComponent->controller != nullptr) {
-        playerComponent->controller->setEnabled(false);
+        const auto* settings = registry.ctx().find<DebugSettings>();
+        playerComponent->controller->setEnabled(settings == nullptr || !settings->avatarDead);
+        ragdollComponent->ragdoll->setStandingGuide(playerComponent->controller.get());
     }
-    // The ragdoll owns the limbs: no reach or plant may survive into it.
+    // Reset the sensor when bodies are rebuilt; living motors consume new targets.
     if (auto* arm = registry.try_get<AvatarArmReach>(entity)) {
         arm->value.resetForRagdoll();
-    }
-    if (auto* feet = registry.try_get<AvatarFootGrounding>(entity)) {
-        feet->value.resetForRagdoll();
     }
 }
 
@@ -69,6 +71,7 @@ void onRagdollConstruct(entt::registry& registry, const entt::entity entity)
 // remaining job is handing the capsule back to the controller.
 void onRagdollDestroy(entt::registry& registry, const entt::entity entity)
 {
+    registry.remove<RagdollAnimationTarget>(entity);
     if (auto* playerComponent = registry.try_get<engine::PlayerControllerC>(entity);
         playerComponent != nullptr && playerComponent->controller != nullptr) {
         playerComponent->controller->setEnabled(true);
@@ -89,17 +92,106 @@ void updateRagdollToggle(engine::Scene& scene, const entt::entity avatar)
 {
     entt::registry& registry = scene.registry();
     DebugSettings* settings = registry.ctx().find<DebugSettings>();
-    if (settings == nullptr || !settings->ragdollToggleRequested) {
+    if (settings == nullptr || (!settings->ragdollToggleRequested && !settings->ragdollRestartRequested)) {
         return;
     }
+    const bool restart = settings->ragdollRestartRequested || settings->avatarDead;
+    settings->ragdollRestartRequested = false;
     settings->ragdollToggleRequested = false;
     if (avatar == entt::null || !registry.valid(avatar)) {
         return;
     }
-    if (registry.all_of<engine::RagdollC>(avatar)) {
+    if (restart) {
+        settings->avatarDead = false;
+        settings->ragdollMotors = true;
+        settings->ragdollStandingAssist = true;
         registry.remove<engine::RagdollC>(avatar);
+        // Re-seed from the controller's standing pose, never the corpse.
+        auto* animation = registry.try_get<engine::AnimatorC>(avatar);
+        if (animation != nullptr && animation->animator != nullptr) {
+            animation->animator->play(1);
+            animation->animator->update(0.0F);
+        }
+        updateAvatarWorldTransform(scene, avatar, 0.0F);
+        (void)registry.emplace<engine::RagdollC>(avatar);
+    } else if (registry.all_of<engine::RagdollC>(avatar)) {
+        settings->avatarDead = true;
+        registry.get<engine::RagdollC>(avatar).ragdoll->setMotorsEnabled(false);
+        registry.get<engine::RagdollC>(avatar).ragdoll->setStandingAssistEnabled(false);
+        if (auto* player = registry.try_get<engine::PlayerControllerC>(avatar);
+            player != nullptr && player->controller != nullptr) {
+            player->controller->setEnabled(false);
+        }
     } else {
         (void)registry.emplace<engine::RagdollC>(avatar);
+    }
+}
+
+void prepareRagdollMotors(engine::Scene& scene, const entt::entity avatar,
+    const float deltaSeconds, const glm::vec3& pushDirection, const float facingYaw,
+    const engine::Camera* reachCamera, const bool reaching)
+{
+    auto& registry = scene.registry();
+    auto* settings = registry.ctx().find<DebugSettings>();
+    if (settings == nullptr || !registry.valid(avatar)) {
+        return;
+    }
+    const bool push = settings->ragdollPushRequested;
+    settings->ragdollPushRequested = false;
+    auto* component = registry.try_get<engine::RagdollC>(avatar);
+    auto* target = registry.try_get<RagdollAnimationTarget>(avatar);
+    const auto* frozen = registry.try_get<RagdollFrozenTransform>(avatar);
+    if (component == nullptr || component->ragdoll == nullptr || target == nullptr
+        || target->animator == nullptr || frozen == nullptr) {
+        return;
+    }
+    auto& doll = *component->ragdoll;
+    doll.setMotorSettings({settings->motorFrequency, settings->motorDamping, settings->motorTorque});
+    const bool alive = !settings->avatarDead;
+    doll.setMotorsEnabled(alive && settings->ragdollMotors);
+    doll.setStandingAssistEnabled(alive && settings->ragdollStandingAssist && settings->ragdollMotors);
+    if (alive) { target->animator->update(deltaSeconds); }
+    if (auto* arm = registry.try_get<AvatarArmReach>(avatar)) {
+        const auto* output = registry.try_get<engine::AnimatorC>(avatar);
+        if (alive && settings->ragdollMotors && reachCamera != nullptr && output != nullptr && output->animator != nullptr) {
+            const int hand = output->animator->nodeIndexForBone("RightHand");
+            if (hand >= 0) {
+                const glm::vec3 handWorld{frozen->matrix * output->animator->nodeGlobalTransform(hand)[3]};
+                arm->value.update(*target->animator, doll.poseToWorld(*target->animator, 1), *reachCamera,
+                    scene.physics(), reaching, deltaSeconds, handWorld);
+            }
+        } else {
+            arm->value.resetForRagdoll();
+        }
+    }
+    if (alive && settings->ragdollMotors) {
+        // Rotate the target about its original hips. Guide translation is
+        // applied by physics once; the render model stays at the seed frame.
+        const int hipsNode = target->animator->nodeIndexForBone("Hips");
+        const glm::vec3 pivot{frozen->matrix * target->animator->nodeGlobalTransform(hipsNode)[3]};
+        const glm::mat4 turn = glm::translate(glm::mat4{1.0F}, pivot)
+            * glm::rotate(glm::mat4{1.0F}, glm::radians(facingYaw - frozen->facingYaw), glm::vec3{0, 1, 0})
+            * glm::translate(glm::mat4{1.0F}, -pivot);
+        doll.driveToPose(*target->animator, turn * frozen->matrix);
+    }
+    if (push) {
+        doll.addImpulse(1, pushDirection * settings->ragdollPushImpulse);
+    }
+}
+
+void updateAvatarGaitSpeed(engine::Scene& scene, const entt::entity avatar)
+{
+    auto& registry = scene.registry();
+    const auto* fit = registry.try_get<AvatarFit>(avatar);
+    auto* player = registry.try_get<engine::PlayerControllerC>(avatar);
+    const auto* target = registry.try_get<RagdollAnimationTarget>(avatar);
+    if (fit == nullptr || player == nullptr || player->controller == nullptr
+        || target == nullptr || target->animator == nullptr) { return; }
+    const size_t clip = target->animator->currentClip();
+    // Idle/manual clips use forward speed as a fallback for lateral input.
+    const size_t speedClip = clip >= 2 ? clip : size_t{2};
+    if (speedClip < fit->clipGroundSpeed.size() && fit->clipGroundSpeed[speedClip] > 0.05F) {
+        player->controller->walkSpeed = fit->clipGroundSpeed[speedClip];
     }
 }
 
@@ -156,9 +248,8 @@ void updateAvatarAnimation(engine::Scene& scene, const entt::entity avatar, cons
     }
     engine::Animator& animator = *animatorComponent->animator;
 
-    // Ragdoll owns the pose: read the simulated bodies back through the same
-    // palette path the clips use. The IK pass is structurally skipped — the
-    // doll's bodies ARE the limbs.
+    // Read back the final physical pose. Hand IK was applied to motor targets
+    // before physics and must not overwrite simulated limbs after the step.
     if (auto* ragdollComponent = registry.try_get<engine::RagdollC>(avatar);
         ragdollComponent != nullptr && ragdollComponent->ragdoll != nullptr) {
         ragdollComponent->ragdoll->update();
@@ -173,13 +264,6 @@ void updateAvatarAnimation(engine::Scene& scene, const entt::entity avatar, cons
     if (auto* arm = registry.try_get<AvatarArmReach>(avatar)) {
         arm->value.update(animator, modelToWorld, camera, scene.physics(), input.isDown(GLFW_KEY_E),
             deltaSeconds);
-    }
-    if (auto* feet = registry.try_get<AvatarFootGrounding>(avatar)) {
-        const auto* player = registry.try_get<engine::PlayerControllerC>(avatar);
-        const glm::vec3 velocity = player != nullptr && player->controller != nullptr
-            ? player->controller->velocity() : glm::vec3{0.0F};
-        const bool walking = glm::length(glm::vec2{velocity.x, velocity.z}) > 0.01F;
-        feet->value.update(animator, modelToWorld, scene.physics(), deltaSeconds, walking);
     }
 }
 

@@ -3,6 +3,7 @@
 #include <engine/renderers/RenderTypes.hpp>
 
 #include <glm/glm.hpp>
+#include <optional>
 
 #include <engine/animation/IkSolver.hpp>
 
@@ -34,14 +35,16 @@ struct IkTuning {
     bool hasDesired = false;      // desiredTarget valid from last frame
     bool hasClamped = false;      // clampedTarget valid from last frame
     bool hasTarget = false;       // something to draw this frame
+    bool physicalHand = false;    // contact impulses are owned by the rigid body
     glm::vec3 desiredTarget{0.0F};
     glm::vec3 clampedTarget{0.0F};
 };
 
 // The right-arm reach feature: while the reach key is held, the avatar's hand
 // is driven along the view axis through a physics-clamped target (Physics as a
-// sensor: terrain + props), fast swings punch dynamic props, and the two-bone
-// solve blends over the freshly sampled clips via Animator::commitPose (the
+// sensor: terrain + props). Physical hands push props through contacts;
+// animated hands retain the bounded impulse model. The two-bone solve
+// blends over the freshly sampled clips via Animator::commitPose (the
 // crossfade underneath keeps running). Owns the solver instance, the tuning
 // panel and the debug markers.
 class ArmReach {
@@ -50,16 +53,18 @@ public:
     // bones (the same bone names the ragdoll's part table uses).
     void attach(const engine::Animator& animator);
 
-    // Ragdoll activation: the ragdoll owns the limbs; drop any reach
-    // mid-flight so restoring the clips does not blend from a stale target.
+    // Body rebuild or death: clear the previous target and debug markers.
     void resetForRagdoll();
 
     // Per-frame pass, AFTER animator.update() (works on the freshly sampled
-    // pose) and BEFORE rendering (commits the blended palette). `reaching` is
-    // the reach key state; `physics` may be null (no sensor -> no reach).
+    // pose), before physics for a physical avatar or rendering for animation.
+    // A physical hand supplies the sweep origin and owns contact impulses.
+    // `physics` may be null (no sensor -> no reach).
     void update(engine::Animator& animator, const glm::mat4& modelToWorld,
         const engine::Camera& camera, engine::PhysicsWorld* physics, bool reaching,
-        float deltaSeconds);
+        float deltaSeconds, std::optional<glm::vec3> physicalHand = std::nullopt);
+
+    [[nodiscard]] const IkTuning& tuning() const { return m_tuning; }
 
     // Tuning sliders + live readouts; no-op until the chain has resolved.
     void drawPanel();

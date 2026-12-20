@@ -51,9 +51,8 @@ public:
     // have run this frame): solve one chain per frame against one snapshot.
     //
     // `endWorldRotation` (optional, node space): when set, the END node is
-    // oriented to it instead of keeping its animated rotation — the foot's
-    // slope roll (FootGrounding plants the ankle on a hillside and the sole
-    // plane must follow the contact normal). Blended by the same weight;
+    // oriented to it instead of keeping its animated end-effector rotation.
+    // Blended by the same weight;
     // the animated scale is preserved.
     void solve(const Animator& animator, const glm::mat4& modelToWorld,
         const glm::vec3& targetWorld, float weight, std::vector<Animator::Trs>& outPose,

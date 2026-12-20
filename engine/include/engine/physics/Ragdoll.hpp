@@ -10,6 +10,9 @@
 #include <glm/glm.hpp>
 
 #include <memory>
+#include <array>
+#include <limits>
+#include <utility>
 #include <vector>
 
 #include "engine/assets/Animator.hpp" // Animator::Trs in member declarations
@@ -17,9 +20,10 @@
 namespace engine {
 
 class PhysicsWorld;
+class PlayerController;
 
 // Skeletal ragdoll for the player avatar. On construction it seeds one Jolt
-// capsule per body part (a bone segment of the rig) at the animator's CURRENT
+// collider per body part (capsules, with flat boxes for the feet) at the animator's CURRENT
 // animated pose — mapped through the renderer's model matrix, so the ragdoll
 // appears exactly where the skinned avatar was drawn — and links the parts
 // with human-like joints: cone-twist "ball" joints for the spine, shoulders,
@@ -78,6 +82,44 @@ public:
     // composePalette path the clips use). Call once per frame, after the step.
     void update();
 
+    // Joint-space pose tracking only; no root support or balance forces.
+    // Limits remain relative to the activation pose. Change settings/targets
+    // on the simulation thread before PhysicsWorld::step().
+    struct MotorSettings {
+        float frequency = 6.0F;
+        float damping = 1.0F;
+        float maxTorque = 160.0F;
+    };
+    void setMotorSettings(const MotorSettings& settings);
+    void setMotorsEnabled(bool enabled);
+    [[nodiscard]] bool motorsEnabled() const { return m_motorsEnabled; }
+    // Sample an independent animation target before stepping physics.
+    void driveToPose(const Animator& target, const glm::mat4& modelToWorld);
+    // Align a pose with a physical part for sensors (0 = hips, 1 = torso).
+    [[nodiscard]] glm::mat4 poseToWorld(const Animator& pose, int anchorPart = 0) const;
+    void addImpulse(int partIndex, const glm::vec3& impulse);
+    void setStandingAssistEnabled(bool enabled) {
+        if (enabled != m_standingAssist) {
+            m_supported = false;
+            for (auto& foot : m_footDrives) {
+                foot.planted = false;
+                foot.swingTime = 1.0F;
+            }
+        }
+        m_standingAssist = enabled;
+    }
+    [[nodiscard]] bool standingAssistEnabled() const { return m_standingAssist; }
+    [[nodiscard]] bool standingSupported() const { return m_supported; }
+    [[nodiscard]] std::array<float, 2> footGroundClearances() const { return m_footClearances; }
+    [[nodiscard]] std::array<bool, 2> footGroundContacts() const;
+    [[nodiscard]] std::array<bool, 2> footPlantStates() const {
+        return {m_footDrives[0].planted, m_footDrives[1].planted};
+    }
+    [[nodiscard]] std::array<float, 2> ankleTargetClamps() const { return m_ankleTargetClamps; }
+    void stepStandingAssist();
+    // Non-owning guide; the controller must outlive this ragdoll.
+    void setStandingGuide(PlayerController* guide);
+
     // World position of the pelvis body — camera anchor while ragdolling.
     [[nodiscard]] glm::vec3 hipsPosition() const;
 
@@ -98,16 +140,20 @@ public:
     // backwards) is positive, elbow flexion (hand forwards) is negative.
     // Angles preserve the existing seed-relative sign convention.
     [[nodiscard]] std::vector<float> hingeAngles();
+    [[nodiscard]] std::vector<float> hingeTargetAngles() const;
+    [[nodiscard]] const std::vector<float>& rawHingeTargets() const { return m_rawHingeTargets; }
 
     // Debug visualization: world transform + live dimensions of every part
-    // capsule (axis = local Y, cylinder segment = 2*halfCylinder, cap spheres
-    // = radius). Lets the renderer draw the REAL colliders over the skinned
+    // collider (capsule axis = local Y, segment = 2*halfCylinder, cap spheres
+    // = radius; feet have nonzero boxHalfExtents). Lets the renderer draw the REAL colliders over the skinned
     // corpse to compare visuals against physics.
     struct ColliderSnapshot {
         glm::vec3 center{};
         glm::quat rotation{1.0F, 0.0F, 0.0F, 0.0F};
         float radius = 0.0F;
         float halfCylinder = 0.0F;
+        glm::vec3 boxHalfExtents{0.0F};
+        glm::vec3 worldHalfExtents{0.0F};
     };
     [[nodiscard]] std::vector<ColliderSnapshot> colliderSnapshots() const;
 
@@ -146,7 +192,9 @@ private:
         glm::mat4 nodeCurrent{1.0F}; // per-frame back-converted node global
 
         // Owned Jolt objects; detached from the world in ~Ragdoll.
-        JPH::RefConst<JPH::CapsuleShape> shape;
+        JPH::RefConst<JPH::Shape> shape;
+        float halfCylinder = 0.0F;
+        glm::vec3 boxHalfExtents{0.0F};
         JPH::BodyID body;
     };
 
@@ -179,8 +227,12 @@ private:
     };
 
     bool buildPart(Part& part, const glm::mat4& modelToWorld);
+    static glm::vec3 partHalfExtents(const Part& part, const glm::quat& rotation);
     void resolveParent(Part& part);
     void buildJoints();
+    void setJointMotorTargets(const std::vector<glm::quat>& rotations);
+    void fitLegToFoot(size_t foot, const glm::vec3& center, const glm::quat& footRotation, float pelvisHeight,
+        std::vector<glm::quat>& rotations);
     // Stamps per-body velocities at seed time: the rigid inheritedVelocity
     // plus every part's own animation velocity, finite-differenced from the
     // animator's last two sampled poses.
@@ -224,6 +276,35 @@ private:
     // Momentum the player capsule carried at activation, stamped on every
     // body at seed time (walking/jumping inertia).
     glm::vec3 m_inheritedVelocity{0.0F};
+    PlayerController* m_standingGuide = nullptr;
+    glm::vec3 m_guideOrigin{0.0F};
+    glm::vec3 m_guidePrevious{0.0F};
+    bool m_standingAssist = false;
+    bool m_supported = false;
+    float m_animatedPelvisOffset = 0.0F;
+    std::array<float, 2> m_footClearances{std::numeric_limits<float>::infinity(), std::numeric_limits<float>::infinity()};
+    std::array<JPH::BodyID, 2> m_footGroundBodies;
+    std::vector<glm::quat> m_targetRotations;
+    std::array<float, 2> m_ankleTargetClamps{};
+    struct FootDrive {
+        float lift = 0.0F;
+        float liftVelocity = 0.0F; // ankle height derivative; independent of shoe pitch
+        float swingTime = 1.0F;
+        glm::vec3 targetOffset{0.0F};
+        glm::vec3 animationVelocity{0.0F};
+        glm::vec3 previousCenter{0.0F};
+        glm::vec3 anchor{0.0F};
+        glm::quat anchorRotation{1.0F, 0.0F, 0.0F, 0.0F};
+        bool sampled = false;
+        bool planted = false;
+    };
+    std::array<FootDrive, 2> m_footDrives;
+    size_t m_gaitClip = std::numeric_limits<size_t>::max();
+    std::array<float, 2> m_gaitMinHeights{};
+    MotorSettings m_motorSettings;
+    bool m_motorsEnabled = false;
+    std::vector<std::pair<int, int>> m_jointParts;
+    std::vector<float> m_rawHingeTargets;
     bool m_valid = false;
 };
 

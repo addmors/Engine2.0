@@ -15,6 +15,7 @@ namespace engine {
 
 class Terrain;
 class PlayerController;
+class Ragdoll;
 
 namespace PhysicsLayers {
 inline constexpr JPH::ObjectLayer NonMoving = 0;
@@ -76,6 +77,8 @@ public:
     [[nodiscard]] TargetClamp clampSphereTarget(glm::vec3 from, glm::vec3 to, float radius);
 
     // Characters advance once per fixed physics step, before rigid bodies.
+    void registerRagdoll(Ragdoll* doll);
+    void unregisterRagdoll(Ragdoll* doll);
     void registerCharacter(PlayerController* character);
     void unregisterCharacter(PlayerController* character);
 

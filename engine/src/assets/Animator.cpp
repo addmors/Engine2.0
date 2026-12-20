@@ -313,6 +313,44 @@ void Animator::composePose(const Pose& pose, std::vector<glm::mat4>& globals,
     }
 }
 
+std::vector<glm::vec3> Animator::skinnedVerticesForBone(std::string_view name) const
+{
+    const int root = nodeIndexForBone(name);
+    if (root < 0) { return {}; }
+    std::vector<bool> included(m_palette.size(), false);
+    for (size_t i = 0; i < m_nodes.size(); ++i) {
+        int ancestor = static_cast<int>(i);
+        while (ancestor >= 0 && ancestor != root) {
+            ancestor = m_nodes[static_cast<size_t>(ancestor)].parentIndex;
+        }
+        if (ancestor == root && m_nodes[i].boneId >= 0) {
+            included[static_cast<size_t>(m_nodes[i].boneId)] = true;
+        }
+    }
+    std::vector<glm::vec3> result;
+    for (const auto& mesh : m_model.meshes()) {
+        for (const auto& vertex : mesh.vertices) {
+            float weight = 0.0F;
+            for (size_t i = 0; i < vertex.boneIds.size(); ++i) {
+                const int id = vertex.boneIds[i];
+                if (id < 0 || vertex.boneWeights[i] <= 0.0F) { continue; }
+                const auto index = static_cast<size_t>(id);
+                if (included[index]) { weight += vertex.boneWeights[i]; }
+            }
+            if (weight < 0.5F) { continue; }
+            glm::vec4 position{0.0F};
+            for (size_t i = 0; i < vertex.boneIds.size(); ++i) {
+                const int id = vertex.boneIds[i];
+                if (id < 0 || vertex.boneWeights[i] <= 0.0F) { continue; }
+                position += vertex.boneWeights[i]
+                    * (m_palette[static_cast<size_t>(id)] * glm::vec4{vertex.position, 1.0F});
+            }
+            result.emplace_back(position);
+        }
+    }
+    return result;
+}
+
 float Animator::clipLowestPoint(size_t clipIndex, int samples) const
 {
     const auto& animations = m_model.animations();
@@ -369,6 +407,60 @@ float Animator::clipLowestPoint(size_t clipIndex, int samples) const
         sampleIndices.begin(), sampleIndices.end(), std::numeric_limits<float>::max(),
         [](float a, float b) { return std::min(a, b); }, sampleLowest);
     return lowest == std::numeric_limits<float>::max() ? 0.0F : lowest;
+}
+
+std::string_view Animator::clipName(size_t clipIndex) const
+{
+    return clipIndex < m_model.animations().size() ? m_model.animations()[clipIndex].name : std::string_view{};
+}
+
+Animator::GaitProfile Animator::measureGait(size_t clipIndex, float modelScale, int samples) const
+{
+    GaitProfile result;
+    if (clipIndex >= m_model.animations().size() || !std::isfinite(modelScale) || modelScale <= 0.0F) return result;
+    const auto& clip = m_model.animations()[clipIndex];
+    result.duration = clip.duration / (clip.ticksPerSecond > 0.0F ? clip.ticksPerSecond : 25.0F);
+    const int left = nodeIndexForBone("LeftFoot");
+    const int right = nodeIndexForBone("RightFoot");
+    if (left < 0 || right < 0 || result.duration <= 0.0F) return result;
+    samples = std::clamp(samples, 16, 512);
+    buildChannelMap(clipIndex);
+    std::vector<glm::vec3> feet[2];
+    float minimum[2]{std::numeric_limits<float>::max(), std::numeric_limits<float>::max()};
+    Pose pose;
+    pose.nodeTransforms.resize(m_nodes.size());
+    std::vector<glm::mat4> globals, palette;
+    for (int sample = 0; sample <= samples; ++sample) {
+        samplePose(clip, m_channelMaps[clipIndex], result.duration * static_cast<float>(sample) / static_cast<float>(samples), pose);
+        composePose(pose, globals, palette);
+        const int nodes[]{left, right};
+        for (int foot = 0; foot < 2; ++foot) {
+            const glm::vec3 p = glm::vec3(globals[static_cast<size_t>(nodes[foot])][3]) * modelScale;
+            feet[foot].push_back(p);
+            minimum[foot] = std::min(minimum[foot], p.y);
+        }
+    }
+    result.leftMinHeight = minimum[0];
+    result.rightMinHeight = minimum[1];
+    std::vector<float> speeds;
+    const float rate = static_cast<float>(samples) / result.duration;
+    for (int foot = 0; foot < 2; ++foot) {
+        // Exclude the endpoint: imported loops may wrap to frame zero there.
+        for (int sample = 1; sample < samples; ++sample) {
+            const auto a = feet[foot][static_cast<size_t>(sample - 1)];
+            const auto b = feet[foot][static_cast<size_t>(sample)];
+            if (std::max(a.y, b.y) > minimum[foot] + 0.035F) continue;
+            const glm::vec3 velocity = (b - a) * rate;
+            const float speed = glm::length(glm::vec2{velocity.x, velocity.z});
+            if (std::isfinite(speed) && speed < 12.0F) speeds.push_back(speed);
+        }
+    }
+    if (!speeds.empty()) {
+        const auto middle = speeds.begin() + static_cast<std::ptrdiff_t>(speeds.size() / 2);
+        std::nth_element(speeds.begin(), middle, speeds.end());
+        result.groundSpeed = *middle >= 0.05F ? *middle : 0.0F;
+    }
+    return result;
 }
 
 float Animator::normalizedTime() const

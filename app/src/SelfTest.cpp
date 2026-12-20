@@ -1,6 +1,6 @@
 // SelfTest.cpp -- the --selftest suites, extracted from main.cpp verbatim:
-// assets (M1a), animation (M1b), the IK solver + its physics sensor, foot
-// grounding, physics simulation, the player grounding probe, scene graph /
+// assets (M1a), animation (M1b), hand IK + its physics sensor,
+// physics simulation, the player grounding probe, scene graph /
 // frustum culling, the ragdoll and the full GL renderer (screenshots land
 // under artifacts/vulkan-baseline/). Every test returns false on failure so runHeadless()/
 // runRenderer() exit code 1.
@@ -36,7 +36,6 @@
 #include <engine/scene/TerrainMesh.hpp>
 
 #include "components/AvatarComponents.hpp"
-#include "FootGrounding.hpp"
 #include "SelfTest.hpp"
 #include "RendererContractTest.hpp"
 #include "ShapeVisuals.hpp"
@@ -49,18 +48,23 @@ namespace { std::string renderArtifactDirectory = "artifacts/vulkan-baseline"; }
 bool testAssets();
 bool testAnimation();
 bool testIk();
-bool testFootIk();
 bool testPhysics();
 bool testPlayer();
 bool testSceneGraph();
 bool testAvatarEcs();
+bool testPhysicalReach();
 bool testRagdoll();
 
 // Headless suites: everything but the GL renderer. True = all passed.
 bool runHeadless()
 {
-    return testAssets() && testAnimation() && testIk() && testFootIk() && testPhysics()
-        && testPlayer() && testSceneGraph() && testAvatarEcs() && testRagdoll();
+    bool ok = true;
+    for (auto test : {testAssets, testAnimation, testIk, testPhysics, testPlayer,
+             testSceneGraph, testAvatarEcs, testPhysicalReach, testRagdoll}) {
+        const bool passed = test();
+        ok = passed && ok;
+    }
+    return ok;
 }
 // M1a asset-layer check: parse the models from the 2017 project and log stats.
 // Returns false on failure so the selftest exits with code 1.
@@ -380,534 +384,6 @@ bool testIk()
     }
 
     engine::Log::info("testIk passed");
-    return true;
-}
-
-// Foot grounding: the legs' share of the IK pass (see FootGrounding). A
-// reference animator runs the same Walking clip with no pass, so every frame
-// compares the grounded ankles against the walk cycle's own answer. Per-foot
-// contract, on every frame of both scenarios:
-//   - two-way within the band: an unplanted (airborne) foot is never pressed
-//     down (dy >= -10 mm); a planted foot rides the sensor's answer (lift in
-//     [-0.20, +0.35] m — no snapping to the target), no XZ drift (<= 5 mm);
-//   - planted feet keep the sensor's skin clearance above the LOCAL terrain
-//     height (heightAt), which is the whole point on a slope.
-// Scenario 1 is the flat plain (near a no-op — the band only trims the
-// stride's near-ground ankles); scenario 2 straddles the mound flank's
-// gradient, so the capsule anchor buries the up-slope foot and the pass MUST
-// engage.
-bool testFootIk()
-{
-    namespace fs = std::filesystem;
-    const fs::path assetsDir{CANDY_ASSETS_DIR};
-
-    auto dragon = engine::Model::loadFromFile((assetsDir / "objects/dragon/ganfaul_m_aure.dae").generic_string());
-    if (!dragon) {
-        engine::Log::error("testFootIk: dragon load failed: {}", dragon.error().message);
-        return false;
-    }
-    if (auto r = dragon->loadAnimations((assetsDir / "objects/dragon/Walking.dae").generic_string()); !r) {
-        engine::Log::error("testFootIk: Walking.dae failed: {}", r.error().message);
-        return false;
-    }
-
-    if (auto r = dragon->loadAnimations((assetsDir / "objects/dragon/Idle.dae").generic_string()); !r) {
-        return false;
-    }
-
-    // Same fit as the game loop: 1.8 m tall, XZ-centered, walking sole anchored.
-    const engine::Aabb bind = engine::generateAabb(*dragon);
-    const float scale = 1.8F / glm::max(2.0F * bind.halfExtents.y, 1e-3F);
-    const float bindBottom = bind.center.y - bind.halfExtents.y;
-
-    engine::Animator animator{*dragon};  // grounded by the foot pass
-    engine::Animator reference{*dragon}; // the clips alone — the yardstick
-    animator.play(1);
-    reference.play(1);
-    for (int i = 0; i < 30; ++i) { // into the stride
-        animator.update(1.0F / 60.0F);
-        reference.update(1.0F / 60.0F);
-    }
-
-    game::FootGrounding feet;
-    engine::TwoBoneIk leftChain, rightChain;
-    if (!feet.attach(animator, *dragon, scale, bindBottom)
-        || !leftChain.attach(animator, "LeftUpLeg", "LeftLeg", "LeftFoot")
-        || !rightChain.attach(animator, "RightUpLeg", "RightLeg", "RightFoot")) {
-        engine::Log::error("testFootIk: leg chains did not resolve");
-        return false;
-    }
-
-    const auto ankleOf = [](const engine::Animator& of, const glm::mat4& m2w,
-                            const engine::TwoBoneIk& chain) {
-        return glm::vec3{m2w * of.nodeGlobalTransform(chain.chain().end)[3]};
-    };
-
-    const float anchorY = animator.clipLowestPoint(1); // the game loop's walking anchor
-    const glm::mat4 fit = glm::scale(glm::mat4{1.0F}, glm::vec3{scale})
-        * glm::translate(glm::mat4{1.0F}, glm::vec3{-bind.center.x, -anchorY, -bind.center.z});
-
-    // Skinned sample points (the clipLowestPoint palette math verbatim, every
-    // 13th vertex): the pass must never move the GEOMETRY beyond its lift
-    // budget and must never push it through the terrain — ankles, node scales
-    // and the palette can each look sane while the skinned vertices stretch
-    // away or sink into the hill.
-    struct BoneRef {
-        int boneId;
-        int node;
-        const glm::mat4* offset;
-    };
-    std::vector<BoneRef> boneRefs;
-    for (const auto& [name, info] : dragon->bones()) {
-        const int node = animator.nodeIndexForBone(name);
-        if (node >= 0) {
-            boneRefs.push_back({info.id, node, &info.offsetMatrix});
-        }
-    }
-    const auto skinnedPoints = [&](const engine::Animator& of) {
-        std::vector<glm::mat4> globals(static_cast<size_t>(of.nodeCount()), glm::mat4{1.0F});
-        std::vector<glm::mat4> palette(static_cast<size_t>(dragon->boneCount()), glm::mat4{1.0F});
-        const auto pose = of.snapshotPose();
-        for (int i = 0; i < of.nodeCount(); ++i) {
-            const int parent = of.nodeParentIndex(i);
-            const glm::mat4 parentGlobal
-                = parent >= 0 ? globals[static_cast<size_t>(parent)] : glm::mat4{1.0F};
-            const auto& trs = pose[static_cast<size_t>(i)];
-            glm::mat4 local = glm::translate(glm::mat4{1.0F}, trs.translation);
-            local *= glm::mat4_cast(trs.rotation);
-            local = glm::scale(local, trs.scaling);
-            globals[static_cast<size_t>(i)] = parentGlobal * local;
-        }
-        for (const auto& ref : boneRefs) {
-            palette[static_cast<size_t>(ref.boneId)]
-                = globals[static_cast<size_t>(ref.node)] * *ref.offset;
-        }
-        std::vector<glm::vec3> points;
-        for (const auto& mesh : dragon->meshes()) {
-            for (size_t v = 0; v < mesh.vertices.size(); v += 13) {
-                const auto& vertex = mesh.vertices[v];
-                if (vertex.boneWeights[0] == 0.0F && vertex.boneWeights[1] == 0.0F
-                    && vertex.boneWeights[2] == 0.0F && vertex.boneWeights[3] == 0.0F) {
-                    points.push_back(vertex.position); // unskinned: bind pose
-                    continue;
-                }
-                glm::vec4 skinned{0.0F};
-                for (int w = 0; w < 4; ++w) {
-                    if (vertex.boneIds[w] >= 0 && vertex.boneWeights[w] > 0.0F) {
-                        skinned += vertex.boneWeights[w]
-                            * (palette[static_cast<size_t>(vertex.boneIds[w])]
-                                * glm::vec4{vertex.position, 1.0F});
-                    }
-                }
-                points.push_back(glm::vec3{skinned});
-            }
-        }
-        return points;
-    };
-
-    int plantFrames = 0;
-    float maxLift = 0.0F;
-    float maxSink = 0.0F;
-    float maxHop = 0.0F;
-    glm::vec3 worstSinkReport{0.0F};
-    const auto runStride = [&](engine::PhysicsWorld& world, const engine::Terrain& terrain,
-                             const glm::vec3& feetPos, float yawDeg, int frames,
-                             const glm::vec3& velocity = glm::vec3{0.0F},
-                             float sinkBound = 0.05F, int warmUp = 0,
-                             float turnSpeed = 0.0F, bool walking = true) {
-        plantFrames = 0;
-        maxLift = 0.0F;
-        maxSink = 0.0F;
-        maxHop = 0.0F;
-        worstSinkReport = glm::vec3{0.0F};
-        feet.tuning().guardReleases = 0;
-        glm::vec3 gotPrev[2] = {glm::vec3{0.0F}, glm::vec3{0.0F}};
-        glm::vec3 refPrev[2] = {glm::vec3{0.0F}, glm::vec3{0.0F}};
-        const glm::mat4 clipFit = walking ? fit
-            : glm::scale(glm::mat4{1.0F}, glm::vec3{scale})
-                * glm::translate(glm::mat4{1.0F}, glm::vec3{-bind.center.x,
-                    -animator.clipLowestPoint(animator.currentClip()), -bind.center.z});
-        const float anchorClearance = walking ? 0.0F
-            : feetPos.y - terrain.heightAt(feetPos.x, feetPos.z);
-        for (int i = 0; i < frames; ++i) {
-            // The anchor advances with `velocity` (m/s, scaled by the test's
-            // fixed 1/60 dt) and follows the terrain (the in-place scenarios
-            // pass a zero velocity and re-sample the same height every frame —
-            // semantics unchanged).
-            const float advanceX = velocity.x * static_cast<float>(i + 1) / 60.0F;
-            const float advanceZ = velocity.z * static_cast<float>(i + 1) / 60.0F;
-            const glm::vec3 pos{feetPos.x + advanceX,
-                terrain.heightAt(feetPos.x + advanceX, feetPos.z + advanceZ) + anchorClearance,
-                feetPos.z + advanceZ};
-            const glm::mat4 m2w = glm::translate(glm::mat4{1.0F}, pos)
-                * glm::rotate(glm::mat4{1.0F}, glm::radians(yawDeg + turnSpeed * static_cast<float>(i) / 60.0F),
-                    glm::vec3{0.0F, 1.0F, 0.0F}) * clipFit;
-            animator.update(1.0F / 60.0F);
-            reference.update(1.0F / 60.0F);
-            const glm::vec3 ref[2] = {ankleOf(reference, m2w, leftChain),
-                ankleOf(reference, m2w, rightChain)};
-            feet.update(animator, m2w, &world, 1.0F / 60.0F, walking);
-            const glm::vec3 got[2] = {ankleOf(animator, m2w, leftChain),
-                ankleOf(animator, m2w, rightChain)};
-            const bool planted[2] = {feet.tuning().leftPlanted, feet.tuning().rightPlanted};
-            for (int foot = 0; foot < 2; ++foot) {
-                const float lift = got[foot].y - ref[foot].y;
-                maxLift = glm::max(maxLift, lift);
-                plantFrames += planted[foot] ? 1 : 0;
-                // The contact pivot intentionally shifts the ankle up-slope
-                // (up to ~soleOffset*sin(maxRoll) ≈ 2 cm) and dips its height
-                // a few mm — the bounds keep runaway targets caught while
-                // allowing that.
-                const float xzShift = glm::length(
-                    glm::vec2{got[foot].x - ref[foot].x, got[foot].z - ref[foot].z});
-                const float weight = foot == 0 ? feet.tuning().leftWeight
-                                               : feet.tuning().rightWeight;
-                // "Never press an AIRBORNE foot down" applies to a FULLY free
-                // foot (weight 0): dy >= -10 mm. A foot in a RELEASE fade
-                // (unplanted, weight fading out) is easing the rate-limited
-                // target home from its plant depth — the same per-frame delta
-                // bound as a plant's approach, with an absolute floor at the
-                // band's depth: it may sit up to plantBand below the clip's
-                // ankle while fading, never deeper. A CLAMPED (ground-touching)
-                // foot follows dipping terrain down — the walk-forward
-                // scenario crosses ripples where ground+clearance sits below
-                // the clip's hover height, and pressing to the surface is the
-                // pass's job (the per-frame delta is what the hop contract
-                // bounds). The upper bound: the rate limiter already bounds
-                // the per-frame approach, so 0.55 only catches runaway
-                // targets — a legitimate DESCENT ride (a stance foot on
-                // ground rising behind the anchor: the plateau edge, then
-                // every stance frame of a 29 deg descent) lifts the ankle
-                // until rideCap releases it (~0.30 + one frame's approach).
-                const bool fading = !planted[foot] && weight > 0.01F;
-                // The fading bound: a ride RELEASE hands the foot back to
-                // the clip through the solve's weight blend, which carries
-                // the end along an ARC — its deviation scales with the
-                // correction's magnitude (observed 0.104 at a 0.30 m ride,
-                // ~0.6x the correction; rideCap 0.30 bounds it ~0.18 worst
-                // case). It is a smooth knee-bend, not a teleport; 0.05
-                // there would fail every legitimate release. Planted and
-                // free feet keep the tight 0.05 (their corrections are
-                // small).
-                const float xzLimit = fading ? 0.15F : 0.05F;
-                const bool bounded = planted[foot]
-                    ? (lift >= -0.20F && lift <= 0.55F && xzShift <= xzLimit)
-                    : (fading
-                          ? (lift >= -0.12F && lift <= 0.55F && xzShift <= xzLimit)
-                          : (lift >= -0.01F && lift <= 0.35F && xzShift <= xzLimit));
-                const bool soleAbove = !planted[foot]
-                    || got[foot].y >= terrain.heightAt(got[foot].x, got[foot].z) + 0.02F;
-                // warmUp: the spawn pose is the clip's authored phase-0 pose
-                // dropped onto the terrain as-is — on a slope its toe pokes
-                // before the pass's first update has even run (scenario 4
-                // starts mid-ramp). Contracts are steady-state; skip the
-                // spawn frames (the metrics still accumulate for logging).
-                if ((i >= warmUp) && (!bounded || !soleAbove)) {
-                    engine::Log::error(
-                        "testFootIk: ankle contract violated (frame {}, foot {}, lift {:.3f}, xz {:.3f}) got ({:.2f}, {:.2f}, {:.2f}) ref ({:.2f}, {:.2f}, {:.2f}) planted {} w {:.2f}",
-                        i, foot, lift, xzShift, got[foot].x, got[foot].y,
-                        got[foot].z, ref[foot].x, ref[foot].y, ref[foot].z,
-                        planted[foot], weight);
-                    return false;
-                }
-
-                // Hop contract: on top of the clip's own ankle motion the pass
-                // may add at most liftRate*dt per frame (the rate-limited
-                // target) plus a slop for the roll's ~2 cm up-slope shift — a
-                // one-frame foot teleport at the stride's far point (sensor
-                // spikes on rising ground) is exactly the in-game hop.
-                if (i > 0 && i >= warmUp) {
-                    const float hop = glm::length(
-                        (got[foot] - gotPrev[foot]) - (ref[foot] - refPrev[foot]));
-                    maxHop = glm::max(maxHop, hop);
-                    // The fading release hands the foot back through the
-                    // solve's weight-blend arc: its per-frame motion scales
-                    // with the correction (rideCap-bounded ~0.09/frame) — a
-                    // real pop teleports the whole correction in one frame.
-                    const float hopSlop = fading ? 0.10F : 0.03F;
-                    if (hop > feet.tuning().liftRate / 60.0F + hopSlop) {
-                        engine::Log::error(
-                            "testFootIk: ankle hop contract violated (frame {}, foot {}, hop {:.3f} m)",
-                            i, foot, hop);
-                        return false;
-                    }
-                }
-                gotPrev[foot] = got[foot];
-                refPrev[foot] = ref[foot];
-            }
-
-            // Scale-preservation regression: the roll rewrites the foot
-            // node's local BASIS, and a scale mistake there (quat_cast on the
-            // rig-scaled globals, the mid inverse applied twice) leaves the
-            // ankle ORIGIN exactly where the position contract above wants it
-            // while baking a ~25x factor into the foot's local scaling — the
-            // skinned feet render landscape-sized. The pass must leave the
-            // chain nodes' scale identical to the clip's.
-            const auto groundedPose = animator.snapshotPose();
-            const auto referencePose = reference.snapshotPose();
-            for (const int node : {leftChain.chain().end, rightChain.chain().end}) {
-                const glm::vec3 drift = groundedPose[static_cast<size_t>(node)].scaling
-                    - referencePose[static_cast<size_t>(node)].scaling;
-                if (glm::length(drift) > 1e-4F) {
-                    const glm::vec3 grounded = groundedPose[static_cast<size_t>(node)].scaling;
-                    const glm::vec3 clip = referencePose[static_cast<size_t>(node)].scaling;
-                    engine::Log::error(
-                        "testFootIk: foot node {} local scale drifted: grounded ({:.4f}, {:.4f}, {:.4f}) vs clip ({:.4f}, {:.4f}, {:.4f}), |drift| {:.6f}",
-                        node, grounded.x, grounded.y, grounded.z, clip.x, clip.y, clip.z,
-                        glm::length(drift));
-                    return false;
-                }
-            }
-
-            // Skinned-geometry net (every 4th frame), two layers:
-            // 1) poisoning: a grounded-vs-clip per-point drift beyond ~35
-            //    model units (~30 cm) — the landscape-sized class of bug,
-            //    which ankle positions and node scales both miss (legit rolls
-            //    and the lift budget stay far under it);
-            // 2) terrain: no sampled vertex may sink below the terrain surface
-            //    under it (0.05 m slop) — the "feet poking through the ground"
-            //    contract the pass exists to uphold.
-            if (i % 4 == 0 && i >= warmUp) {
-                const auto refPoints = skinnedPoints(reference);
-                const auto gotPoints = skinnedPoints(animator);
-                float worstDrift = 0.0F;
-                float worstSink = 0.0F;
-                float refSink = 0.0F;
-                glm::vec3 worstSinkPoint{0.0F};
-                for (size_t v = 0; v < gotPoints.size() && v < refPoints.size(); ++v) {
-                    const glm::vec3 drift = glm::abs(gotPoints[v] - refPoints[v]);
-                    worstDrift = glm::max(worstDrift, glm::max(drift.x, glm::max(drift.y, drift.z)));
-                    const glm::vec3 world{m2w * glm::vec4{gotPoints[v], 1.0F}};
-                    const float sink = terrain.heightAt(world.x, world.z) - world.y;
-                    // The clip's OWN sink this frame: on a descent the
-                    // level-authored clip sinks its stance feet into the
-                    // slope (a level anchor + a long stride at 8 m/s) — the
-                    // pass can lift a planted foot but cannot unbury the
-                    // leg. The sink contract is RELATIVE: the pass must not
-                    // sink worse than the clip itself (plus 5 cm of slop for
-                    // the roll's lever), floored at the absolute sinkBound.
-                    const glm::vec3 refWorld{m2w * glm::vec4{refPoints[v], 1.0F}};
-                    refSink = glm::max(refSink,
-                        terrain.heightAt(refWorld.x, refWorld.z) - refWorld.y);
-                    if (sink > worstSink) {
-                        worstSink = sink;
-                        worstSinkPoint = world;
-                    }
-                    if (sink > maxSink) {
-                        maxSink = sink;
-                        worstSinkReport = world;
-                    }
-                }
-                // The drift budget scales with the frame's legitimate ankle
-                // lift: riding a slope behind the anchor (the descent's
-                // plateau edge) lifts a trailing foot 0.2-0.3 m, and the
-                // leg's knee/shin points legitimately displace ~1.5x the
-                // ankle lift with it. The 35-unit floor still catches the
-                // landscape-sized poisoning class whenever the lift is small;
-                // a real poisoning bug moves points by whole meters.
-                const float driftBudget = 35.0F
-                    + 150.0F * glm::max(got[0].y - ref[0].y, got[1].y - ref[1].y);
-                const float sinkLimit = glm::max(sinkBound, refSink + 0.05F);
-                if (worstDrift > driftBudget || worstSink > sinkLimit) {
-                    engine::Log::error(
-                        "testFootIk: skinned geometry net (frame {}: drift {:.3f} units, sink {:.3f} m at ({:.2f}, {:.2f}, {:.2f})) L: planted {} w {:.2f} got ({:.2f}, {:.2f}, {:.2f}) ref ({:.2f}, {:.2f}, {:.2f}) lift {:+.3f} | R: planted {} w {:.2f} got ({:.2f}, {:.2f}, {:.2f}) ref ({:.2f}, {:.2f}, {:.2f}) lift {:+.3f}",
-                        i, worstDrift, worstSink, worstSinkPoint.x, worstSinkPoint.y,
-                        worstSinkPoint.z,
-                        planted[0], feet.tuning().leftWeight, got[0].x, got[0].y, got[0].z,
-                        ref[0].x, ref[0].y, ref[0].z, got[0].y - ref[0].y,
-                        planted[1], feet.tuning().rightWeight, got[1].x, got[1].y, got[1].z,
-                        ref[1].x, ref[1].y, ref[1].z, got[1].y - ref[1].y);
-                    return false;
-                }
-            }
-        }
-        return true;
-    };
-
-    // 1) Flat plain: near a no-op — the walk cycle owns the pose; the band
-    //    trims the clip's planted/near-ground ankles to the sensor skin.
-    {
-        const engine::Terrain terrain = engine::Terrain::makePlainWithRamp();
-        engine::PhysicsWorld world;
-        world.addStaticTerrain(terrain);
-        if (!runStride(world, terrain, {0.0F, 0.0F, 30.0F}, 0.0F, 120)) {
-            return false;
-        }
-        engine::Log::info(
-            "testFootIk: plain — {} plant frames, max lift {:.3f} m, max hop {:.3f} m, max sink {:.3f} m at ({:.1f}, {:.1f}, {:.1f})",
-            plantFrames, maxLift, maxHop, maxSink, worstSinkReport.x, worstSinkReport.y,
-            worstSinkReport.z);
-    }
-
-    // 2) Mound flank NE of spawn (r ~ 27 from the mound center, ~16 deg of
-    //    grade), feet straddling the gradient: the anchor buries the
-    //    up-slope foot — the pass must engage and plant it.
-    {
-        const engine::Terrain terrain = engine::Terrain::makeHills();
-        engine::PhysicsWorld world;
-        world.addStaticTerrain(terrain);
-        const glm::vec3 feetPos{87.0F, terrain.heightAt(87.0F, -70.0F), -70.0F};
-        // Scenario isolation: the feet object carries the previous scenario's
-        // planted state (weight, rate-limited target) across worlds — a fresh
-        // anchor at a different height would drag the stale target through
-        // the reach guard for the whole fade before the first plant re-arms.
-        // In-game the same path is the ragdoll restore; here it is teleport
-        // hygiene.
-        feet.resetForRagdoll();
-        // sinkBound 0.08: the planted foot now also rides the band DOWN (the
-        // two-way plant), and the clip's own toe lever pokes the 16 deg
-        // flank by sin(16 deg)*0.22 ≈ 0.061 — the same allowance class as the
-        // steep face's 0.12 at 29 deg (scenario 4 below).
-        if (!runStride(world, terrain, feetPos, 0.0F, 120, glm::vec3{0.0F}, 0.08F)) {
-            return false;
-        }
-        engine::Log::info(
-            "testFootIk: mound flank — {} plant frames, max lift {:.3f} m, max hop {:.3f} m, max sink {:.3f} m at ({:.1f}, {:.1f}, {:.1f})",
-            plantFrames, maxLift, maxHop, maxSink, worstSinkReport.x, worstSinkReport.y,
-            worstSinkReport.z);
-        if (plantFrames == 0) {
-            engine::Log::error("testFootIk: no plant engaged on the slope — burial unfixed");
-            return false;
-        }
-    }
-
-    // 3) Walk forward across the mound flank (the in-game complaint: the legs
-    //    hop at the stride's far point when crossing rising ground). The
-    //    anchor advances at the GAME's walk speed — walkSpeed = 8 m/s
-    //    (PlayerController) — through the flank's gradient and ripple
-    //    crests while the walk cycle plays; at this speed the ground under
-    //    the sliding stance XZ can outrun liftRate, the leg stretches and
-    //    TwoBoneIk's reach clamp snaps the foot up with the body — the hop
-    //    the reach guard in FootGrounding::updateFoot exists to prevent.
-    //    The hop contract inside runStride bounds any one-frame foot
-    //    teleport (sensor spikes AND the reach snap) per frame.
-    {
-        const engine::Terrain terrain = engine::Terrain::makeHills();
-        engine::PhysicsWorld world;
-        world.addStaticTerrain(terrain);
-        const glm::vec3 feetPos{22.0F, terrain.heightAt(22.0F, -70.0F), -70.0F};
-        feet.resetForRagdoll(); // scenario isolation (see scenario 2)
-        // sinkBound 0.10: the same toe-lever allowance as scenario 2, deeper
-        // on the move — the band's press reaches ~0.10 at the flank's widest
-        // straddle and the clip's own push-off toe curls below the sole plane
-        // (sin(16 deg)*0.22 ≈ 0.061 on top).
-        if (!runStride(world, terrain, feetPos, 0.0F, 240, {8.0F, 0.0F, 0.0F}, 0.10F)) {
-            return false;
-        }
-        engine::Log::info(
-            "testFootIk: walk forward (mound flank) — {} plant frames, max lift {:.3f} m, max hop {:.3f} m, max sink {:.3f} m, {} guard releases at ({:.1f}, {:.1f}, {:.1f})",
-            plantFrames, maxLift, maxHop, maxSink, feet.tuning().guardReleases,
-            worstSinkReport.x, worstSinkReport.y, worstSinkReport.z);
-        if (plantFrames == 0) {
-            engine::Log::error("testFootIk: no plant engaged during the walk — grounding off");
-            return false;
-        }
-    }
-
-    // 4) Uniform steep face at the game's walk speed — the lost-contact and
-    //    reach guards' scenario. makeHills caps near ~30 deg; this ramp sits
-    //    at 29.1 deg (plateau 25 over 45 m), so the ground under the sliding
-    //    stance XZ rises 7.4 cm/frame — just OVER liftRate's 6.7: the rate
-    //    limiter lags ~0.7 cm/frame, the lagging target sinks under the
-    //    surface after ~3 frames, and without the lost-contact release the
-    //    solve would PRESS the foot into the hillside (or, later, the
-    //    reach-clamped wrist would snap up with the body — the reported
-    //    hop). The walk STARTS mid-ramp: the game's terrain is C-infinity
-    //    (pure sines + gaussians — no kinks), and a kink crossing would poke
-    //    the clip's own 0.22 m toe lever ~10 cm INTO the face — a synthetic
-    //    artifact outside the pass's jurisdiction (the pass is a no-op
-    //    there: both feet unplanted, got == ref). On the uniform face the
-    //    planted sole rides the roll and the release keeps every contract
-    //    at the STANDARD bounds — with one documented allowance: the raw
-    //    CLIP's own swing-phase toe pokes a 29 deg face by
-    //    sin(29 deg)*0.22 ≈ 0.107 m while the foot is airborne (w -> 0
-    //    through the release fade), and the one-way doctrine forbids
-    //    pulling an airborne foot down to fix it. sinkBound is therefore
-    //    0.12 HERE (the clip's own poke + slop); the mound scenarios prove
-    //    the planted-side flushness at the standard 0.05, and the HOP
-    //    contract — what this fix is about — stays strict everywhere.
-    {
-        const engine::Terrain terrain = engine::Terrain::makePlainWithRamp(256, 512.0F, 25.0F, -60.0F, -105.0F);
-        engine::PhysicsWorld world;
-        world.addStaticTerrain(terrain);
-        const glm::vec3 feetPos{0.0F, terrain.heightAt(0.0F, -75.0F), -75.0F};
-        feet.resetForRagdoll(); // scenario isolation (see scenario 2)
-        if (!runStride(world, terrain, feetPos, 90.0F, 240, {0.0F, 0.0F, -8.0F}, 0.12F, 30)) {
-            return false;
-        }
-        engine::Log::info(
-            "testFootIk: steep face (29 deg, 8 m/s) — {} plant frames, max lift {:.3f} m, max hop {:.3f} m, max sink {:.3f} m, {} guard releases at ({:.1f}, {:.1f}, {:.1f})",
-            plantFrames, maxLift, maxHop, maxSink, feet.tuning().guardReleases,
-            worstSinkReport.x, worstSinkReport.y, worstSinkReport.z);
-        if (feet.tuning().guardReleases == 0) {
-            engine::Log::error("testFootIk: lost-contact release never fired on the 29 deg face — scenario not exercising the hop fix");
-            return false;
-        }
-        if (plantFrames == 0) {
-            engine::Log::error("testFootIk: no plant engaged on the steep face — grounding off");
-            return false;
-        }
-    }
-
-    // 5) The SAME uniform face, DOWNHILL at the game's walk speed — the
-    //    descent-stomp scenario. On a descent the press band's target swaps
-    //    sides: the LEADING (down-slope) foot is the one within the band, and
-    //    mid-stride the clip is actively SWINGING that foot — without the
-    //    descent press gate the press fights the swing and the foot stamps
-    //    and jerks (the in-game complaint, walk animation only: idle has no
-    //    swing). The walk starts on the plateau and crosses the edge at
-    //    ~frame 38, so the descent fills the rest of the run. sinkBound is
-    //    the same 0.12 as the ascent (the clip's own 29 deg toe poke while
-    //    airborne — the one-way doctrine forbids fixing an airborne foot).
-    {
-        const engine::Terrain terrain = engine::Terrain::makePlainWithRamp(256, 512.0F, 25.0F, -60.0F, -105.0F);
-        engine::PhysicsWorld world;
-        world.addStaticTerrain(terrain);
-        const glm::vec3 feetPos{0.0F, terrain.heightAt(0.0F, -110.0F), -110.0F};
-        feet.resetForRagdoll(); // scenario isolation (see scenario 2)
-        if (!runStride(world, terrain, feetPos, 270.0F, 240, {0.0F, 0.0F, 8.0F}, 0.12F, 30)) {
-            return false;
-        }
-        engine::Log::info(
-            "testFootIk: descent (29 deg, 8 m/s) — {} plant frames, max lift {:.3f} m, max hop {:.3f} m, max sink {:.3f} m, {} guard releases at ({:.1f}, {:.1f}, {:.1f})",
-            plantFrames, maxLift, maxHop, maxSink, feet.tuning().guardReleases,
-            worstSinkReport.x, worstSinkReport.y, worstSinkReport.z);
-        if (plantFrames == 0) {
-            engine::Log::error("testFootIk: no plant engaged on the descent — grounding off");
-            return false;
-        }
-    }
-
-    // Stop after the descent, then rotate the idle avatar through two turns.
-    // No reset: a gait release must not disable grounding until the next walk.
-    {
-        const engine::Terrain terrain = engine::Terrain::makeHills();
-        engine::PhysicsWorld world;
-        world.addStaticTerrain(terrain);
-        animator.play(2);
-        reference.play(2);
-        engine::PlayerController idlePlayer(world,
-            {87.0F, terrain.heightAt(87.0F, -70.0F), -70.0F},
-            engine::capsuleFitFromRig(*dragon, scale, 0.4F));
-        engine::Input idleInput;
-        for (int i = 0; i < 120; ++i) {
-            idlePlayer.update(idleInput, 1.0F / 120.0F, {0.0F, 0.0F, -1.0F}, {1.0F, 0.0F, 0.0F});
-            world.step(1.0F / 120.0F);
-        }
-        const glm::vec3 idleFeet = idlePlayer.position() - glm::vec3{0.0F, idlePlayer.halfHeight(), 0.0F};
-        if (!runStride(world, terrain, idleFeet, 0.0F, 480,
-                glm::vec3{0.0F}, 0.08F, 30, 90.0F, false)) {
-            return false;
-        }
-        engine::Log::info("testFootIk: idle turns, {} plant frames, max hop {:.3f}, sink {:.3f}",
-            plantFrames, maxHop, maxSink);
-        if (plantFrames < 240) {
-            engine::Log::error("testFootIk: idle turning lost ground support");
-            return false;
-        }
-    }
-
-    engine::Log::info("testFootIk passed");
     return true;
 }
 
@@ -1295,7 +771,7 @@ bool testPlayer()
 
     // 5) Capsule Y-continuity over the hills — the reported "legs hop" trail.
     // The dragon's model transform follows this position every frame, so a
-    // per-step Y jump here is a full-body teleport no foot IK can hide (the
+    // per-step Y jump here is a full-body teleport (the
     // walk cycle keeps playing underneath while the body teleports — the
     // legs visually buck). The ground itself climbs at most
     // walkSpeed·dt·tan(slope) ≈ 4 cm per 1/120 step on this terrain
@@ -1306,7 +782,7 @@ bool testPlayer()
         engine::PhysicsWorld hillWorld;
         hillWorld.addStaticTerrain(hills);
 
-        // The foot-ik walk scenario's exact path: across the mound flank.
+        // Walk across the mound flank.
         const glm::vec3 hillSpawn{22.0F, hills.heightAt(22.0F, -70.0F) + 2.0F, -70.0F};
         engine::PlayerController hillPlayer(hillWorld, hillSpawn, fit);
         engine::Input hillInput;
@@ -1511,7 +987,6 @@ bool testAvatarEcs()
         engine::PlayerControllerC{std::make_unique<engine::PlayerController>(
             *scene.physics(), glm::vec3{0.0F, 5.0F, 0.0F}, engine::CapsuleFit{0.4F, 1.0F})});
     registry.emplace<game::AvatarArmReach>(avatar);
-    registry.emplace<game::AvatarFootGrounding>(avatar);
     registry.emplace<game::LocomotionInput>(avatar);
 
     engine::Animator& animator = *registry.get<engine::AnimatorC>(avatar).animator;
@@ -1522,27 +997,183 @@ bool testAvatarEcs()
     engine::PlayerController& player = *registry.get<engine::PlayerControllerC>(avatar).controller;
     const bool startedEnabled = player.enabled();
 
-    // Activate: the construct hook does the seeding and the parking.
+    // A living physical avatar keeps its locomotion guide enabled.
     (void)registry.emplace<engine::RagdollC>(avatar);
     const auto* ragdoll = registry.try_get<engine::RagdollC>(avatar);
     const bool activated = ragdoll != nullptr && ragdoll->ragdoll != nullptr
-        && registry.all_of<game::RagdollFrozenTransform>(avatar) && !player.enabled();
+        && registry.all_of<game::RagdollFrozenTransform, game::RagdollAnimationTarget>(avatar)
+        && player.enabled();
 
     // Let the doll simulate for a moment, then restore the clips.
+    auto& settings = registry.ctx().get<game::DebugSettings>();
+    settings.ragdollMotors = true;
+    settings.ragdollPushRequested = true;
+    const float targetStart = registry.get<game::RagdollAnimationTarget>(avatar).animator->currentTime();
     for (int step = 0; step < 20; ++step) {
-        registry.get<engine::RagdollC>(avatar).ragdoll->update();
+        game::prepareRagdollMotors(scene, avatar, 1.0F / 60.0F, glm::vec3{0, 0, 1});
         scene.physics()->step(1.0F / 60.0F);
+        registry.get<engine::RagdollC>(avatar).ragdoll->update();
     }
+    const bool motorTargetAdvanced = ragdoll->ragdoll->motorsEnabled()
+        && !settings.ragdollPushRequested
+        && registry.get<game::RagdollAnimationTarget>(avatar).animator->currentTime() > targetStart;
+    auto* livingDoll = ragdoll->ragdoll.get();
+    settings.ragdollToggleRequested = true;
+    game::updateRagdollToggle(scene, avatar);
+    game::prepareRagdollMotors(scene, avatar, 1.0F / 60.0F, glm::vec3{0, 0, 1});
+    const bool killed = settings.avatarDead && !player.enabled()
+        && registry.get<engine::RagdollC>(avatar).ragdoll.get() == livingDoll
+        && !livingDoll->motorsEnabled() && !livingDoll->standingAssistEnabled();
+    settings.ragdollToggleRequested = true;
+    game::updateRagdollToggle(scene, avatar);
+    game::prepareRagdollMotors(scene, avatar, 1.0F / 60.0F, glm::vec3{0, 0, 1});
+    const auto& revived = *registry.get<engine::RagdollC>(avatar).ragdoll;
+    const bool respawned = !settings.avatarDead && player.enabled()
+        && revived.motorsEnabled() && revived.standingAssistEnabled()
+        && registry.get<game::RagdollAnimationTarget>(avatar).animator->currentTime() < 0.05F;
     registry.remove<engine::RagdollC>(avatar);
-    const bool restored = !registry.all_of<engine::RagdollC>(avatar) && player.enabled();
+    const bool restored = !registry.any_of<engine::RagdollC, game::RagdollAnimationTarget>(avatar)
+        && player.enabled();
 
     engine::Log::info("testAvatarEcs: startedEnabled={} activated={} restored={}",
         startedEnabled, activated, restored);
-    return startedEnabled && activated && restored;
+    return startedEnabled && activated && motorTargetAdvanced && killed && respawned && restored;
 }
 
 
-// it fall for 2 s of simulation and verify the bodies actually drop onto the
+bool testPhysicalReach()
+{
+    const std::filesystem::path assetsDir{CANDY_ASSETS_DIR};
+    auto loaded = engine::Model::loadFromFile((assetsDir / "objects/dragon/ganfaul_m_aure.dae").generic_string());
+    if (!loaded || !loaded->loadAnimations((assetsDir / "objects/dragon/Idle.dae").generic_string())) return false;
+    if (!loaded->loadAnimations((assetsDir / "objects/dragon/Walking.dae").generic_string())) return false;
+    auto model = std::make_shared<engine::Model>(std::move(*loaded));
+    engine::Scene scene;
+    auto& registry = scene.registry();
+    auto& settings = registry.ctx().emplace<game::DebugSettings>();
+    game::installAvatarHooks(scene);
+    scene.ensurePhysics().setGravity(glm::vec3{0.0F});
+    const auto avatar = scene.createEntity("physical reach");
+    registry.emplace<engine::WorldTransform>(avatar);
+    registry.emplace<engine::AnimatorC>(avatar, engine::AnimatorC{std::make_unique<engine::Animator>(*model)});
+    auto& output = *registry.get<engine::AnimatorC>(avatar).animator;
+    output.play(1);
+    output.update(0.0F);
+    auto& fit = registry.emplace<game::AvatarFit>(avatar);
+    const auto bounds = engine::generateAabb(*model);
+    fit.scale = 1.8F / (bounds.halfExtents.y * 2.0F);
+    fit.center = bounds.center;
+    fit.bindBottomY = output.clipLowestPoint(1);
+    registry.emplace<engine::PlayerControllerC>(avatar, engine::PlayerControllerC{
+        std::make_unique<engine::PlayerController>(*scene.physics(), glm::vec3{7, 5, 11}, engine::CapsuleFit{0.4F, 1.0F})});
+    auto& reach = registry.emplace<game::AvatarArmReach>(avatar).value;
+    reach.attach(output);
+    game::updateAvatarWorldTransform(scene, avatar, 0.0F);
+    registry.emplace<engine::RagdollC>(avatar);
+    registry.get<engine::PlayerControllerC>(avatar).controller->setEnabled(false);
+    auto& doll = *registry.get<engine::RagdollC>(avatar).ragdoll;
+    auto& target = *registry.get<game::RagdollAnimationTarget>(avatar).animator;
+    const auto frozen = registry.get<game::RagdollFrozenTransform>(avatar).matrix;
+    const int hand = output.nodeIndexForBone("RightHand");
+    const int shoulder = output.nodeIndexForBone("RightArm");
+    const int hips = output.nodeIndexForBone("Hips");
+    engine::Camera camera;
+    camera.yaw = 0.0F;
+    camera.pitch = 0.0F;
+    camera.rotationSmoothing = 0.0F;
+    engine::Input input;
+    constexpr float dt = 1.0F / 60.0F;
+    const auto step = [&](bool held) {
+        game::prepareRagdollMotors(scene, avatar, dt, camera.forward(), 0.0F, &camera, held);
+        scene.physics()->step(dt);
+        game::updateAvatarAnimation(scene, avatar, camera, input, dt);
+    };
+    engine::Animator reference = target;
+    reference.update(dt);
+    const auto before = output.nodeGlobalTransform(hand);
+    game::prepareRagdollMotors(scene, avatar, dt, camera.forward(), 0.0F, &camera, true);
+    bool ok = output.nodeGlobalTransform(hand) == before && target.currentTime() == reference.currentTime();
+    const auto targetPose = target.snapshotPose();
+    const auto referencePose = reference.snapshotPose();
+    for (const char* bone : {"LeftUpLeg", "LeftLeg", "LeftFoot", "RightUpLeg", "RightLeg", "RightFoot"}) {
+        const auto index = static_cast<size_t>(target.nodeIndexForBone(bone));
+        ok = ok && glm::length(targetPose[index].translation - referencePose[index].translation) < 1e-5F
+            && std::abs(glm::dot(targetPose[index].rotation, referencePose[index].rotation)) > 0.99999F;
+    }
+    // Translation of the whole physical rig must carry the hand sensor with it.
+    doll.addImpulse(0, glm::vec3{40, 0, 0});
+    for (int frame = 0; frame < 120; ++frame) step(true);
+    const glm::vec3 handWorld{frozen * output.nodeGlobalTransform(hand)[3]};
+    const glm::vec3 shoulderWorld{frozen * output.nodeGlobalTransform(shoulder)[3]};
+    const float forwardReach = glm::dot(handWorld - shoulderWorld, camera.forward());
+    const float handTargetError = glm::length(handWorld
+        - glm::vec3{doll.poseToWorld(target, 1) * target.nodeGlobalTransform(hand)[3]});
+    const float rootMappingError = glm::length(glm::vec3{doll.poseToWorld(target) * target.nodeGlobalTransform(hips)[3]}
+        - glm::vec3{frozen * output.nodeGlobalTransform(hips)[3]});
+    ok = ok && reach.tuning().hasTarget && !reach.tuning().clamped && reach.tuning().weight > 0.99F
+        && forwardReach > 0.3F && handTargetError < 0.10F && rootMappingError < 1e-4F;
+    // A fast search sweep hits a prop, but must not apply a synthetic punch before physics.
+    camera.yaw = 90.0F;
+    camera.update(dt);
+    const glm::vec3 nextShoulder{doll.poseToWorld(target, 1) * target.nodeGlobalTransform(shoulder)[3]};
+    const glm::vec3 nextDesired = nextShoulder + camera.forward() * reach.tuning().reachDistance;
+    const auto prop = scene.physics()->spawnBody({engine::PhysicsBodyDesc::Shape::Sphere,
+        glm::mix(handWorld, nextDesired, 0.65F), {0.10F, 0.0F, 0.0F}, 1.0F});
+    game::prepareRagdollMotors(scene, avatar, dt, camera.forward(), 0.0F, &camera, true);
+    const float syntheticSpeed = scene.physics()->world()->GetBodyInterface().GetLinearVelocity(prop).Length();
+    ok = ok && reach.tuning().clamped && reach.tuning().hitDynamic && reach.tuning().punchSpeed > 2.0F
+        && syntheticSpeed < 1e-6F;
+    for (int frame = 0; frame < 30; ++frame) step(false);
+    ok = ok && reach.tuning().weight == 0.0F && !reach.tuning().hasTarget;
+    for (int frame = 0; frame < 12; ++frame) step(true);
+    settings.ragdollToggleRequested = true;
+    game::updateRagdollToggle(scene, avatar);
+    game::prepareRagdollMotors(scene, avatar, dt, camera.forward(), 0.0F, &camera, true);
+    ok = ok && settings.avatarDead && !reach.tuning().hasTarget && reach.tuning().weight == 0.0F;
+    // Reaching must also work while the living body walks on the ground.
+    scene.physics()->addStaticTerrain(engine::Terrain::makePlainWithRamp());
+    scene.physics()->setGravity(glm::vec3{0, -9.81F, 0});
+    auto& player = *registry.get<engine::PlayerControllerC>(avatar).controller;
+    player.teleport(glm::vec3{0, 0.9F, 0});
+    settings.ragdollToggleRequested = true;
+    game::updateRagdollToggle(scene, avatar);
+    auto& walker = *registry.get<engine::RagdollC>(avatar).ragdoll;
+    registry.get<game::RagdollAnimationTarget>(avatar).animator->crossFadeTo(2);
+    player.walkSpeed = output.measureGait(2, fit.scale).groundSpeed;
+    camera.yaw = 0.0F;
+    camera.update(dt);
+    input.onKey(GLFW_KEY_W, GLFW_PRESS);
+    std::array<float, 2> slip{};
+    std::array<int, 2> contacts{};
+    float minHeight = walker.hipsPosition().y;
+    for (int frame = 0; frame < 360; ++frame) {
+        player.update(input, dt, camera.forward(), camera.right());
+        step(true);
+        minHeight = glm::min(minHeight, walker.hipsPosition().y);
+        if (frame < 120) continue;
+        const auto touching = walker.footGroundContacts();
+        for (size_t foot = 0; foot < 2; ++foot) {
+            if (!touching[foot]) continue;
+            const auto velocity = walker.partLinearVelocity(foot == 0 ? 5 : 8);
+            slip[foot] += glm::length(glm::vec2{velocity.x, velocity.z});
+            ++contacts[foot];
+        }
+    }
+    ok = ok && minHeight > 0.7F && walker.standingSupported() && walker.maxJointStretch() < 0.05F
+        && reach.tuning().hasTarget && reach.tuning().weight > 0.99F;
+    for (size_t foot = 0; foot < 2; ++foot) {
+        slip[foot] /= static_cast<float>(glm::max(contacts[foot], 1));
+        ok = ok && contacts[foot] > 20 && slip[foot] <= 0.15F;
+    }
+    engine::Log::info("testPhysicalReach: ok={} forward={} handTargetError={} rootError={} syntheticSpeed={}",
+        ok, forwardReach, handTargetError, rootMappingError, syntheticSpeed);
+    engine::Log::info("testPhysicalReach: walking minHeight={} slip={}/{} contacts={}/{}",
+        minHeight, slip[0], slip[1], contacts[0], contacts[1]);
+    registry.remove<engine::RagdollC>(avatar);
+    return ok;
+}
+
+// Let it fall for 2 s of simulation and verify the bodies actually drop onto the
 // static props (a box platform + a cylinder pillar under the drop; a fast
 // spawned box then falls onto the pile — no tunneling through the thin
 // limbs) while the palette round-trip (bodies -> node TRS -> skinning
@@ -1566,6 +1197,10 @@ bool testRagdoll()
     }
     if (auto loaded = dragon->loadAnimations((assetsDir / "objects/dragon/Walking.dae").generic_string()); !loaded) {
         engine::Log::error("testRagdoll: Walking failed: {}", loaded.error().message);
+        return false;
+    }
+
+    if (auto loaded = dragon->loadAnimations((assetsDir / "objects/dragon/Walking Backwards.dae").generic_string()); !loaded) {
         return false;
     }
 
@@ -1886,6 +1521,349 @@ bool testRagdoll()
             worstStretch, restSpeed, finite);
         ok = ok && finite && hingesSane && worstStretch < 0.25F && restSpeed < 1.0F;
     }
+    // Compare internal pose recovery in freefall: translation and whole-body
+    // rotation cannot be corrected by joint motors, so measure relative frames.
+    {
+        const auto recoveryError = [&](bool powered) {
+            engine::PhysicsWorld motorWorld;
+            motorWorld.setGravity(glm::vec3{0.0F});
+            engine::Animator output{*dragon};
+            output.play(0);
+            output.update(1.0F / 60.0F);
+            engine::Animator target = output;
+            engine::Ragdoll doll(motorWorld, output, modelToWorld);
+            if (!doll.valid()) { return 1000.0F; }
+            const auto seed = doll.colliderSnapshots();
+            doll.setMotorSettings(engine::Ragdoll::MotorSettings{});
+            doll.setMotorsEnabled(powered);
+            if (doll.motorsEnabled() != powered) { return 1000.0F; }
+            doll.addImpulse(11, glm::vec3{1.5F, 0.0F, 2.0F});
+            float worstStretch = 0.0F;
+            for (int step = 0; step < 240; ++step) {
+                doll.driveToPose(target, modelToWorld);
+                motorWorld.step(1.0F / 120.0F);
+                doll.update();
+                worstStretch = glm::max(worstStretch, doll.maxJointStretch());
+                if (!std::isfinite(doll.maxBodySpeed()) || worstStretch > 0.25F) {
+                    return 1000.0F;
+                }
+            }
+            const auto current = doll.colliderSnapshots();
+            float error = 0.0F;
+            for (size_t i = 1; i < seed.size(); ++i) {
+                const glm::quat expected = glm::inverse(seed[0].rotation) * seed[i].rotation;
+                const glm::quat actual = glm::inverse(current[0].rotation) * current[i].rotation;
+                error += 1.0F - glm::clamp(std::abs(glm::dot(expected, actual)), 0.0F, 1.0F);
+            }
+            // Moving clip targets and disabling must also survive stepping.
+            target.play(2); // Walking
+            for (int step = 0; step < 120; ++step) {
+                target.update(1.0F / 120.0F);
+                doll.driveToPose(target, modelToWorld);
+                motorWorld.step(1.0F / 120.0F);
+                doll.update();
+            }
+            // Motors must remain bounded when gravity and floor contacts
+            // oppose the target. This prototype is allowed to fall.
+            motorWorld.addStaticTerrain(terrain);
+            motorWorld.setGravity(glm::vec3{0.0F, -9.81F, 0.0F});
+            for (int step = 0; step < 360; ++step) {
+                target.update(1.0F / 120.0F);
+                doll.driveToPose(target, modelToWorld);
+                motorWorld.step(1.0F / 120.0F);
+                doll.update();
+                const auto hips = doll.hipsPosition();
+                if (!std::isfinite(hips.x) || !std::isfinite(hips.y) || !std::isfinite(hips.z)
+                    || doll.maxJointStretch() > 0.25F) {
+                    return 1000.0F;
+                }
+            }
+            doll.setMotorsEnabled(false);
+            motorWorld.step(1.0F / 60.0F);
+            doll.update();
+            return !doll.motorsEnabled() && std::isfinite(doll.maxBodySpeed())
+                && doll.maxJointStretch() < 0.25F ? error : 1000.0F;
+        };
+        const float passiveError = recoveryError(false);
+        const float activeError = recoveryError(true);
+        engine::Log::info("testRagdoll: motor relative pose error active={}, passive={}",
+            activeError, passiveError);
+        ok = ok && activeError < passiveError && activeError < 0.05F;
+    }
+    // Standing is a gameplay requirement: finite transforms on the floor
+    // alone do not demonstrate a working active character.
+    {
+        const auto stand = [&](int fps, bool floor) {
+            engine::PhysicsWorld world;
+            if (floor) { world.addStaticTerrain(terrain); }
+            engine::Animator output{*dragon};
+            output.play(1);
+            output.update(0.0F);
+            const float feetY = output.clipLowestPoint(1);
+            const glm::mat4 fit = glm::scale(glm::mat4{1.0F}, glm::vec3{dragonScale})
+                * glm::translate(glm::mat4{1.0F}, glm::vec3{-dragonAabb.center.x, -feetY, -dragonAabb.center.z});
+            engine::Animator target = output;
+            engine::Ragdoll doll(world, output, fit, true);
+            if (!doll.valid()) { ok = false; return glm::vec3{1000.0F}; }
+            doll.setMotorsEnabled(true);
+            doll.setStandingAssistEnabled(true);
+            const float startY = doll.hipsPosition().y;
+            const auto seed = doll.colliderSnapshots();
+            const glm::vec3 torsoUp = seed[1].rotation * glm::vec3{0, 1, 0};
+            float minHeight = startY;
+            float worstStretch = 0.0F;
+            float minUpright = 1.0F;
+            const float dt = 1.0F / static_cast<float>(fps);
+            for (int frame = 0; frame < fps * (floor ? 10 : 2); ++frame) {
+                if (frame == fps * 3) { doll.addImpulse(1, glm::vec3{0, 0, 70}); }
+                // Hold the same target to isolate controller frame invariance.
+                doll.driveToPose(target, fit);
+                world.step(dt);
+                doll.update();
+                const auto hips = doll.hipsPosition();
+                ok = ok && std::isfinite(hips.x) && std::isfinite(hips.y) && std::isfinite(hips.z);
+                minHeight = glm::min(minHeight, hips.y);
+                worstStretch = glm::max(worstStretch, doll.maxJointStretch());
+                const auto bodies = doll.colliderSnapshots();
+                minUpright = glm::min(minUpright,
+                    glm::dot(bodies[1].rotation * glm::vec3{0, 1, 0}, torsoUp));
+            }
+            const glm::vec3 standingEnd = doll.hipsPosition();
+            engine::Log::info("testRagdoll: standing fps={} floor={} startY={} minY={} upright={} stretch={} endY={}",
+                fps, floor, startY, minHeight, minUpright, worstStretch, standingEnd.y);
+            if (floor) {
+                ok = ok && minHeight > startY * 0.70F && minUpright > 0.75F
+                    && worstStretch < 0.15F && doll.standingSupported();
+                doll.setMotorsEnabled(false);
+                doll.setStandingAssistEnabled(false);
+                for (int i = 0; i < 360; ++i) { world.step(1.0F / 120.0F); doll.update(); }
+                ok = ok && doll.hipsPosition().y < startY * 0.65F;
+            } else {
+                ok = ok && !doll.standingSupported() && standingEnd.y < startY - 2.0F;
+            }
+            return standingEnd;
+        };
+        const auto at30 = stand(30, true);
+        const auto at60 = stand(60, true);
+        const auto at144 = stand(144, true);
+        ok = ok && glm::length(at30 - at60) < 0.15F && glm::length(at144 - at60) < 0.15F;
+        (void)stand(60, false);
+        // A fast facing change must not leave the neck or arms trailing the torso.
+        for (int fps : {30, 60, 144}) {
+            engine::PhysicsWorld turningWorld;
+            turningWorld.addStaticTerrain(terrain);
+            engine::Animator output{*dragon};
+            output.play(1);
+            output.update(0.0F);
+            const glm::mat4 fit = glm::scale(glm::mat4{1.0F}, glm::vec3{dragonScale})
+                * glm::translate(glm::mat4{1.0F}, glm::vec3{-dragonAabb.center.x,
+                    -output.clipLowestPoint(1), -dragonAabb.center.z});
+            engine::Animator target = output;
+            engine::Ragdoll doll(turningWorld, output, fit, true);
+            doll.setMotorsEnabled(true);
+            doll.setStandingAssistEnabled(true);
+            const auto seed = doll.colliderSnapshots();
+            const glm::vec3 pivot = doll.hipsPosition();
+            std::array<float, 3> peak{}, settled{};
+            float torsoTurn = 0.0F;
+            float minHeight = pivot.y;
+            const float dt = 1.0F / static_cast<float>(fps);
+            for (int frame = 0; frame < fps * 5; ++frame) {
+                const float time = static_cast<float>(frame) * dt;
+                const float yaw = glm::pi<float>() * glm::clamp((time - 1.0F) / 0.2F, 0.0F, 1.0F);
+                const auto turn = glm::translate(glm::mat4{1.0F}, pivot)
+                    * glm::rotate(glm::mat4{1.0F}, yaw, glm::vec3{0, 1, 0})
+                    * glm::translate(glm::mat4{1.0F}, -pivot);
+                doll.driveToPose(target, turn * fit);
+                turningWorld.step(dt);
+                doll.update();
+                const auto current = doll.colliderSnapshots();
+                minHeight = glm::min(minHeight, doll.hipsPosition().y);
+                torsoTurn = glm::max(torsoTurn, 2.0F * std::acos(glm::clamp(std::abs(
+                    glm::dot(seed[1].rotation, current[1].rotation)), 0.0F, 1.0F)));
+                for (size_t group = 0; group < 3; ++group) {
+                    const std::array<int, 2> parts = group == 0 ? std::array{2, 2}
+                        : group == 1 ? std::array{9, 12} : std::array{11, 14};
+                    for (int part : parts) {
+                        const auto expected = glm::conjugate(seed[1].rotation) * seed[part].rotation;
+                        const auto actual = glm::conjugate(current[1].rotation) * current[part].rotation;
+                        const float error = 2.0F * std::acos(glm::clamp(std::abs(glm::dot(expected, actual)), 0.0F, 1.0F));
+                        if (time >= 1.0F) peak[group] = glm::max(peak[group], error);
+                        if (time >= 3.0F) settled[group] = glm::max(settled[group], error);
+                    }
+                }
+                ok = ok && std::isfinite(doll.maxBodySpeed()) && doll.maxJointStretch() < 0.05F;
+            }
+            engine::Log::info("testRagdoll: turn fps={} torso={} minHeight={} peakHead/Arms/Hands={}/{}/{} settled={}/{}/{}", fps,
+                torsoTurn, minHeight, peak[0], peak[1], peak[2], settled[0], settled[1], settled[2]);
+            ok = ok && torsoTurn > 2.0F && peak[0] < 0.15F && peak[1] < 0.35F && peak[2] < 0.50F
+                && settled[0] < 0.05F && settled[1] < 0.10F && settled[2] < 0.15F
+                && minHeight > pivot.y * 0.7F && doll.standingSupported();
+        }
+        for (size_t clip : {size_t{2}, size_t{3}}) {
+            for (int fps : {30, 60, 120, 144}) {
+                const float dt = 1.0F / static_cast<float>(fps);
+                const int warmupFrames = fps * 2;
+                const int measuredFrames = fps * 8;
+                engine::PhysicsWorld walkingWorld;
+                walkingWorld.addStaticTerrain(terrain);
+                engine::Animator output{*dragon};
+                output.play(1);
+                output.update(0.0F);
+                const auto poseBefore = output.bonePalette().front();
+                const float timeBefore = output.currentTime();
+                const auto gait = output.measureGait(clip, dragonScale);
+                const auto idle = output.measureGait(1, dragonScale);
+                ok = ok && output.currentTime() == timeBefore && output.bonePalette().front() == poseBefore
+                    && gait.groundSpeed > 0.2F && gait.groundSpeed < 4.0F
+                    && idle.groundSpeed < gait.groundSpeed;
+                const glm::mat4 fit = glm::scale(glm::mat4{1.0F}, glm::vec3{dragonScale})
+                    * glm::translate(glm::mat4{1.0F}, glm::vec3{-dragonAabb.center.x,
+                        -output.clipLowestPoint(1), -dragonAabb.center.z});
+                engine::PlayerController guide(walkingWorld, glm::vec3{0},
+                    engine::capsuleFitFromRig(*dragon, dragonScale, 0.4F));
+                guide.walkSpeed = gait.groundSpeed;
+                engine::Ragdoll walker(walkingWorld, output, fit, true);
+                walker.setStandingGuide(&guide);
+                walker.setMotorsEnabled(true);
+                walker.setStandingAssistEnabled(true);
+                engine::Animator target = output;
+                target.crossFadeTo(clip);
+                glm::vec3 authoredForward{0.0F};
+                for (const auto& names : {std::pair{"LeftFoot", "LeftToeBase"}, std::pair{"RightFoot", "RightToeBase"}}) {
+                    const auto ankle = glm::vec3{fit * output.nodeGlobalTransform(output.nodeIndexForBone(names.first)) * glm::vec4{0, 0, 0, 1}};
+                    const auto toe = glm::vec3{fit * output.nodeGlobalTransform(output.nodeIndexForBone(names.second)) * glm::vec4{0, 0, 0, 1}};
+                    authoredForward += toe - ankle;
+                }
+                authoredForward.y = 0.0F;
+                authoredForward = glm::normalize(authoredForward);
+                const glm::vec3 authoredRight = glm::cross(authoredForward, glm::vec3{0, 1, 0});
+                engine::Log::info("testRagdoll: gait authored forward=({},{},{})", authoredForward.x, authoredForward.y, authoredForward.z);
+                engine::Input input;
+                input.onKey(clip == 2 ? GLFW_KEY_W : GLFW_KEY_S, GLFW_PRESS);
+                std::array<int, 2> contacts{};
+                std::array<float, 2> peaks{};
+                float clearanceSum = 0.0F;
+                float lowestSkin = std::numeric_limits<float>::max();
+                float slipSum = 0.0F;
+                std::array<float, 2> footSlipSums{};
+                float nearGroundSlipSum = 0.0F;
+                int nearGroundSamples = 0;
+                float plantedSlipSum = 0.0F;
+                int plantedSamples = 0;
+                float ankleClampSum = 0.0F;
+                float pelvisPoseError = 0.0F;
+                float kneePoseError = 0.0F;
+                int contactFrames = 0;
+                float hingeMin = 1000.0F, hingeMax = -1000.0F;
+                float targetHingeMin = 1000.0F, targetHingeMax = -1000.0F;
+                glm::vec3 ankleMin{1000.0F}, ankleMax{-1000.0F};
+                const int ankleNode = target.nodeIndexForBone("LeftFoot");
+                for (int step = 0; step < warmupFrames + measuredFrames; ++step) {
+                    guide.update(input, dt, authoredForward, authoredRight);
+                    target.update(dt);
+                    walker.driveToPose(target, fit);
+                    const glm::vec3 ankle{fit * target.nodeGlobalTransform(ankleNode) * glm::vec4{0, 0, 0, 1}};
+                    ankleMin = glm::min(ankleMin, ankle);
+                    ankleMax = glm::max(ankleMax, ankle);
+                    const auto commandedHinges = walker.hingeTargetAngles();
+                    if (!commandedHinges.empty()) {
+                        targetHingeMin = glm::min(targetHingeMin, commandedHinges[0]);
+                        targetHingeMax = glm::max(targetHingeMax, commandedHinges[0]);
+                    }
+                    walkingWorld.step(dt);
+                    walker.update();
+                    const auto actualHinges = walker.hingeAngles();
+                    if (!actualHinges.empty()) {
+                        hingeMin = glm::min(hingeMin, actualHinges[0]);
+                        hingeMax = glm::max(hingeMax, actualHinges[0]);
+                    }
+                    if (step < warmupFrames) { continue; }
+                    const int hipsNode = target.nodeIndexForBone("Hips");
+                    // Compare the pelvis bone, rather than its collider center.
+                    const int outputHips = output.nodeIndexForBone("Hips");
+                    const float animatedY = (fit * target.nodeGlobalTransform(hipsNode))[3].y;
+                    const float physicalY = (fit * output.nodeGlobalTransform(outputHips))[3].y;
+                    pelvisPoseError += std::abs(physicalY - animatedY);
+                    for (size_t knee = 0; knee < 2; ++knee) {
+                        kneePoseError += std::abs(actualHinges[knee] - commandedHinges[knee]);
+                    }
+                    if (step % glm::max(fps / 10, 1) == 0) {
+                        for (const char* bone : {"LeftFoot", "RightFoot"}) {
+                            const auto vertices = output.skinnedVerticesForBone(bone);
+                            ok = ok && !vertices.empty();
+                            for (const auto& vertex : vertices) {
+                                const glm::vec3 point{fit * glm::vec4{vertex, 1.0F}};
+                                lowestSkin = glm::min(lowestSkin, point.y - terrain.heightAt(point.x, point.z));
+                            }
+                        }
+                    }
+                    const auto gaps = walker.footGroundClearances();
+                    const auto groundContacts = walker.footGroundContacts();
+                    const auto plants = walker.footPlantStates();
+                    const auto ankleClamps = walker.ankleTargetClamps();
+                    ankleClampSum += ankleClamps[0] + ankleClamps[1];
+                    bool grounded = false;
+                    for (size_t foot = 0; foot < 2; ++foot) {
+                        ok = ok && std::isfinite(gaps[foot]) && gaps[foot] > -0.08F;
+                        peaks[foot] = glm::max(peaks[foot], gaps[foot]);
+                        if (gaps[foot] < 0.035F) {
+                            const auto v = walker.partLinearVelocity(foot == 0 ? 5 : 8);
+                            nearGroundSlipSum += glm::length(glm::vec2{v.x, v.z});
+                            ++nearGroundSamples;
+                        }
+                        if (groundContacts[foot]) {
+                            ++contacts[foot]; grounded = true;
+                            const auto v = walker.partLinearVelocity(foot == 0 ? 5 : 8);
+                            slipSum += glm::length(glm::vec2{v.x, v.z});
+                            footSlipSums[foot] += glm::length(glm::vec2{v.x, v.z});
+                            if (plants[foot]) {
+                                plantedSlipSum += glm::length(glm::vec2{v.x, v.z});
+                                ++plantedSamples;
+                            }
+                        }
+                    }
+                    clearanceSum += glm::min(gaps[0], gaps[1]);
+                    if (grounded) { ++contactFrames; }
+                }
+                engine::Log::info("testRagdoll: gait clip={} fps={} speed={} pelvisY={} contacts={}/{} supportedFrames={}/{} minGapMean={} swingPeaks={}/{} contactSpeedMean={}",
+                    clip, fps, gait.groundSpeed, walker.hipsPosition().y, contacts[0], contacts[1], contactFrames, measuredFrames,
+                    clearanceSum / static_cast<float>(measuredFrames), peaks[0], peaks[1], slipSum / static_cast<float>(glm::max(contacts[0] + contacts[1], 1)));
+                engine::Log::info("testRagdoll: gait clip={} kneeActual=[{},{}] kneeTarget=[{},{}] targetAnkleY=[{},{}] targetAnkleXZRange={}/{}",
+                    clip, hingeMin, hingeMax, targetHingeMin, targetHingeMax, ankleMin.y, ankleMax.y,
+                    ankleMax.x - ankleMin.x, ankleMax.z - ankleMin.z);
+                engine::Log::info("testRagdoll: gait clip={} fps={} plantedSpeedMean={} plantedSamples={}",
+                    clip, fps, plantedSlipSum / static_cast<float>(glm::max(plantedSamples, 1)), plantedSamples);
+                engine::Log::info("testRagdoll: gait clip={} fps={} ankleClampMean={}", clip, fps,
+                    ankleClampSum / static_cast<float>(measuredFrames * 2));
+                engine::Log::info("testRagdoll: gait clip={} fps={} nearGroundSpeedMean={} nearGroundSamples={}",
+                    clip, fps, nearGroundSlipSum / static_cast<float>(glm::max(nearGroundSamples, 1)), nearGroundSamples);
+                engine::Log::info("testRagdoll: gait clip={} fps={} footContactSpeedMeans={}/{}", clip, fps,
+                    footSlipSums[0] / static_cast<float>(glm::max(contacts[0], 1)),
+                    footSlipSums[1] / static_cast<float>(glm::max(contacts[1], 1)));
+                engine::Log::info("testRagdoll: gait clip={} fps={} lowest visible foot gap={}", clip, fps, lowestSkin);
+                ok = ok && lowestSkin >= -0.01F;
+                engine::Log::info("testRagdoll: gait clip={} fps={} mean pelvis/knee pose error={}/{}", clip, fps,
+                    pelvisPoseError / static_cast<float>(measuredFrames),
+                    kneePoseError / static_cast<float>(measuredFrames * 2));
+                ok = ok && pelvisPoseError / static_cast<float>(measuredFrames) < 0.08F
+                    && kneePoseError / static_cast<float>(measuredFrames * 2) < 0.5F;
+                ok = ok && walker.hipsPosition().y > 0.5F && walker.standingSupported()
+                    && walker.maxJointStretch() < 0.15F
+                    && contacts[0] > measuredFrames / 24 && contacts[1] > measuredFrames / 24 && contactFrames > measuredFrames / 2
+                    && contacts[0] < measuredFrames * 15 / 16 && contacts[1] < measuredFrames * 15 / 16
+                    && peaks[0] > 0.025F && peaks[1] > 0.025F
+                    && slipSum / static_cast<float>(glm::max(contacts[0] + contacts[1], 1)) <= 0.15F
+                    && footSlipSums[0] / static_cast<float>(glm::max(contacts[0], 1)) <= 0.15F
+                    && footSlipSums[1] / static_cast<float>(glm::max(contacts[1], 1)) <= 0.15F
+                    && nearGroundSlipSum / static_cast<float>(glm::max(nearGroundSamples, 1)) < gait.groundSpeed * 0.65F
+                    && plantedSamples > measuredFrames / 4
+                    && plantedSlipSum / static_cast<float>(glm::max(plantedSamples, 1)) <= 0.15F
+                    && glm::length(glm::vec2{walker.hipsPosition().x - guide.position().x,
+                        walker.hipsPosition().z - guide.position().z}) < 0.5F;
+            }
+        }
+    }
     return ok;
 }
 
@@ -2138,8 +2116,7 @@ bool continueRendererTest(engine::Window& window, engine::Renderer& renderer,
         {
             const auto snaps = ragdoll->colliderSnapshots();
             for (const auto& c : snaps) {
-                const glm::vec3 axis = c.rotation * glm::vec3{0.0F, 1.0F, 0.0F};
-                seedLowest = glm::min(seedLowest, (c.center - (glm::abs(axis) * c.halfCylinder + c.radius)).y);
+                seedLowest = glm::min(seedLowest, (c.center - c.worldHalfExtents).y);
                 seedCenter += c.center;
             }
             seedCenter /= static_cast<float>(snaps.size());
@@ -2169,8 +2146,7 @@ bool continueRendererTest(engine::Window& window, engine::Renderer& renderer,
         float clearanceOnPlatform = 1e9F;
         float clearanceAny = 1e9F;
         for (const auto& collider : ragdoll->colliderSnapshots()) {
-            const glm::vec3 axis = collider.rotation * glm::vec3{0.0F, 1.0F, 0.0F};
-            const glm::vec3 halfExtent = glm::abs(axis) * collider.halfCylinder + collider.radius;
+            const glm::vec3 halfExtent = collider.worldHalfExtents;
             const float clearance = (collider.center - halfExtent).y - platformTop;
             clearanceAny = glm::min(clearanceAny, clearance);
             if (glm::abs(collider.center.x - seedCenter.x) < 1.4F
@@ -2213,9 +2189,14 @@ bool continueRendererTest(engine::Window& window, engine::Renderer& renderer,
         // segment + sphere caps at both ends, bright green.
         std::vector<glm::mat4> colliderSegments;
         std::vector<glm::mat4> colliderCaps;
+        std::vector<glm::mat4> colliderBoxes;
         for (const auto& collider : ragdoll->colliderSnapshots()) {
             const glm::mat4 world = glm::translate(glm::mat4{1.0F}, collider.center)
                 * glm::mat4_cast(collider.rotation);
+            if (collider.boxHalfExtents.x > 0.0F) {
+                colliderBoxes.push_back(world * glm::scale(glm::mat4{1.0F}, collider.boxHalfExtents * 2.0F));
+                continue;
+            }
             colliderSegments.push_back(world * glm::scale(glm::mat4{1.0F},
                 glm::vec3{2.0F * collider.radius, collider.halfCylinder, 2.0F * collider.radius}));
             const glm::vec3 capOffset{0.0F, collider.halfCylinder, 0.0F};
@@ -2248,6 +2229,7 @@ bool continueRendererTest(engine::Window& window, engine::Renderer& renderer,
             drawInstanced(cylinderMesh, std::span{&pillarInstance, 1}, {0.45F, 0.42F, 0.4F});
             drawInstanced(cylinderMesh, colliderSegments, {0.1F, 1.0F, 0.2F});
             drawInstanced(sphereMesh, colliderCaps, {0.1F, 1.0F, 0.2F});
+            drawInstanced(boxMesh, colliderBoxes, {0.1F, 1.0F, 0.2F});
             if (shadow) {
                 renderer.endShadowPass();
             } else {

@@ -29,14 +29,20 @@ void ArmReach::resetForRagdoll()
     m_tuning.weight = 0.0F;
     m_tuning.hasDesired = false;
     m_tuning.hasClamped = false;
+    m_tuning.hasTarget = false;
+    m_tuning.clamped = false;
+    m_tuning.hitDynamic = false;
+    m_tuning.punchSpeed = 0.0F;
 }
 
 void ArmReach::update(engine::Animator& animator, const glm::mat4& modelToWorld,
     const engine::Camera& camera, engine::PhysicsWorld* physics, const bool reaching,
-    const float deltaSeconds)
+    const float deltaSeconds, const std::optional<glm::vec3> physicalHand)
 {
     IkTuning& ik = m_tuning;
+    ik.physicalHand = physicalHand.has_value();
     if (!m_attached || !ik.enabled) {
+        resetForRagdoll();
         return;
     }
 
@@ -73,7 +79,7 @@ void ArmReach::update(engine::Animator& animator, const glm::mat4& modelToWorld,
     // Sweep from the hand's last safe point (or its animated position on the
     // first frame) — obstacles between the hand and the target cannot be
     // crossed.
-    const glm::vec3 from = ik.hasClamped ? ik.clampedTarget : handWorld;
+    const glm::vec3 from = physicalHand.value_or(ik.hasClamped ? ik.clampedTarget : handWorld);
     const auto clamped = physics->clampSphereTarget(from, desired, ik.handRadius);
 
     // Punch / push feedback from the DESIRED target's velocity (the pre-clamp
@@ -101,7 +107,8 @@ void ArmReach::update(engine::Animator& animator, const glm::mat4& modelToWorld,
             bodyMass = 1.0F / lock.GetBody().GetMotionProperties()->GetInverseMass();
         }
     }
-    if (ik.punchSpeed > ik.punchThreshold && bodyMass > 0.0F && ik.punchMass > 0.0F) {
+    // Physical hands push through contacts; never add a second synthetic punch.
+    if (!physicalHand.has_value() && ik.punchSpeed > ik.punchThreshold && bodyMass > 0.0F && ik.punchMass > 0.0F) {
         auto& interface = physics->world()->GetBodyInterface();
         const JPH::RVec3 hitPoint = engine::toPhysics(clamped.hitPoint);
         const glm::vec3 bodyVel = engine::physicsToGlm(interface.GetPointVelocity(clamped.body, hitPoint));
@@ -148,8 +155,12 @@ void ArmReach::drawPanel()
         ImGui::SliderFloat("hand radius (m)", &ik.handRadius, 0.02F, 0.15F);
         ImGui::SliderFloat("weight fade (s)", &ik.fadeTime, 0.05F, 0.5F);
         ImGui::Separator();
-        ImGui::SliderFloat("punch threshold (m/s)", &ik.punchThreshold, 0.0F, 8.0F);
-        ImGui::SliderFloat("punch mass (kg)", &ik.punchMass, 0.0F, 2.0F);
+        if (ik.physicalHand) {
+            ImGui::TextDisabled("Props respond to physical hand contact");
+        } else {
+            ImGui::SliderFloat("punch threshold (m/s)", &ik.punchThreshold, 0.0F, 8.0F);
+            ImGui::SliderFloat("punch mass (kg)", &ik.punchMass, 0.0F, 2.0F);
+        }
         ImGui::Separator();
         ImGui::Text("ik weight: %.2f", ik.weight);
         ImGui::Text("target speed: %.1f m/s", ik.punchSpeed);

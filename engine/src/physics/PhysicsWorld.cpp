@@ -21,6 +21,7 @@
 
 #include "engine/core/Log.hpp"
 #include "engine/physics/PlayerController.hpp"
+#include "engine/physics/Ragdoll.hpp"
 #include "engine/scene/Terrain.hpp"
 
 namespace engine {
@@ -82,7 +83,7 @@ class HandBodies final : public JPH::BodyFilter {
 public:
     bool ShouldCollideLocked(const JPH::Body& body) const override
     {
-        return !body.IsKinematic() && !body.IsSensor();
+        return !body.IsKinematic() && !body.IsSensor() && body.GetObjectLayer() != PhysicsLayers::Ragdoll;
     }
 };
 }
@@ -99,6 +100,7 @@ struct PhysicsWorld::Impl {
     JPH::PhysicsSystem system;
     std::vector<JPH::BodyID> bodies;
     std::vector<PlayerController*> characters;
+    std::vector<Ragdoll*> ragdolls;
     std::optional<Terrain> terrain;
     double remainder = 0.0;
 
@@ -216,6 +218,8 @@ bool PhysicsWorld::destroyBody(JPH::BodyID body)
     m_impl->bodies.erase(it);
     return true;
 }
+void PhysicsWorld::registerRagdoll(Ragdoll* doll) { m_impl->ragdolls.push_back(doll); }
+void PhysicsWorld::unregisterRagdoll(Ragdoll* doll) { std::erase(m_impl->ragdolls, doll); }
 void PhysicsWorld::registerCharacter(PlayerController* character)
 {
     if (std::find(m_impl->characters.begin(), m_impl->characters.end(), character) == m_impl->characters.end())
@@ -235,6 +239,7 @@ void PhysicsWorld::step(float deltaSeconds)
     const int steps = static_cast<int>(std::min(requested, 5.0));
     for (int i = 0; i < steps; ++i) {
         for (PlayerController* character : m_impl->characters) character->step(fixedStepTime());
+        for (Ragdoll* doll : m_impl->ragdolls) doll->stepStandingAssist();
         const auto error = m_impl->system.Update(fixedStepTime(), 1, &m_impl->allocator, &m_impl->jobs);
         if (error != JPH::EPhysicsUpdateError::None)
             throw std::runtime_error("Jolt physics update capacity exhausted");

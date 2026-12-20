@@ -61,14 +61,16 @@ void DemoSession::update()
     }
 
     if (physics != nullptr) {
-        // While the ragdoll owns the avatar the capsule stays parked (its
-        // action is removed; input must not queue movement).
-        if (!registry.all_of<engine::RagdollC>(avatar)) {
+        // The live capsule guides locomotion; death parks it.
+        if (!settings.avatarDead) {
+            game::updateAvatarGaitSpeed(scene, avatar);
             if (auto* playerComponent = registry.try_get<engine::PlayerControllerC>(avatar);
                 playerComponent != nullptr && playerComponent->controller != nullptr) {
                 playerComponent->controller->update(input, deltaSeconds, camera.forward(), camera.right());
             }
         }
+        game::prepareRagdollMotors(scene, avatar, deltaSeconds, camera.forward(), camera.renderedYaw(),
+            &camera, input.isDown(GLFW_KEY_E) && !ImGui::GetIO().WantCaptureKeyboard);
         physics->step(deltaSeconds); // the ragdoll bodies keep simulating
 
         // Spawn keys (B/C/N) like the 2017 build: from the camera into the
@@ -108,8 +110,7 @@ void DemoSession::update()
     // space through exactly this matrix.
     game::updateAvatarWorldTransform(scene, avatar, camera.renderedYaw());
 
-    // Ragdoll update, or clip sampling followed by the arm reach and the
-    // foot plant.
+    // Physical pose readback, or animated hand reach for nonphysical avatars.
     game::updateAvatarAnimation(scene, avatar, camera, input, deltaSeconds);
 
 }
