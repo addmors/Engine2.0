@@ -45,3 +45,18 @@ entities:
           texture: "00000000000000000000000000000000"
           metallic: 0
           roughness: 0.5
+  - id: "20000000000000000000000000000003"
+    parent: "00000000000000000000000000000000"
+    components:
+      Name:
+        version: 1
+        properties: {value: Terrain}
+      Transform:
+        version: 1
+        properties:
+          position: [0, 0, 0]
+          rotation: [0, 0, 0]
+          scale: [1, 1, 1]
+      Terrain:
+        version: 1
+        properties: {asset: "30000000000000000000000000000001"}

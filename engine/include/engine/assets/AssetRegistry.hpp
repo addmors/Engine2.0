@@ -20,7 +20,7 @@ private:
     std::string m_text = std::string(32, '0');
 };
 
-enum class AssetType { Texture, Model };
+enum class AssetType { Texture, Model, Terrain };
 struct AssetRecord {
     AssetId id;
     std::filesystem::path path; // Relative to the asset root.

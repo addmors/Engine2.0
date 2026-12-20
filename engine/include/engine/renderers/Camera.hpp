@@ -10,14 +10,14 @@ namespace engine {
 // Editor-style orbit camera (Maya / Blender / Unity scene-view conventions)
 // following a target (the player):
 //
-//   RMB drag — orbit around the focus point
-//   MMB drag — pan the focus point in the view plane
-//   wheel    — dolly, exponential so one notch feels the same at any range
+//   RMB drag â€” orbit around the focus point
+//   MMB drag â€” pan the focus point in the view plane
+//   wheel    â€” dolly, exponential so one notch feels the same at any range
 //
 // Input only mutates the *desired* state while a drag button is held, so plain
 // mouse movement (e.g. reaching toward a UI panel) never moves the scene.
 // update(deltaTime) exponentially damps the rendered state toward the desired
-// one — frame-rate independent — replacing the raw 1:1 jitter of the 2017
+// one â€” frame-rate independent â€” replacing the raw 1:1 jitter of the 2017
 // always-on mouse look with damped, deliberate motion. The followed target is
 // hard-locked by default (targetSmoothing = 0) so the player never slides
 // off-center. No globals, no GLFW coupling, pure math.
@@ -58,7 +58,7 @@ public:
         pitch = glm::clamp(pitch, minPitch, maxPitch);
     }
 
-    // `worldUnitsPerPixel` — view-plane world size of one screen pixel at the
+    // `worldUnitsPerPixel` â€” view-plane world size of one screen pixel at the
     // focus distance (app-side pinhole math); keeps pan speed tied to zoom.
     void panDrag(float deltaX, float deltaY, float worldUnitsPerPixel)
     {
@@ -101,7 +101,7 @@ public:
         return m_smoothTarget + m_smoothPanOffset;
     }
 
-    // Yaw the view is rendered with — for anything that must match the screen
+    // Yaw the view is rendered with â€” for anything that must match the screen
     // (e.g. the avatar facing the camera while the rig is still settling).
     [[nodiscard]] float renderedYaw() const
     {
@@ -135,7 +135,7 @@ public:
         return glm::normalize(glm::vec3{std::cos(yawRad), 0.0F, -std::sin(yawRad)});
     }
 
-    // Full view-plane up vector (pitch-dependent) — used by panning.
+    // Full view-plane up vector (pitch-dependent) â€” used by panning.
     [[nodiscard]] glm::vec3 up() const
     {
         return glm::normalize(glm::cross(right(), glm::normalize(focusPoint() - position())));

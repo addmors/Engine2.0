@@ -1,4 +1,4 @@
-#include "engine/scene/Terrain.hpp"
+#include "engine/assets/Terrain.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -95,7 +95,7 @@ Terrain Terrain::makeHills(size_t resolution, float worldSize)
         for (size_t ix = 0; ix < resolution; ++ix) {
             const float x = static_cast<float>(ix) * step - half;
 
-            // Rolling hills — three deterministic octaves (wavelengths ≈
+            // Rolling hills â€” three deterministic octaves (wavelengths â‰ˆ
             // 300/140/80 m). Pure sines: C-infinity smooth, so the rendered
             // normals and the heightfield agree and nothing shimmers.
             float height = 4.5F * std::sin(x * 0.021F + 1.7F) * std::cos(z * 0.017F - 0.6F)

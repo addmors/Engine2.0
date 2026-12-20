@@ -32,10 +32,10 @@ AssetRecord read(const fs::path& file, const fs::path& relative)
         const auto id = AssetId::parse(yaml["id"].as<std::string>());
         require(bool(id), "Zero asset ID is reserved");
         const auto type = yaml["type"].as<std::string>();
-        require(type == "texture" || type == "model", "Unsupported asset type");
+        require(type == "texture" || type == "model" || type == "terrain", "Unsupported asset type");
         const bool srgb = yaml["srgb"].as<bool>();
         require(type == "texture" || !srgb, "sRGB applies only to textures");
-        return {id, relative, type == "texture" ? AssetType::Texture : AssetType::Model, srgb};
+        return {id, relative, type == "texture" ? AssetType::Texture : type == "model" ? AssetType::Model : AssetType::Terrain, srgb};
     } catch (const std::exception& error) {
         throw std::runtime_error("Asset metadata '" + file.string() + "': " + error.what());
     }
@@ -91,7 +91,7 @@ AssetId AssetRegistry::import(const fs::path& relative, AssetType type, bool srg
     const auto path = checked(relative);
     const auto sourcePath = m_root / path;
     require(fs::is_regular_file(sourcePath), "Missing asset source: " + sourcePath.string());
-    require(type == AssetType::Texture || type == AssetType::Model, "Unsupported asset type");
+    require(type == AssetType::Texture || type == AssetType::Model || type == AssetType::Terrain, "Unsupported asset type");
     require(type == AssetType::Texture || !srgb, "sRGB applies only to textures");
     const auto meta = metadata(sourcePath);
     if (fs::exists(meta)) {
@@ -106,7 +106,7 @@ AssetId AssetRegistry::import(const fs::path& relative, AssetType type, bool srg
     YAML::Emitter yaml;
     yaml << YAML::BeginMap << YAML::Key << "version" << YAML::Value << 1
          << YAML::Key << "id" << YAML::Value << YAML::DoubleQuoted << id.string()
-         << YAML::Key << "type" << YAML::Value << (type == AssetType::Texture ? "texture" : "model")
+         << YAML::Key << "type" << YAML::Value << (type == AssetType::Texture ? "texture" : type == AssetType::Model ? "model" : "terrain")
          << YAML::Key << "srgb" << YAML::Value << srgb << YAML::EndMap;
     auto temporary = meta;
     temporary += ".tmp-" + id.string();

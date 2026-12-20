@@ -1,6 +1,7 @@
+#include "engine/animation/Components.hpp"
 #include "DemoSession.hpp"
 #include "components/AvatarComponents.hpp"
-#include <engine/assets/Animator.hpp>
+#include <engine/animation/Animator.hpp>
 #include <engine/scene/Components.hpp>
 
 namespace game {

@@ -1,4 +1,4 @@
-#include "engine/assets/Animator.hpp"
+#include "engine/animation/Animator.hpp"
 
 #include <algorithm>
 #include <cmath>

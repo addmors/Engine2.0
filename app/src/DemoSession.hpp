@@ -3,7 +3,7 @@
 #include <engine/core/Time.hpp>
 #include <engine/scene/SceneDocument.hpp>
 #include <engine/project/ProjectContext.hpp>
-#include <engine/scene/Camera.hpp>
+#include <engine/renderers/Camera.hpp>
 #include <engine/scene/Scene.hpp>
 #include "Game.hpp"
 

@@ -11,11 +11,11 @@ add_library(engine STATIC
     src/assets/AssetRegistry.cpp
     src/assets/AssetStore.cpp
     src/assets/Model.cpp
-    src/assets/Animator.cpp
+    src/animation/Animator.cpp
     src/animation/IkSolver.cpp
-    src/scene/Terrain.cpp
-    src/scene/TerrainMesh.cpp
-    src/scene/Primitives.cpp
+    src/assets/Terrain.cpp
+    src/assets/TerrainAsset.cpp
+    src/geometry/Primitives.cpp
     src/scene/SceneDocument.cpp
     src/scene/Descriptions.cpp
     src/scene/Scene.cpp
@@ -23,6 +23,7 @@ add_library(engine STATIC
     src/physics/PhysicsWorld.cpp
     src/physics/PlayerController.cpp
     src/physics/Ragdoll.cpp
+    src/renderers/SceneRenderer.cpp
     src/renderers/gl/GlShader.cpp
     src/renderers/gl/GlTexture.cpp
     src/renderers/gl/GlMesh.cpp

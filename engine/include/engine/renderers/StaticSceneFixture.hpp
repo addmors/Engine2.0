@@ -3,8 +3,8 @@
 #include <stdexcept>
 #include <glm/gtc/matrix_transform.hpp>
 #include "engine/renderers/Renderer.hpp"
-#include "engine/scene/Primitives.hpp"
-#include "engine/scene/TerrainMesh.hpp"
+#include "engine/geometry/Primitives.hpp"
+#include "engine/assets/Terrain.hpp"
 
 namespace engine {
 

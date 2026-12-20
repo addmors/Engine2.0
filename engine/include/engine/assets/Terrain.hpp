@@ -25,7 +25,7 @@ public:
         std::string_view path, float worldSize = 512.0F, float minHeight = -40.0F, float maxHeight = 40.0F);
 
     // Procedural test level: a perfectly flat plain (y = 0) with one long ramp
-    // up to a plateau along -Z. No assets and no heightmap quantization — the
+    // up to a plateau along -Z. No assets and no heightmap quantization â€” the
     // exact heights make character grounding verifiable numerically (see the
     // app's testPlayer / testPhysics and the game scene).
     [[nodiscard]] static Terrain makePlainWithRamp(size_t resolution = 256, float worldSize = 512.0F,
@@ -35,7 +35,7 @@ public:
     // deterministic sine octaves, no RNG), a ~13 m gaussian mound to climb
     // NE of spawn and a shallow bowl SW of it, with a flat spawn apron
     // (height 0 within ~18 m of the origin, blended out by r = 45). Slopes
-    // stay under ~30 deg — walkable by the character controller (its wall
+    // stay under ~30 deg â€” walkable by the character controller (its wall
     // limit is 45) while still exercising uphill / downhill / side-slope
     // grounding. Exact heights like makePlainWithRamp: heightAt(), the
     // rendered mesh and the physics heightfield agree to the last bit.
@@ -45,7 +45,7 @@ public:
     [[nodiscard]] glm::vec3 normalAt(float x, float z) const;  // central differences
 
     // World position of the highest grid point within the central quarter of
-    // the map — a scenic spawn vantage (used by the demo scene).
+    // the map â€” a scenic spawn vantage (used by the demo scene).
     [[nodiscard]] glm::vec3 findScenicSpot() const;
 
     [[nodiscard]] float worldSize() const { return m_worldSize; }

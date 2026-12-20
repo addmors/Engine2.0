@@ -80,7 +80,7 @@ srgb: true
 
 `AssetStore` — владелец ресурсов проекта, создаваемый после реестра и renderer.
 `texture(id)` возвращает `AssetRef<TextureAsset>`, `model(id)` —
-`AssetRef<ModelAsset>`. Ссылки не владеют ресурсом и проверяют срок жизни;
+`AssetRef<ModelAsset>`, `terrain(id)` — `AssetRef<TerrainAsset>`. Ссылки не владеют ресурсом и проверяют срок жизни;
 две ссылки одного типа и ID получают один объект. Состояния — `Unloaded`,
 `Loading`, `Ready`, `Failed`; синхронный запрос завершает загрузку до возврата.
 Ошибка доступна через `error()` и кэшируется до явного `release(id)`.
@@ -157,6 +157,7 @@ scene loader must use the same rules.
 | Transform | position = (0,0,0) m; rotation = (0,0,0) XYZ degrees; scale = (1,1,1) | positive scale |
 | Camera | fov = 60 vertical degrees; near = 0.1 m; far = 1000 m | 1 < fov < 179; 0 < near < far |
 | Mesh | model = zero AssetId | Model reference |
+| Terrain | asset = zero AssetId | Required Terrain reference on an identity root; exclusive with Mesh/Material/Collider/Rigidbody |
 | Material | color = (1,1,1) linear RGB; texture = zero AssetId; metallic = 0; roughness = 0.5 | color and coefficients in [0,1]; Texture reference |
 | Light | color = (1,1,1) linear RGB; intensity = 1 relative | color in [0,1], intensity >= 0; directional |
 | Rigidbody | mass = 1 kg; velocity = (0,0,0) m/s | mass >= 0; zero means static |
@@ -197,8 +198,8 @@ builds Name/Transform/Collider/Rigidbody descriptions and uses the common
 checks and rollback on failure. After the final present the
 basic runtime is destroyed and AssetStore closes before renderer; member order
 also guarantees this on exceptions. Stage 4 merges all supported objects into the main demo Scene.
-Remaining special adapters: procedural terrain/mesh and fixed camera/light
-(stages 4/7); direct animated-dragon model, textures and clip import (9/13);
+Terrain now comes from a Terrain resource in the scene document. Remaining special
+adapters: demo floor for terrain-free projects and fixed camera/light (stage 7); direct animated-dragon model, textures and clip import (9/13);
 AvatarFit, AnimatorC, PlayerControllerC, locomotion, IK and ragdoll (8/13).
 RenderAssets and debug overlays are runtime utilities, not authoring data.
 
@@ -271,3 +272,49 @@ contract-edited demo Transform at (5,3,0). The integration fixture under
 `artifacts/roadmap-4/demo-project` loads that saved scene from another cwd on
 both backends; startup logs report the restored position. The fixture copies
 only small supported model and terrain inputs, never the ignored model dumps.
+
+## Terrain resource (version 1)
+
+Metadata uses `type: terrain`, `srgb: false` and the existing persistent AssetId.
+The source is a YAML document, for example `assets/terrain/demo.terrain.yaml`:
+
+```yaml
+version: 1
+generator: hills
+resolution: 256
+world_size: 512
+textures:
+  - "a11c375335cca85e809b4060c9ddc34c"
+  - "6ef2a9b58672ccea2ebfa3556fbff73d"
+  - "08c16758fed9b7245b5814f8493ccdae"
+  - "9829d85e7c69e901dd4f671311ead86c"
+  - "1903126b5c88ba013b06bfa586ad7665"
+```
+
+The texture order is blend map, background, red, green, blue layers. All five
+IDs are required and must resolve to Texture resources. See the actual demo
+file for its current IDs. `version`, `generator`, `textures` are required;
+unknown/duplicate fields, multiple YAML documents and malformed values fail.
+
+Generators: `hills`, `ramp`, `heightmap`. Optional fields/defaults:
+`resolution: 256` (4..4096), `world_size: 512` (>0),
+`plateau_height: 25`, `ramp_start_z: -60`, `ramp_end_z: -200`
+(end < start), `min_height: -40`, `max_height: 40` (min <= max).
+All floating-point parameters must be finite. `heightmap` requires a nonzero
+`heightmap` AssetId of a linear Texture; its square image resolution replaces
+`resolution` and must be 4..4096. Procedural generators reject a heightmap ID.
+
+A scene entity selects the resource through `Terrain`, version 1,
+`properties: {asset: "<terrain AssetId>"}`. It requires a root Transform with
+position/rotation zero and scale one. Mesh/Material/Collider/Rigidbody cannot
+be combined with Terrain: resource data supplies its visual and static shape.
+Runtime creates a shared AssetRef and an independently owned TerrainCollider.
+Deleting an entity releases its collider and IK sensor, preserving other
+instances and the cached resource. Failed resource loading does not publish
+a replacement scene.
+
+Releasing a texture/heightmap also invalidates dependent terrain data. Render
+submission resolves references on each pass and skips unloaded resources.
+Existing physics keeps its snapshot until the instance is recreated; automatic
+physics refresh and file watching remain future work. `ARCHITECTURE.md`
+describes the module boundaries and the remaining demo adapters.

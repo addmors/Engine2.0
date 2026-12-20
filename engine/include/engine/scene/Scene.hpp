@@ -46,6 +46,7 @@ public:
 private:
     // on_destroy hooks. Signatures are fixed by EnTT's sink (registry, entity).
     void releaseBody(entt::registry& registry, entt::entity entity);
+    void releaseTerrain(entt::registry& registry, entt::entity entity);
     void unlinkFromParent(entt::registry& registry, entt::entity entity);
 
     std::optional<PhysicsWorld> m_physics;

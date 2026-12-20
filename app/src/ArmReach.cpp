@@ -9,11 +9,11 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <imgui.h>
 
-#include <engine/assets/Animator.hpp>
+#include <engine/animation/Animator.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
 #include <Jolt/Physics/Body/MotionProperties.h>
 #include <engine/renderers/Renderer.hpp>
-#include <engine/scene/Camera.hpp>
+#include <engine/renderers/Camera.hpp>
 
 #include "ArmReach.hpp"
 

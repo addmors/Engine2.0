@@ -6,7 +6,7 @@
 
 | Путь | Что там | Таргет |
 |---|---|---|
-| `engine/` | Ядро (static lib). Публичные хедеры — `include/engine/`: `core/` (Log, Time, Input), `platform/` (Window), `ui/` (ImGui-оверлей), `assets/` (Image, Model, Animator), `animation/` (IkSolver), `scene/` (Scene, Components, Terrain, Primitives, Frustum; ECS на EnTT), `physics/` (PhysicsWorld, PlayerController, Ragdoll), `renderers/` (общий Renderer), `renderers/gl/` и `renderers/vk/`. Реализации — зеркально в `src/`. | `engine` |
+| `engine/` | Ядро (static lib). Публичные хедеры — `include/engine/`: `core/` (Log, Time, Input), `platform/` (Window), `ui/` (ImGui-оверлей), `assets/` (реестр/хранилище, Image, Model, Terrain), `geometry/` (Primitives, Aabb), `math/` (Frustum), `animation/` (Animator, IkSolver), `scene/` (Scene, Transform, иерархия, описания и YAML сцен; ECS на EnTT), `physics/` (PhysicsWorld, PlayerController, Ragdoll), `renderers/` (Renderer, Camera, SceneRenderer), `renderers/gl/` и `renderers/vk/`. Реализации — зеркально в `src/`. | `engine` |
 | `app/` | Exe `candy` — сцена: `Game.cpp`, `SelfTest.cpp` (селфтесты), `components/`, `systems/`. | `candy` |
 | `tools/` | Офлайн-инструменты (`blendmap_gen` — пересборка `assets/terrain/blendMap.png`). | `blendmap_gen` |
 | `shaders/gl/` | GLSL-шейдеры (`*.vert`/`*.frag`) + `inc/*.ubo` (общие UBO). Путь зашит в binary (`CANDY_SHADERS_DIR`). | — |
@@ -69,6 +69,10 @@ cmake --build --preset debug                    # полная сборка (м�
 - **НЕ запускать** полную пересборку / `--clean-first` / `cmake --fresh` / удаление `build/` без прямой необходимости — пересборка с нуля занимает десятки минут.
 - Версии зависимостей менять **только** в `cmake/Dependencies.cmake` (pinned-теги); не скачивать библиотеки вручную и не добавлять в `third_party/`.
 - Не предлагать Linux-специфичные пути/сборки — проект Windows-only.
+
+## Границы ресурсов и сцены
+
+Контракт модулей и владения — `ARCHITECTURE.md`. Scene хранит экземпляры и ссылки на ресурсы; общие данные и GPU-представления принадлежат AssetStore. Генераторы mesh находятся в `geometry/Primitives.hpp`, данные terrain — в `assets/`, компоненты подсистем — в их собственных `Components.hpp`. Не возвращать геометрию, frustum или renderer-компоненты в `scene/`.
 
 ## Конвенции кода
 

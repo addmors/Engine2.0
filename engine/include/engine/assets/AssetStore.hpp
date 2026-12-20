@@ -3,6 +3,7 @@
 #include "engine/assets/AssetRegistry.hpp"
 #include "engine/assets/Image.hpp"
 #include "engine/assets/Model.hpp"
+#include "engine/assets/TerrainAsset.hpp"
 #include "engine/renderers/RenderTypes.hpp"
 #include <memory>
 #include <optional>
@@ -49,6 +50,14 @@ private:
     std::weak_ptr<AssetSlot<T>> m_slot;
 };
 
+struct TerrainAsset {
+    TerrainDefinition definition;
+    Terrain cpu;
+    Mesh mesh;
+    MeshHandle gpu;
+    std::array<AssetRef<TextureAsset>, 5> textures;
+};
+
 // Project resource owner. Registry and renderer/context must outlive this object.
 // nullptr selects CPU-only loading. No hidden global cache or background work.
 class AssetStore final {
@@ -59,6 +68,7 @@ public:
     AssetStore& operator=(const AssetStore&) = delete;
     [[nodiscard]] AssetRef<TextureAsset> texture(const AssetId& id);
     [[nodiscard]] AssetRef<ModelAsset> model(const AssetId& id);
+    [[nodiscard]] AssetRef<TerrainAsset> terrain(const AssetId& id);
     void release(const AssetId& id);
     void close(); // Call between frames, after present; invalidates all references.
 private:
@@ -66,5 +76,6 @@ private:
     Renderer* m_renderer;
     std::map<AssetId, std::shared_ptr<AssetSlot<TextureAsset>>> m_textures;
     std::map<AssetId, std::shared_ptr<AssetSlot<ModelAsset>>> m_models;
+    std::map<AssetId, std::shared_ptr<AssetSlot<TerrainAsset>>> m_terrains;
 };
 } // namespace engine

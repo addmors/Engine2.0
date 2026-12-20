@@ -1,8 +1,12 @@
+#include <engine/renderers/SceneRenderer.hpp>
+#include "engine/renderers/Components.hpp"
+#include "engine/physics/Components.hpp"
+#include "engine/animation/Components.hpp"
 #include "DemoSession.hpp"
 #include "RenderAssets.hpp"
 #include "components/AvatarComponents.hpp"
 #include "systems/DebugSettings.hpp"
-#include <engine/assets/Animator.hpp>
+#include <engine/animation/Animator.hpp>
 #include <engine/platform/Window.hpp>
 #include <engine/physics/PlayerController.hpp>
 #include <engine/renderers/Renderer.hpp>
@@ -22,13 +26,6 @@ void DemoSession::render()
     const auto drawInstanced = [this](engine::MeshHandle mesh,
         std::span<const glm::mat4> instances, const glm::vec3& color) {
         renderer.draw(engine::InstancedDraw{mesh, {instances.begin(), instances.end()}, color});
-    };
-    const auto drawDescriptions = [this, &drawInstanced] {
-        const auto view = registry.view<const engine::MeshRenderer, const engine::WorldTransform, const engine::AssetRef<engine::ModelAsset>>();
-        for (const auto [entity, mesh, world, model] : view.each()) {
-            const std::array instances{world.matrix};
-            drawInstanced(mesh.mesh, instances, mesh.color);
-        }
     };
     const auto drawColliders = [&overlays](engine::MeshHandle mesh,
         std::span<const glm::mat4> instances, const glm::vec3& color, float alpha) {
@@ -72,7 +69,8 @@ void DemoSession::render()
         const auto* animatorComponent = registry.try_get<engine::AnimatorC>(avatar);
         const auto* skinned = registry.try_get<engine::SkinnedMeshRenderer>(avatar);
         const auto* avatarWorld = registry.try_get<engine::WorldTransform>(avatar);
-        const auto* terrainRenderer = registry.try_get<engine::TerrainRenderer>(terrainEntity);
+        const auto* terrainRef = registry.try_get<engine::AssetRef<engine::TerrainAsset>>(terrainEntity);
+        const auto* terrainAsset = terrainRef ? terrainRef->get() : nullptr;
 
         overlays.clear();
         // Both passes consume the exact same animation/IK/ragdoll palette.
@@ -91,24 +89,18 @@ void DemoSession::render()
         if (avatarDraw.mesh) {
             renderer.draw(avatarDraw);
         }
-        if (terrainRenderer != nullptr) {
-            renderer.draw(engine::TerrainDraw{terrainRenderer->mesh, terrainRenderer->textures});
-        }
         drawInstanced(
             assets.boxMesh, buildInstances(engine::PhysicsBodyDesc::Shape::Box), {0.6F, 0.4F, 0.3F});
         drawInstanced(
             assets.sphereMesh, buildInstances(engine::PhysicsBodyDesc::Shape::Sphere), {0.3F, 0.5F, 0.7F});
         drawInstanced(
             assets.cylinderMesh, buildInstances(engine::PhysicsBodyDesc::Shape::Cylinder), {0.4F, 0.6F, 0.4F});
-        drawDescriptions();
+        engine::drawSceneResources(renderer, registry);
         renderer.endShadowPass();
 
         renderer.beginMainPass();
         renderer.drawSky();
-        drawDescriptions();
-        if (terrainRenderer != nullptr) {
-            renderer.draw(engine::TerrainDraw{terrainRenderer->mesh, terrainRenderer->textures});
-        }
+        engine::drawSceneResources(renderer, registry);
         if (avatarDraw.mesh) {
             renderer.draw(avatarDraw);
         }
@@ -191,8 +183,8 @@ void DemoSession::render()
         for (const auto& overlay : overlays) {
             renderer.draw(overlay);
         }
-        if (settings.showTerrainCollider && terrainRenderer != nullptr) {
-            renderer.draw(engine::WireframeDraw{terrainRenderer->mesh, {0.1F, 1.0F, 0.2F}, 0.35F});
+        if (settings.showTerrainCollider && terrainAsset != nullptr && terrainAsset->gpu) {
+            renderer.draw(engine::WireframeDraw{terrainAsset->gpu, {0.1F, 1.0F, 0.2F}, 0.35F});
         }
         renderer.endOverlayPass();
     }

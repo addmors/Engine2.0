@@ -1,4 +1,5 @@
 #include "AssetSelfTest.hpp"
+#include "TerrainSelfTest.hpp"
 #include <engine/assets/AssetStore.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/platform/Window.hpp>
@@ -127,6 +128,7 @@ bool runAssetStore()
 
 bool runAssetGpu(engine::Window& window, engine::Renderer& renderer)
 {
+    if (!runTerrainAssets(&renderer, &window)) { return false; }
     try {
         engine::AssetRegistry registry{fixtures};
         registry.scan();

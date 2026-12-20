@@ -14,7 +14,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 
-#include <engine/assets/Animator.hpp>
+#include <engine/animation/Animator.hpp>
 #include <engine/assets/Model.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/physics/PhysicsWorld.hpp>

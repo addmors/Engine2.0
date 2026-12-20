@@ -1,9 +1,14 @@
+#include "engine/renderers/Components.hpp"
+#include "engine/physics/Components.hpp"
+#include "engine/animation/Components.hpp"
+#include "engine/assets/Components.hpp"
+#include "components/GameplayTags.hpp"
 #include "DemoSession.hpp"
 #include "RenderAssets.hpp"
 #include "components/AvatarComponents.hpp"
 #include "systems/AvatarSystem.hpp"
 #include "systems/DebugSettings.hpp"
-#include <engine/assets/Animator.hpp>
+#include <engine/animation/Animator.hpp>
 #include <engine/assets/Image.hpp>
 #include <engine/assets/Model.hpp>
 #include <engine/core/Input.hpp>
@@ -11,11 +16,10 @@
 #include <engine/platform/Window.hpp>
 #include <engine/physics/PlayerController.hpp>
 #include <engine/renderers/Renderer.hpp>
-#include <engine/scene/Aabb.hpp>
+#include <engine/geometry/Aabb.hpp>
 #include <engine/scene/Components.hpp>
-#include <engine/scene/Primitives.hpp>
-#include <engine/scene/Terrain.hpp>
-#include <engine/scene/TerrainMesh.hpp>
+#include <engine/geometry/Primitives.hpp>
+#include <engine/assets/Terrain.hpp>
 #include <array>
 #include <chrono>
 #include <expected>
@@ -56,20 +60,6 @@ void DemoSession::bootstrap()
                 throw std::runtime_error(image.error().message);
             }
             return renderer.createTexture(*image, srgb);
-        };
-        const auto texture = [this](const char* path) {
-            const bool projectAssets = project.assetRoot == std::filesystem::path{CANDY_ASSETS_DIR};
-            auto& resources = projectAssets ? assetRegistry : adapterRegistry;
-            auto& store = projectAssets ? assetStore : adapterStore;
-            const auto id = resources.import(path, engine::AssetType::Texture, true);
-            const auto ref = store.texture(id);
-            if (!ref.get()) { throw std::runtime_error(ref.error()); }
-            return ref.get()->gpu;
-        };
-        const std::array terrainTextures{
-            texture("terrain/blendMap.png"), texture("terrain/grass.png"),
-            texture("terrain/rTexture.png"), texture("terrain/gTexture.png"),
-            texture("terrain/bTexture.png"),
         };
         engine::Log::info("Scene '{}' loaded: {} entities from {}", document.name,
             document.entities.size(), project.startupScene.string());
@@ -114,32 +104,26 @@ void DemoSession::bootstrap()
             const auto [framebufferWidth, framebufferHeight] = window.framebufferSize();
             renderer.resize(framebufferWidth, framebufferHeight);
 
-            // Procedural level: rolling hills (mound to climb NE, bowl SW,
-            // flat spawn apron). Exact heights like the old plain+ramp â€” no
-            // heightmap quantization, so heightAt(), the rendered mesh and
-            // the physics collider agree to the last bit and grounding /
-            // foot IK stay verifiable on slopes.
-            const engine::Terrain terrain = engine::Terrain::makeHills();
-            startupStage("terrain heights");
-            const auto terrainMesh = engine::generateTerrainMesh(terrain);
-            startupStage("terrain mesh");
-            terrainEntity = scene.createEntity("terrain");
-            registry.emplace<engine::TerrainRenderer>(terrainEntity,
-                engine::TerrainRenderer{
-                    renderer.uploadMesh(terrainMesh),
-                    {
-                        terrainTextures[0],
-                        terrainTextures[1],
-                        terrainTextures[2],
-                        terrainTextures[3],
-                        terrainTextures[4],
-                    },
-                });
-
-            startupStage("terrain GPU upload and textures");
+            // Normal projects instantiate terrain through their scene document.
+            // The legacy avatar demo still needs a floor for terrain-free projects.
+            const auto terrains = registry.view<const engine::AssetRef<engine::TerrainAsset>>();
+            if (terrains.begin() == terrains.end()) {
+                const auto id = adapterRegistry.import("terrain/demo.terrain.yaml", engine::AssetType::Terrain);
+                engine::EntityDescription floor;
+                floor.components.emplace("Name", engine::describe("Name"));
+                engine::setProperty(floor.components.at("Name"), "value", std::string{"Demo floor"});
+                floor.components.emplace("Transform", engine::describe("Transform"));
+                floor.components.emplace("Terrain", engine::describe("Terrain"));
+                engine::setProperty(floor.components.at("Terrain"), "asset", id);
+                terrainEntity = engine::instantiateRoot(scene, floor, &adapterStore);
+            } else {
+                terrainEntity = *terrains.begin();
+            }
+            const auto* terrainAsset = registry.get<engine::AssetRef<engine::TerrainAsset>>(terrainEntity).get();
+            if (!terrainAsset) { throw std::runtime_error("Terrain resource is unavailable"); }
+            const auto& terrain = terrainAsset->cpu;
             physics = &scene.ensurePhysics();
-            physics->addStaticTerrain(terrain);
-            startupStage("physics and terrain collider");
+            startupStage("scene terrain resource and collider");
 
             const glm::vec3 spawn{0.0F, terrain.heightAt(0.0F, 0.0F) + 2.0F, 0.0F};
             camera.target = spawn; // capsule center â‰ˆ chest height of the avatar
@@ -154,7 +138,7 @@ void DemoSession::bootstrap()
 
             avatar = scene.createEntity("avatar");
             registry.emplace<engine::WorldTransform>(avatar);
-            registry.emplace<engine::PlayerTag>(avatar);
+            registry.emplace<game::PlayerTag>(avatar);
             registry.emplace<LocomotionInput>(avatar);
 
             auto loadedRig = dragonLoad.get();

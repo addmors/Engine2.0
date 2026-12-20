@@ -12,7 +12,7 @@
 #include <memory>
 #include <vector>
 
-#include "engine/assets/Animator.hpp" // Animator::Trs in member declarations
+#include "engine/animation/Animator.hpp" // Animator::Trs in member declarations
 
 namespace engine {
 

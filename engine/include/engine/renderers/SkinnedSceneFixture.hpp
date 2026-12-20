@@ -3,11 +3,11 @@
 #include <memory>
 #include <stdexcept>
 #include <limits>
-#include "engine/assets/Animator.hpp"
+#include "engine/animation/Animator.hpp"
 #include "engine/animation/IkSolver.hpp"
 #include "engine/physics/PhysicsWorld.hpp"
 #include "engine/physics/Ragdoll.hpp"
-#include "engine/scene/Aabb.hpp"
+#include "engine/geometry/Aabb.hpp"
 #include "engine/renderers/Renderer.hpp"
 #include <glm/gtc/matrix_transform.hpp>
 

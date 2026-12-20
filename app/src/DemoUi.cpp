@@ -1,3 +1,5 @@
+#include "engine/physics/Components.hpp"
+#include "engine/animation/Components.hpp"
 #include "DemoSession.hpp"
 #include "UiPanels.hpp"
 #include "components/AvatarComponents.hpp"

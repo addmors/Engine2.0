@@ -47,7 +47,7 @@ public:
     PhysicsWorld& operator=(const PhysicsWorld&) = delete;
 
     void setGravity(glm::vec3 gravity);
-    void addStaticTerrain(const Terrain& terrain);
+    JPH::BodyID addStaticTerrain(const Terrain& terrain);
     [[nodiscard]] JPH::BodyID spawnBody(const PhysicsBodyDesc& desc);
     // Body IDs carry a sequence number; stale IDs never release a new body.
     bool destroyBody(JPH::BodyID body);

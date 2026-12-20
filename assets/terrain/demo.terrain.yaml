@@ -1,0 +1,10 @@
+version: 1
+generator: hills
+resolution: 256
+world_size: 512
+textures:
+  - "a11c375335cca85e809b4060c9ddc34c"
+  - "6ef2a9b58672ccea2ebfa3556fbff73d"
+  - "08c16758fed9b7245b5814f8493ccdae"
+  - "9829d85e7c69e901dd4f671311ead86c"
+  - "1903126b5c88ba013b06bfa586ad7665"

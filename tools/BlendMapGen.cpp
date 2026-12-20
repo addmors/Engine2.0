@@ -25,7 +25,7 @@
 #include <vector>
 
 #include <engine/core/Log.hpp>
-#include <engine/scene/Terrain.hpp>
+#include <engine/assets/Terrain.hpp>
 
 namespace {
 

@@ -1,3 +1,6 @@
+#include "engine/renderers/Components.hpp"
+#include "engine/physics/Components.hpp"
+#include "components/GameplayTags.hpp"
 #include "systems/PropSystem.hpp"
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -40,7 +43,7 @@ entt::entity spawnProp(engine::Scene& scene, const engine::PhysicsBodyDesc& desc
         : desc.extents;
     registry.emplace<engine::BoundingSphere>(
         entity, engine::BoundingSphere{glm::vec3{0.0F}, glm::length(halfExtents)});
-    registry.emplace<engine::PropTag>(entity);
+    registry.emplace<game::PropTag>(entity);
     return entity;
 }
 

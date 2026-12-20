@@ -7,7 +7,7 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
 
-#include "engine/assets/Animator.hpp"
+#include "engine/animation/Animator.hpp"
 
 namespace engine {
 

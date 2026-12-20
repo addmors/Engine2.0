@@ -49,3 +49,20 @@ entities:
           position: [-2, 3, 0]
           rotation: [0, 0, 0]
           scale: [1, 1, 1]
+  - id: "20000000000000000000000000000003"
+    parent: "00000000000000000000000000000000"
+    components:
+      Name:
+        version: 1
+        properties:
+          value: Terrain
+      Terrain:
+        version: 1
+        properties:
+          asset: "30000000000000000000000000000001"
+      Transform:
+        version: 1
+        properties:
+          position: [0, 0, 0]
+          rotation: [0, 0, 0]
+          scale: [1, 1, 1]

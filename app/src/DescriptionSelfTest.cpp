@@ -1,3 +1,4 @@
+#include "engine/physics/Components.hpp"
 #include "DescriptionSelfTest.hpp"
 #include <engine/scene/Descriptions.hpp>
 #include <engine/core/Log.hpp>

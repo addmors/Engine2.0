@@ -1,3 +1,5 @@
+#include "engine/physics/Components.hpp"
+#include "engine/animation/Components.hpp"
 #include "systems/AvatarSystem.hpp"
 
 #include <memory>
@@ -7,7 +9,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <engine/core/Input.hpp>
-#include <engine/scene/Camera.hpp>
+#include <engine/renderers/Camera.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Scene.hpp>
 

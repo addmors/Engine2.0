@@ -2,7 +2,7 @@
 // animation and physics panels), extracted from main.cpp verbatim.
 #include <imgui.h>
 
-#include <engine/assets/Animator.hpp>
+#include <engine/animation/Animator.hpp>
 #include <engine/core/Time.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
 

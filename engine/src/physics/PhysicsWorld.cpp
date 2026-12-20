@@ -21,7 +21,7 @@
 
 #include "engine/core/Log.hpp"
 #include "engine/physics/PlayerController.hpp"
-#include "engine/scene/Terrain.hpp"
+#include "engine/assets/Terrain.hpp"
 
 namespace engine {
 namespace {
@@ -99,7 +99,7 @@ struct PhysicsWorld::Impl {
     JPH::PhysicsSystem system;
     std::vector<JPH::BodyID> bodies;
     std::vector<PlayerController*> characters;
-    std::optional<Terrain> terrain;
+    std::vector<std::pair<JPH::BodyID, Terrain>> terrains;
     double remainder = 0.0;
 
     Impl()
@@ -127,12 +127,13 @@ JPH::TempAllocator& PhysicsWorld::tempAllocator() { return m_impl->allocator; }
 size_t PhysicsWorld::bodyCount() const { return m_impl->bodies.size(); }
 void PhysicsWorld::setGravity(glm::vec3 gravity) { m_impl->system.SetGravity(toPhysics(gravity)); }
 
-void PhysicsWorld::addStaticTerrain(const Terrain& terrain)
+JPH::BodyID PhysicsWorld::addStaticTerrain(const Terrain& terrain)
 {
     if (terrain.heights().empty() || terrain.resolution() < 2) {
-        Log::error("addStaticTerrain: terrain has no height data, skipping collider");
-        return;
+        throw std::runtime_error("addStaticTerrain: terrain has no height data");
     }
+    Terrain sensor = terrain;
+    m_impl->terrains.reserve(m_impl->terrains.size() + 1);
     const auto resolution = static_cast<JPH::uint32>(terrain.resolution());
     const auto sampleCount = std::max(4U, (resolution + 1U) & ~1U);
     const float half = terrain.worldSize() * 0.5F;
@@ -161,8 +162,9 @@ void PhysicsWorld::addStaticTerrain(const Terrain& terrain)
         bodySettings, JPH::EActivation::DontActivate);
     if (id.IsInvalid()) throw std::runtime_error("Jolt terrain body capacity exhausted");
     m_impl->bodies.push_back(id);
-    m_impl->terrain = terrain;
+    m_impl->terrains.emplace_back(id, std::move(sensor));
     Log::info("terrain collider added: {}x{} heightfield, spacing {:.2f}", resolution, resolution, spacing);
+    return id;
 }
 
 JPH::BodyID PhysicsWorld::spawnBody(const PhysicsBodyDesc& desc)
@@ -214,6 +216,7 @@ bool PhysicsWorld::destroyBody(JPH::BodyID body)
     interface.RemoveBody(body);
     interface.DestroyBody(body);
     m_impl->bodies.erase(it);
+    std::erase_if(m_impl->terrains, [body](const auto& sensor) { return sensor.first == body; });
     return true;
 }
 void PhysicsWorld::registerCharacter(PlayerController* character)
@@ -277,14 +280,18 @@ PhysicsWorld::TargetClamp PhysicsWorld::clampSphereTarget(glm::vec3 from, glm::v
     TargetClamp result;
     result.position = to;
     // Preserve the existing IK terrain sensor; the IK solver itself is unchanged.
-    if (m_impl->terrain.has_value()) {
+    for (const auto& sensor : m_impl->terrains) {
+        const auto& terrain = sensor.second;
+        const glm::vec3 segmentEnd = result.position;
         constexpr int samples = 24;
         constexpr float skin = 0.01F;
         for (int i = 1; i <= samples; ++i) {
             const float t = static_cast<float>(i) / static_cast<float>(samples);
-            const glm::vec3 p = from + (to - from) * t;
-            const float ground = m_impl->terrain->heightAt(p.x, p.z);
-            const glm::vec3 normal = m_impl->terrain->normalAt(p.x, p.z);
+            const glm::vec3 p = from + (segmentEnd - from) * t;
+            const float half = terrain.worldSize() * 0.5F;
+            if (std::abs(p.x) > half || std::abs(p.z) > half) { continue; }
+            const float ground = terrain.heightAt(p.x, p.z);
+            const glm::vec3 normal = terrain.normalAt(p.x, p.z);
             const float clearance = skin + radius / glm::max(normal.y, 0.25F);
             if (p.y < ground + clearance) {
                 result.position = {p.x, ground + clearance, p.z};

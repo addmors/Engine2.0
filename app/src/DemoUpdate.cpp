@@ -1,3 +1,4 @@
+#include "engine/physics/Components.hpp"
 #include "DemoSession.hpp"
 #include "RenderAssets.hpp"
 #include "systems/AvatarSystem.hpp"

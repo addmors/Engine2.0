@@ -1,3 +1,5 @@
+#include "engine/renderers/Components.hpp"
+#include "engine/physics/Components.hpp"
 #include <engine/scene/Descriptions.hpp>
 #include <engine/scene/systems/TransformSystem.hpp>
 #include <algorithm>
@@ -38,6 +40,7 @@ namespace engine
             {"Name", 1, {{"value", std::string{"Object"}, "UTF-8"}}},
             {"Transform", 1, {{"position", glm::vec3{0}, "m"}, {"rotation", glm::vec3{0}, "degrees XYZ"}, {"scale", glm::vec3{1}, "ratio"}}},
             {"Camera", 1, {{"fov", 60.0F, "degrees vertical"}, {"near", 0.1F, "m"}, {"far", 1000.0F, "m"}}},
+            {"Terrain", 1, {{"asset", AssetId{}, "AssetId<Terrain>"}}},
             {"Mesh", 1, {{"model", AssetId{}, "AssetId<Model>"}}},
             {"Material", 1, {{"color", glm::vec3{1}, "linear RGB"}, {"texture", AssetId{}, "AssetId<Texture>"}, {"metallic", 0.0F, "ratio"}, {"roughness", 0.5F, "ratio"}}},
             {"Light", 1, {{"color", glm::vec3{1}, "linear RGB"}, {"intensity", 1.0F, "relative"}}},
@@ -140,7 +143,7 @@ namespace engine
                 {
                     if (const auto *id = std::get_if<AssetId>(&value); id && *id && assets)
                     {
-                        const auto expected = type == "Mesh" ? AssetType::Model : AssetType::Texture;
+                        const auto expected = type == "Mesh" ? AssetType::Model : type == "Terrain" ? AssetType::Terrain : AssetType::Texture;
                         check(assets->find(*id).type == expected, "asset type mismatch: " + field);
                         check(std::filesystem::is_regular_file(assets->source(*id)), "missing asset source: " + field);
                     }
@@ -149,6 +152,15 @@ namespace engine
             const auto &c = entity.components;
             check(!c.contains("Material") || c.contains("Mesh"), "Material requires Mesh");
             check(!c.contains("Rigidbody") || c.contains("Collider"), "Rigidbody requires Collider");
+            if (c.contains("Terrain"))
+            {
+                check(bool(get<AssetId>(c.at("Terrain"), "asset")), "Terrain asset required");
+                check(!c.contains("Mesh") && !c.contains("Material") && !c.contains("Collider") && !c.contains("Rigidbody"), "Terrain owns its visual and static collider");
+                const auto& t = c.at("Transform");
+                check(!entity.parent && get<glm::vec3>(t, "position") == glm::vec3{0}
+                    && get<glm::vec3>(t, "rotation") == glm::vec3{0} && get<glm::vec3>(t, "scale") == glm::vec3{1},
+                    "Terrain currently requires an identity root transform");
+            }
             if (c.contains("Collider"))
             {
                 check(!entity.parent, "physics must be a root");
@@ -189,6 +201,15 @@ namespace engine
                 registry.emplace<WorldTransform>(entity, WorldTransform{transform.modelMatrix()});
                 // Keep supported authoring settings in a runtime copy, never aliases.
                 registry.emplace<EntityDescription>(entity, description);
+                if (c.contains("Terrain"))
+                {
+                    check(assets != nullptr, "AssetStore required for terrain");
+                    const auto terrain = assets->terrain(get<AssetId>(c.at("Terrain"), "asset"));
+                    check(terrain.get() != nullptr, terrain.error());
+                    registry.emplace<AssetRef<TerrainAsset>>(entity, terrain);
+                    auto& collider = registry.emplace<TerrainCollider>(entity);
+                    collider.body = scene.ensurePhysics().addStaticTerrain(terrain.get()->cpu);
+                }
                 if (c.contains("Mesh"))
                 {
                     const auto id = get<AssetId>(c.at("Mesh"), "model");

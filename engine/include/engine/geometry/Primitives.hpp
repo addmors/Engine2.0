@@ -6,6 +6,11 @@
 
 namespace engine {
 
+class Terrain;
+
+// Builds a centered heightfield grid with normals and UV coordinates.
+[[nodiscard]] Mesh generateTerrainMesh(const Terrain& terrain);
+
 // Procedural unit primitives for physics bodies (replaces the 2017
 // Sphere/Cylinder/PrimShape generators). Vertex layout matches engine::Vertex.
 

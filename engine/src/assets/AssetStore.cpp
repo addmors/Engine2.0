@@ -1,6 +1,7 @@
 #include "engine/assets/AssetStore.hpp"
 #include "engine/renderers/Renderer.hpp"
 #include <stdexcept>
+#include "engine/geometry/Primitives.hpp"
 
 namespace engine {
 AssetStore::AssetStore(const AssetRegistry& registry, Renderer* renderer)
@@ -67,8 +68,53 @@ AssetRef<ModelAsset> AssetStore::model(const AssetId& id)
     }
     return {id, slot};
 }
+AssetRef<TerrainAsset> AssetStore::terrain(const AssetId& id)
+{
+    auto& slot = m_terrains[id];
+    if (!slot) { slot = std::make_shared<AssetSlot<TerrainAsset>>(); }
+    if (slot->state != AssetState::Unloaded) { return {id, slot}; }
+    slot->state = AssetState::Loading;
+    try {
+        if (m_registry.find(id).type != AssetType::Terrain) { throw std::runtime_error("Asset type mismatch: expected terrain"); }
+        auto definition = TerrainDefinition::load(m_registry.source(id));
+        auto heights = definition.build(m_registry);
+        auto mesh = generateTerrainMesh(heights);
+        slot->data.emplace(TerrainAsset{std::move(definition), std::move(heights), std::move(mesh), {}, {}});
+        auto& data = *slot->data;
+        for (size_t i = 0; i < data.textures.size(); ++i) {
+            data.textures[i] = texture(data.definition.textures[i]);
+            if (!data.textures[i].get()) { throw std::runtime_error(data.textures[i].error()); }
+        }
+        if (m_renderer) {
+            data.gpu = m_renderer->uploadMesh(data.mesh);
+            if (!data.gpu) { throw std::runtime_error("Terrain upload returned an invalid handle"); }
+        }
+        slot->state = AssetState::Ready;
+    } catch (const std::exception& error) {
+        if (m_renderer && slot->data && slot->data->gpu) { m_renderer->releaseMesh(slot->data->gpu); }
+        slot->data.reset();
+        slot->error = "Asset " + id.string() + ": " + error.what();
+        slot->state = AssetState::Failed;
+    }
+    return {id, slot};
+}
 void AssetStore::release(const AssetId& id)
 {
+    // Invalidate dependents before releasing a texture; cached draws cannot keep
+    // using a handle whose resource has been explicitly unloaded.
+    for (const auto& [terrainId, terrainSlot] : m_terrains) {
+        if (terrainId != id && terrainSlot->data) {
+            if (terrainSlot->data->definition.heightmap == id) { release(terrainId); continue; }
+            for (const auto& ref : terrainSlot->data->textures) {
+                if (ref.id() == id) { release(terrainId); break; }
+            }
+        }
+    }
+    if (const auto it = m_terrains.find(id); it != m_terrains.end()) {
+        auto& slot = *it->second;
+        if (slot.data && m_renderer && slot.data->gpu) { m_renderer->releaseMesh(slot.data->gpu); }
+        slot = {};
+    }
     if (const auto it = m_textures.find(id); it != m_textures.end()) {
         auto& slot = *it->second;
         if (slot.data && m_renderer && slot.data->gpu) { m_renderer->releaseTexture(slot.data->gpu); }
@@ -84,8 +130,10 @@ void AssetStore::release(const AssetId& id)
 }
 void AssetStore::close()
 {
+    for (const auto& [id, slot] : m_terrains) { release(id); }
     for (const auto& [id, slot] : m_textures) { release(id); }
     for (const auto& [id, slot] : m_models) { release(id); }
+    m_terrains.clear();
     m_textures.clear();
     m_models.clear();
 }

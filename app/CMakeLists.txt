@@ -10,6 +10,7 @@ add_executable(candy
     src/AssetSelfTest.cpp
     src/DescriptionSelfTest.cpp
     src/SceneSelfTest.cpp
+    src/TerrainSelfTest.cpp
     src/ArmReach.cpp
     src/FootGrounding.cpp
     src/Game.cpp

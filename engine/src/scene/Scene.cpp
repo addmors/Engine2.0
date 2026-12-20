@@ -1,3 +1,4 @@
+#include "engine/physics/Components.hpp"
 #include "engine/scene/Scene.hpp"
 
 #include <utility>
@@ -14,6 +15,7 @@ Scene::Scene()
     // here too. Scene::destroyEntity() nulls the pointer first, so the two
     // paths can never destroy the same body twice.
     m_registry.on_destroy<RigidBody>().connect<&Scene::releaseBody>(*this);
+    m_registry.on_destroy<TerrainCollider>().connect<&Scene::releaseTerrain>(*this);
     m_registry.on_destroy<Hierarchy>().connect<&Scene::unlinkFromParent>(*this);
 }
 
@@ -34,6 +36,12 @@ void Scene::releaseBody(entt::registry& registry, const entt::entity entity)
     if (m_physics) {
         m_physics->destroyBody(body->body);
     }
+}
+
+void Scene::releaseTerrain(entt::registry& registry, const entt::entity entity)
+{
+    const auto& collider = registry.get<TerrainCollider>(entity);
+    if (m_physics && !collider.body.IsInvalid()) { m_physics->destroyBody(collider.body); }
 }
 
 void Scene::unlinkFromParent(entt::registry& registry, const entt::entity entity)

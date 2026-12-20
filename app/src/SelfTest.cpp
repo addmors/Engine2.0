@@ -1,3 +1,8 @@
+#include "TerrainSelfTest.hpp"
+#include "engine/renderers/Components.hpp"
+#include "engine/physics/Components.hpp"
+#include "engine/animation/Components.hpp"
+#include "engine/assets/Components.hpp"
 // SelfTest.cpp -- the --selftest suites, extracted from main.cpp verbatim:
 // assets (M1a), animation (M1b), the IK solver + its physics sensor, foot
 // grounding, physics simulation, the player grounding probe, scene graph /
@@ -15,7 +20,7 @@
 #include <glm/glm.hpp>
 
 #include <engine/animation/IkSolver.hpp>
-#include <engine/assets/Animator.hpp>
+#include <engine/animation/Animator.hpp>
 #include <engine/assets/Model.hpp>
 #include <engine/core/Input.hpp>
 #include <engine/core/Log.hpp>
@@ -26,14 +31,13 @@
 #include <engine/physics/PlayerController.hpp>
 #include <engine/physics/Ragdoll.hpp>
 #include <engine/renderers/Renderer.hpp>
-#include <engine/scene/Camera.hpp>
-#include <engine/scene/Aabb.hpp> // generateAabb
-#include <engine/scene/Frustum.hpp>
-#include <engine/scene/Primitives.hpp>
+#include <engine/renderers/Camera.hpp>
+#include <engine/geometry/Aabb.hpp> // generateAabb
+#include <engine/math/Frustum.hpp>
+#include <engine/geometry/Primitives.hpp>
 #include <engine/scene/Scene.hpp>
 #include <engine/scene/systems/TransformSystem.hpp>
-#include <engine/scene/Terrain.hpp>
-#include <engine/scene/TerrainMesh.hpp>
+#include <engine/assets/Terrain.hpp>
 
 #include "components/AvatarComponents.hpp"
 #include "FootGrounding.hpp"
@@ -62,7 +66,7 @@ bool testRagdoll();
 // Headless suites: everything but the GL renderer. True = all passed.
 bool runHeadless()
 {
-    return runScenes() && runDescriptions() && runAssetStore() && testAssets() && testAnimation() && testIk() && testFootIk() && testPhysics()
+    return runTerrainAssets() && runScenes() && runDescriptions() && runAssetStore() && testAssets() && testAnimation() && testIk() && testFootIk() && testPhysics()
         && testPlayer() && testSceneGraph() && testAvatarEcs() && testRagdoll();
 }
 // M1a asset-layer check: parse the models from the 2017 project and log stats.
@@ -920,7 +924,7 @@ namespace {
 // triangulation of generateTerrainMesh (quads cut along the b-c anti-diagonal
 // to match the terrain mesh triangle layout) so the
 // collider-vs-mesh regression below compares like with like. Keep in sync
-// with TerrainMesh.cpp.
+// with geometry/Primitives.cpp.
 [[nodiscard]] float meshSurfaceHeight(const engine::Terrain& terrain, float x, float z)
 {
     const size_t res = terrain.resolution();
