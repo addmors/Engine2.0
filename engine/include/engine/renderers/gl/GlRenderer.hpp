@@ -44,6 +44,8 @@ public:
     [[nodiscard]] uint32_t uploadMesh(const Mesh& mesh);
     [[nodiscard]] uint32_t createTextureFromFile(const std::string& path, bool srgb = false);
 
+    [[nodiscard]] uint32_t createTexture(const ImageData& image, bool srgb = false);
+
     void setBonePalette(std::span<const glm::mat4> palette);
 
     // Pass control ----------------------------------------------------------

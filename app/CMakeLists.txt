@@ -3,10 +3,18 @@
 add_executable(candy
     src/main.cpp
     src/Application.cpp
+    src/LaunchOptions.cpp
+    src/ApplicationRuntime.cpp
+    src/RendererScene.cpp
     src/ProjectSelfTest.cpp
     src/ArmReach.cpp
     src/FootGrounding.cpp
     src/Game.cpp
+    src/DemoInput.cpp
+    src/DemoBootstrap.cpp
+    src/DemoUpdate.cpp
+    src/DemoRender.cpp
+    src/DemoUi.cpp
     src/SelfTest.cpp
     src/UiPanels.cpp
     src/systems/AvatarSystem.cpp

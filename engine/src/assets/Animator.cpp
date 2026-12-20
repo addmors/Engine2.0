@@ -2,8 +2,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <execution>
 #include <functional>
 #include <limits>
+#include <numeric>
 #include <unordered_map>
 #include <utility>
 
@@ -324,40 +326,48 @@ float Animator::clipLowestPoint(size_t clipIndex, int samples) const
     buildChannelMap(clipIndex);
     const std::vector<int>& channels = m_channelMaps[clipIndex];
 
-    // Scratch pose/palette — same composition as composePalette (shared
-    // helper) so the CPU skinning matches the GPU.
-    Pose pose;
-    pose.nodeTransforms.resize(m_nodes.size());
-    std::vector<glm::mat4> globals;
-    std::vector<glm::mat4> palette;
-
     const float seconds = clip.duration / (clip.ticksPerSecond > 0.0F ? clip.ticksPerSecond : 25.0F);
-    float lowest = std::numeric_limits<float>::max();
-    for (int s = 0; s < samples; ++s) {
-        samplePose(clip, channels, seconds * static_cast<float>(s) / static_cast<float>(samples), pose);
+    const auto sampleLowest = [&](int sample) {
+        // Each worker owns its scratch storage; the channel cache is built
+        // before dispatch and the model and live pose are only read here.
+        Pose pose;
+        pose.nodeTransforms.resize(m_nodes.size());
+        std::vector<glm::mat4> globals;
+        std::vector<glm::mat4> palette;
+        samplePose(clip, channels, seconds * static_cast<float>(sample) / static_cast<float>(samples), pose);
         composePose(pose, globals, palette);
 
-        // CPU skinning, formula identical to skinned.vert (weight-summed
-        // palette matrix applied to the bind-pose position).
+        float lowest = std::numeric_limits<float>::max();
         for (const auto& mesh : m_model.meshes()) {
             for (const auto& vertex : mesh.vertices) {
                 if (vertex.boneWeights[0] == 0.0F && vertex.boneWeights[1] == 0.0F
                     && vertex.boneWeights[2] == 0.0F && vertex.boneWeights[3] == 0.0F) {
-                    lowest = std::min(lowest, vertex.position.y); // unskinned: bind pose
+                    lowest = std::min(lowest, vertex.position.y);
                     continue;
                 }
-                glm::vec4 skinned{0.0F};
+                // Only Y is needed. Preserve the GPU's per-weight order,
+                // without computing the other three result components.
+                float skinnedY = 0.0F;
                 for (int w = 0; w < 4; ++w) {
                     if (vertex.boneIds[w] >= 0 && vertex.boneWeights[w] > 0.0F) {
-                        skinned += vertex.boneWeights[w]
-                            * (palette[static_cast<size_t>(vertex.boneIds[w])]
-                                * glm::vec4{vertex.position, 1.0F});
+                        const auto& matrix = palette[static_cast<size_t>(vertex.boneIds[w])];
+                        const float y = matrix[0].y * vertex.position.x
+                            + matrix[1].y * vertex.position.y
+                            + matrix[2].y * vertex.position.z + matrix[3].y;
+                        skinnedY += vertex.boneWeights[w] * y;
                     }
                 }
-                lowest = std::min(lowest, skinned.y);
+                lowest = std::min(lowest, skinnedY);
             }
         }
-    }
+        return lowest;
+    };
+
+    std::vector<int> sampleIndices(static_cast<size_t>(samples));
+    std::iota(sampleIndices.begin(), sampleIndices.end(), 0);
+    const float lowest = std::transform_reduce(std::execution::par,
+        sampleIndices.begin(), sampleIndices.end(), std::numeric_limits<float>::max(),
+        [](float a, float b) { return std::min(a, b); }, sampleLowest);
     return lowest == std::numeric_limits<float>::max() ? 0.0F : lowest;
 }
 

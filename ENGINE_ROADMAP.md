@@ -2,7 +2,7 @@
 
 Статус: пункт 1 завершён; пункты 2–18 не начаты. Контракт проекта и общий запуск приложения реализованы; сериализация данных — YAML. Внеплановая замена Bullet на Jolt Physics 5.3.0 завершена.
 
-Дата: 2026-12-19. Платформа: Windows x64 / VS2022 / C++23.
+Дата: 2026-12-20. Платформа: Windows x64 / VS2022 / C++23.
 
 ## Цель
 
@@ -272,3 +272,10 @@ Candy должен позволять создавать самостоятел�
 - Проверки/результаты: cmake --preset debug и cmake --build --preset debug --target candy — успешно. --selftest-project и --selftest-cpu — exit 0; тесты проверяют два cwd, неподдерживаемую версию, отсутствующий файл, повреждённый YAML, обязательные поля, абсолютные/выходящие пути и размеры окна. Пример проекта прочитан через CLI из корня репозитория и examples/minimal с одинаковыми разрешёнными путями. Отсутствующий проект и неготовый player дают понятную ошибку и exit 1. --selftest на Vulkan и --selftest --renderer=gl — exit 0. Прежняя демонстрация --frames=120 на Vulkan и GL — exit 0. После последнего уточнения приоритета ошибки версии повторены сборка, проектные selftests и оба demo smoke. git diff --check — успешно.
 - Артефакты: PROJECT_FORMAT.md, examples/minimal/project.candy.yaml; логи artifacts/roadmap-1/{build,project,selftest-vulkan,selftest-gl,demo-vulkan,demo-gl}.log; кадры существующих renderer selftests — artifacts/vulkan-stage8 и artifacts/vulkan-baseline. Бинарные артефакты в git не добавлялись.
 - Ограничения: загрузка сцены проекта относится к пункту 4; editor/player пока явно сообщают об отсутствии реализации. Проектный загрузчик проверяет контракт, но не существование ещё не реализованных сцен/ресурсов. Проверена Debug-сборка Windows x64/MSVC; существующие предупреждения Bullet/GLEW/linker остаются. Vulkan: 0 validation errors, 4 предупреждения от сторонних слоёв Overwolf. Следующие пункты не выполнялись.
+
+### Вне плана: разделение Application и Game / 2026-12-20
+- Статус: завершён; статусы пунктов 1–18 не изменены.
+- Изменения: Application.cpp оставлен координатором запуска; CLI и проверка проекта вынесены в LaunchOptions.cpp, создание платформы и выбор режима — в ApplicationRuntime.cpp, тестовые renderer-сцены — в RendererScene.cpp. DemoSession владеет состоянием демо; Game.cpp задаёт порядок кадра, DemoBootstrap.cpp создаёт мир, DemoUpdate.cpp обновляет симуляцию и камеру, DemoRender.cpp рисует сцену, DemoUi.cpp рисует панели, DemoInput.cpp выбирает анимации. Обработчики ввода захватывают сессию и очищаются её деструктором, включая выход по исключению. Существующие изменения асинхронной загрузки сохранены при переносе.
+- Проверки/результаты: Debug candy собран MSVC без новых предупреждений компилятора; остаются предупреждения линкера GLEW PDB/LIBCMT. --selftest-cpu, --selftest на Vulkan и GL, демо --frames=120 на обоих backend и --selftest --ui-scene на обоих backend — exit 0. Проверены чтение проекта (exit 0), неверный/отсутствующий renderer, несовместимый smoke и неверный mode (exit 1). Vulkan: 0 validation errors, 4 предупреждения слоёв. git diff --check — успешно.
+- Артефакты: исходники app/src/{LaunchOptions,ApplicationRuntime,RendererScene,DemoSession,DemoBootstrap,DemoUpdate,DemoRender,DemoUi,DemoInput}; логи artifacts/run-refactor/*.log; кадры штатных renderer/UI selftests — artifacts/vulkan-stage8 и artifacts/vulkan-baseline.
+- Ограничения: рефакторинг существующего демо и запуска; новые возможности плана не реализовывались. Проверена Debug-сборка Windows x64; интерактивное управление персонажем вручную не проверялось. Коммиты не создавались.

@@ -185,6 +185,17 @@ uint32_t GlRenderer::createTextureFromFile(const std::string& path, bool srgb)
     return static_cast<uint32_t>(m_textures.size());
 }
 
+uint32_t GlRenderer::createTexture(const ImageData& image, bool srgb)
+{
+    auto texture = GlTexture::createFromImage(image, srgb);
+    if (!texture) {
+        Log::error("texture failed: {}", texture.error().message);
+        return 0;
+    }
+    m_textures.emplace_back(std::move(*texture));
+    return static_cast<uint32_t>(m_textures.size());
+}
+
 void GlRenderer::setBonePalette(std::span<const glm::mat4> palette)
 {
     if (palette.empty() || palette.size() > static_cast<size_t>(maxBones)) {
@@ -474,6 +485,10 @@ public:
     TextureHandle createTextureFromFile(const std::string& path, bool srgb) override
     {
         return {m_gl.createTextureFromFile(path, srgb)};
+    }
+    TextureHandle createTexture(const ImageData& image, bool srgb) override
+    {
+        return {m_gl.createTexture(image, srgb)};
     }
     void beginFrame(const Environment& environment) override { m_environment = environment; }
     void beginShadowPass(const glm::mat4& lightViewProjection) override

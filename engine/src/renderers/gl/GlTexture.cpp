@@ -39,12 +39,25 @@ std::expected<GlTexture, AssetError> GlTexture::createFromFile(std::string_view 
         return std::unexpected(std::move(image).error());
     }
 
+    auto texture = createFromImage(*image, srgb);
+    if (texture) {
+        Log::info("texture '{}' ({}x{}, {})", path, image->width, image->height, srgb ? "sRGB" : "linear");
+    }
+    return texture;
+}
+
+std::expected<GlTexture, AssetError> GlTexture::createFromImage(const ImageData& image, bool srgb)
+{
+    if (image.width <= 0 || image.height <= 0 || image.channels != 4
+        || image.pixels.size() != static_cast<size_t>(image.width) * static_cast<size_t>(image.height) * 4) {
+        return std::unexpected(AssetError{AssetError::Kind::Unsupported, "texture requires RGBA8 pixels"});
+    }
     GlTexture texture;
     glCreateTextures(GL_TEXTURE_2D, 1, &texture.m_texture);
-    glTextureStorage2D(texture.m_texture, 1 + static_cast<int>(std::log2(std::max(image->width, image->height))),
-        srgb ? GL_SRGB8_ALPHA8 : GL_RGBA8, image->width, image->height);
-    glTextureSubImage2D(texture.m_texture, 0, 0, 0, image->width, image->height, GL_RGBA,
-        GL_UNSIGNED_BYTE, image->pixels.data());
+    glTextureStorage2D(texture.m_texture, 1 + static_cast<int>(std::log2(std::max(image.width, image.height))),
+        srgb ? GL_SRGB8_ALPHA8 : GL_RGBA8, image.width, image.height);
+    glTextureSubImage2D(texture.m_texture, 0, 0, 0, image.width, image.height, GL_RGBA,
+        GL_UNSIGNED_BYTE, image.pixels.data());
     glGenerateTextureMipmap(texture.m_texture);
 
     glTextureParameteri(texture.m_texture, GL_TEXTURE_WRAP_S, GL_REPEAT);
@@ -56,7 +69,6 @@ std::expected<GlTexture, AssetError> GlTexture::createFromFile(std::string_view 
     glGetFloatv(GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT, &maxAnisotropy);
     glTextureParameterf(texture.m_texture, GL_TEXTURE_MAX_ANISOTROPY_EXT, maxAnisotropy);
 
-    Log::info("texture '{}' ({}x{}, {})", path, image->width, image->height, srgb ? "sRGB" : "linear");
     return texture;
 }
 

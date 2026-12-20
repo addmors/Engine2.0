@@ -7,6 +7,8 @@
 
 namespace engine {
 
+struct ImageData;
+
 // 2D texture uploaded from an image file (RGBA8 or SRGB8_ALPHA8, mipmapped,
 // anisotropic filtering). DSA-based; sampling units are bound with
 // glBindTextureUnit by the renderer.
@@ -22,6 +24,9 @@ public:
 
     [[nodiscard]] static std::expected<GlTexture, AssetError> createFromFile(
         std::string_view path, bool srgb = false);
+
+    [[nodiscard]] static std::expected<GlTexture, AssetError> createFromImage(
+        const ImageData& image, bool srgb = false);
 
     [[nodiscard]] unsigned int handle() const { return m_texture; }
 

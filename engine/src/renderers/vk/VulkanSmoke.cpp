@@ -318,9 +318,17 @@ namespace engine
                 {
                     throw std::runtime_error(image.error().message);
                 }
+                return createTexture(*image, srgb);
+            }
+            TextureHandle createTexture(const ImageData &image, bool srgb) override
+            {
+                if (image.width <= 0 || image.height <= 0 || image.channels != 4
+                    || image.pixels.size() != static_cast<size_t>(image.width) * static_cast<size_t>(image.height) * 4) {
+                    throw std::runtime_error("texture requires RGBA8 pixels");
+                }
                 auto command = beginUpload();
                 m_textures.push_back(m_resources->uploadTexture(m_vkDevice, command,
-                                                                static_cast<uint32_t>(image->width), static_cast<uint32_t>(image->height), image->pixels, srgb, m_uploadStaging));
+                    static_cast<uint32_t>(image.width), static_cast<uint32_t>(image.height), image.pixels, srgb, m_uploadStaging));
                 endUpload(command);
                 return {static_cast<uint32_t>(m_textures.size())};
             }

@@ -9,6 +9,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <execution>
+#include <numeric>
 #include <stdexcept>
 #include <utility>
 namespace engine
@@ -80,7 +82,9 @@ VulkanImage VulkanResources::uploadTexture(vk::Device device, vk::CommandBuffer 
         }
         const auto nw = std::max(1u, w / 2), nh = std::max(1u, h / 2);
         std::vector<uint8_t> next(size_t(nw) * nh * 4);
-        for (uint32_t y = 0; y < nh; ++y)
+        // Rows write disjoint destinations and read the completed previous
+        // level. Keep small levels serial to avoid scheduling overhead.
+        const auto filterRow = [&](uint32_t y) {
             for (uint32_t x = 0; x < nw; ++x)
                 for (uint32_t c = 0; c < 4; ++c) {
                     float sum = 0;
@@ -105,6 +109,14 @@ VulkanImage VulkanResources::uploadTexture(vk::Device device, vk::CommandBuffer 
                     next[(size_t(y) * nw + x) * 4 + c]
                         = static_cast<uint8_t>(std::clamp(std::lround(value * 255), 0L, 255L));
                 }
+        };
+        std::vector<uint32_t> rows(nh);
+        std::iota(rows.begin(), rows.end(), 0U);
+        if (size_t(nw) * nh >= 4096) {
+            std::for_each(std::execution::par, rows.begin(), rows.end(), filterRow);
+        } else {
+            std::for_each(rows.begin(), rows.end(), filterRow);
+        }
         offset = pixels.size();
         pixels.insert(pixels.end(), next.begin(), next.end());
         w = nw;

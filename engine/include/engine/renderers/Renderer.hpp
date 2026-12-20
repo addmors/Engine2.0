@@ -9,6 +9,7 @@
 
 namespace engine {
 
+struct ImageData;
 struct Mesh;
 class Ui;
 class Window;
@@ -25,6 +26,10 @@ public:
     [[nodiscard]] virtual MeshHandle uploadMesh(const Mesh& mesh) = 0;
     [[nodiscard]] virtual TextureHandle createTextureFromFile(
         const std::string& path, bool srgb = false) = 0;
+
+    // RGBA8 pixels may be decoded on workers; upload on the render thread.
+    // The backend consumes/copies the image before returning.
+    [[nodiscard]] virtual TextureHandle createTexture(const ImageData& image, bool srgb = false) = 0;
 
     // Begins CPU/GPU frame ownership; does not clear the main target yet.
     // Pass pairs are sequential and cannot overlap. Shadow may be omitted.

@@ -8,6 +8,7 @@
 #include <array>
 #include <cmath>
 #include <filesystem>
+#include <limits>
 #include <span>
 #include <vector>
 
@@ -126,6 +127,54 @@ bool testAnimation()
     engine::Animator animator{*dragon};
     if (animator.clipCount() != 4) {
         engine::Log::error("testAnimation: expected 4 clips, got {}", animator.clipCount());
+        return false;
+    }
+
+    // Compare parallel Y-only sampling with serial full-vector skinning
+    // through the live playback path. Also verify sampling leaves it intact.
+    engine::Animator serial{*dragon};
+    animator.play(2);
+    animator.update(0.125F);
+    const auto savedPalette = std::vector<glm::mat4>{animator.bonePalette().begin(), animator.bonePalette().end()};
+    for (size_t clip = 0; clip < animator.clipCount(); ++clip) {
+        constexpr int samples = 24;
+        const auto& animation = dragon->animations()[clip];
+        const float seconds = animation.duration
+            / (animation.ticksPerSecond > 0.0F ? animation.ticksPerSecond : 25.0F);
+        float expected = std::numeric_limits<float>::max();
+        for (int sample = 0; sample < samples; ++sample) {
+            serial.play(clip);
+            serial.update(seconds * static_cast<float>(sample) / static_cast<float>(samples));
+            for (const auto& mesh : dragon->meshes()) {
+                for (const auto& vertex : mesh.vertices) {
+                    if (vertex.boneWeights[0] == 0.0F && vertex.boneWeights[1] == 0.0F
+                        && vertex.boneWeights[2] == 0.0F && vertex.boneWeights[3] == 0.0F) {
+                        expected = std::min(expected, vertex.position.y);
+                        continue;
+                    }
+                    glm::vec4 skinned{0.0F};
+                    for (int weight = 0; weight < 4; ++weight) {
+                        if (vertex.boneIds[weight] >= 0 && vertex.boneWeights[weight] > 0.0F) {
+                            skinned += vertex.boneWeights[weight]
+                                * (serial.bonePalette()[static_cast<size_t>(vertex.boneIds[weight])]
+                                    * glm::vec4{vertex.position, 1.0F});
+                        }
+                    }
+                    expected = std::min(expected, skinned.y);
+                }
+            }
+        }
+        const float actual = animator.clipLowestPoint(clip, samples);
+        if (!std::isfinite(actual) || std::abs(expected - actual) > 1e-4F) {
+            engine::Log::error("testAnimation: clip {} lowest point: reference {}, parallel {}", clip, expected, actual);
+            return false;
+        }
+    }
+    if (animator.currentClip() != 2 || animator.currentTime() != 0.125F
+        || !std::equal(savedPalette.begin(), savedPalette.end(), animator.bonePalette().begin())
+        || animator.clipLowestPoint(animator.clipCount()) != 0.0F
+        || animator.clipLowestPoint(0, 0) != 0.0F) {
+        engine::Log::error("testAnimation: lowest point sampling changed live playback or invalid input handling");
         return false;
     }
 
