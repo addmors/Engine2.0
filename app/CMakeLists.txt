@@ -7,6 +7,7 @@ add_executable(candy
     src/ApplicationRuntime.cpp
     src/RendererScene.cpp
     src/ProjectSelfTest.cpp
+    src/AssetSelfTest.cpp
     src/ArmReach.cpp
     src/FootGrounding.cpp
     src/Game.cpp

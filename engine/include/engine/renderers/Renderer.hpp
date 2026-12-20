@@ -31,6 +31,11 @@ public:
     // The backend consumes/copies the image before returning.
     [[nodiscard]] virtual TextureHandle createTexture(const ImageData& image, bool srgb = false) = 0;
 
+    // Render thread, between frames (after present). Idempotent; IDs never reused.
+    // Backend keeps storage alive through submitted work (GL deletion / Vulkan wait).
+    virtual void releaseMesh(MeshHandle mesh) = 0;
+    virtual void releaseTexture(TextureHandle texture) = 0;
+
     // Begins CPU/GPU frame ownership; does not clear the main target yet.
     // Pass pairs are sequential and cannot overlap. Shadow may be omitted.
     virtual void beginFrame(const Environment& environment) = 0;

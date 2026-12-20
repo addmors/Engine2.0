@@ -45,6 +45,8 @@ public:
     [[nodiscard]] uint32_t createTextureFromFile(const std::string& path, bool srgb = false);
 
     [[nodiscard]] uint32_t createTexture(const ImageData& image, bool srgb = false);
+    void releaseMesh(uint32_t mesh);
+    void releaseTexture(uint32_t texture);
 
     void setBonePalette(std::span<const glm::mat4> palette);
 

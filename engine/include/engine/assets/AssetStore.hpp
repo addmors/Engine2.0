@@ -1,0 +1,70 @@
+#pragma once
+
+#include "engine/assets/AssetRegistry.hpp"
+#include "engine/assets/Image.hpp"
+#include "engine/assets/Model.hpp"
+#include "engine/renderers/RenderTypes.hpp"
+#include <memory>
+#include <optional>
+
+namespace engine {
+class Renderer;
+enum class AssetState { Unloaded, Loading, Ready, Failed };
+struct TextureAsset {
+    ImageData cpu;
+    TextureHandle gpu;
+};
+struct ModelAsset {
+    Model cpu;
+    std::vector<MeshHandle> gpu;
+};
+template<class T> struct AssetSlot {
+    AssetState state = AssetState::Unloaded;
+    std::string error;
+    std::optional<T> data;
+};
+
+// Non-owning, lifetime-checked references. Access only on the store/render thread.
+// Pointers remain valid until release/close/destruction, never across those calls.
+template<class T> class AssetRef final {
+public:
+    AssetRef() = default;
+    [[nodiscard]] AssetId id() const { return m_id; }
+    [[nodiscard]] AssetState state() const {
+        const auto slot = m_slot.lock();
+        return slot ? slot->state : AssetState::Unloaded;
+    }
+    [[nodiscard]] const T* get() const {
+        const auto slot = m_slot.lock();
+        return slot && slot->state == AssetState::Ready ? &*slot->data : nullptr;
+    }
+    [[nodiscard]] std::string error() const {
+        const auto slot = m_slot.lock();
+        return slot ? slot->error : std::string{};
+    }
+private:
+    friend class AssetStore;
+    AssetRef(AssetId id, const std::shared_ptr<AssetSlot<T>>& slot) : m_id(id), m_slot(slot) {}
+    AssetId m_id;
+    std::weak_ptr<AssetSlot<T>> m_slot;
+};
+
+// Project resource owner. Registry and renderer/context must outlive this object.
+// nullptr selects CPU-only loading. No hidden global cache or background work.
+class AssetStore final {
+public:
+    explicit AssetStore(const AssetRegistry& registry, Renderer* renderer = nullptr);
+    ~AssetStore();
+    AssetStore(const AssetStore&) = delete;
+    AssetStore& operator=(const AssetStore&) = delete;
+    [[nodiscard]] AssetRef<TextureAsset> texture(const AssetId& id);
+    [[nodiscard]] AssetRef<ModelAsset> model(const AssetId& id);
+    void release(const AssetId& id);
+    void close(); // Call between frames, after present; invalidates all references.
+private:
+    const AssetRegistry& m_registry;
+    Renderer* m_renderer;
+    std::map<AssetId, std::shared_ptr<AssetSlot<TextureAsset>>> m_textures;
+    std::map<AssetId, std::shared_ptr<AssetSlot<ModelAsset>>> m_models;
+};
+} // namespace engine

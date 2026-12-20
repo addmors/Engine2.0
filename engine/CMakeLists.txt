@@ -8,6 +8,8 @@ add_library(engine STATIC
     src/platform/Window.cpp
     src/ui/Ui.cpp
     src/assets/Image.cpp
+    src/assets/AssetRegistry.cpp
+    src/assets/AssetStore.cpp
     src/assets/Model.cpp
     src/assets/Animator.cpp
     src/animation/IkSolver.cpp

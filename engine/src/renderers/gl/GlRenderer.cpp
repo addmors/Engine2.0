@@ -168,6 +168,14 @@ void GlRenderer::resize(int width, int height)
     m_height = height;
 }
 
+void GlRenderer::releaseMesh(uint32_t mesh)
+{
+    if (mesh && mesh <= m_meshes.size()) { m_meshes[mesh - 1] = GlMesh{}; }
+}
+void GlRenderer::releaseTexture(uint32_t texture)
+{
+    if (texture && texture <= m_textures.size()) { m_textures[texture - 1] = GlTexture{}; }
+}
 uint32_t GlRenderer::uploadMesh(const Mesh& mesh)
 {
     m_meshes.emplace_back(GlMesh::create(mesh));
@@ -289,7 +297,7 @@ void GlRenderer::bindCommonState()
 
 void GlRenderer::drawMesh(uint32_t mesh, const glm::mat4& model, const glm::vec3& color, PbrMaterial material)
 {
-    if (mesh == 0) {
+    if (mesh == 0 || mesh > m_meshes.size() || !m_meshes[mesh - 1].valid()) {
         return;
     }
     uploadModelMatrix(model);
@@ -309,7 +317,7 @@ void GlRenderer::drawMesh(uint32_t mesh, const glm::mat4& model, const glm::vec3
 
 void GlRenderer::drawTerrain(uint32_t mesh, std::span<const uint32_t, 5> textures, PbrMaterial material)
 {
-    if (mesh == 0) {
+    if (mesh == 0 || mesh > m_meshes.size() || !m_meshes[mesh - 1].valid()) {
         return;
     }
     uploadModelMatrix(glm::mat4{1.0F});
@@ -322,7 +330,7 @@ void GlRenderer::drawTerrain(uint32_t mesh, std::span<const uint32_t, 5> texture
         m_programs.terrain.setFloat("uMetallic", material.metallic);
         m_programs.terrain.setFloat("uRoughness", material.roughness);
         for (size_t i = 0; i < textures.size(); ++i) {
-            if (textures[i] != 0) {
+            if (textures[i] != 0 && textures[i] <= m_textures.size()) {
                 glBindTextureUnit(static_cast<GLuint>(i), m_textures[textures[i] - 1].handle());
             }
         }
@@ -333,7 +341,7 @@ void GlRenderer::drawTerrain(uint32_t mesh, std::span<const uint32_t, 5> texture
 
 void GlRenderer::drawSkinned(uint32_t mesh, const glm::mat4& model, const uint32_t textures[3], PbrMaterial material)
 {
-    if (mesh == 0) {
+    if (mesh == 0 || mesh > m_meshes.size() || !m_meshes[mesh - 1].valid()) {
         return;
     }
     uploadModelMatrix(model);
@@ -346,7 +354,7 @@ void GlRenderer::drawSkinned(uint32_t mesh, const glm::mat4& model, const uint32
         m_programs.skinned.setFloat("uMetallic", material.metallic);
         m_programs.skinned.setFloat("uRoughness", material.roughness);
         for (size_t i = 0; i < 3; ++i) {
-            if (textures[i] != 0) {
+            if (textures[i] != 0 && textures[i] <= m_textures.size()) {
                 glBindTextureUnit(static_cast<GLuint>(i), m_textures[textures[i] - 1].handle());
             }
         }
@@ -357,7 +365,7 @@ void GlRenderer::drawSkinned(uint32_t mesh, const glm::mat4& model, const uint32
 
 void GlRenderer::drawInstanced(uint32_t mesh, std::span<const glm::mat4> instances, const glm::vec3& color, PbrMaterial material)
 {
-    if (mesh == 0 || instances.empty()) {
+    if (mesh == 0 || mesh > m_meshes.size() || !m_meshes[mesh - 1].valid() || instances.empty()) {
         return;
     }
     uploadModelMatrix(glm::mat4{1.0F});
@@ -390,7 +398,7 @@ void GlRenderer::drawInstanced(uint32_t mesh, std::span<const glm::mat4> instanc
 void GlRenderer::drawColliders(uint32_t mesh, std::span<const glm::mat4> instances,
     const glm::vec3& color, float alpha)
 {
-    if (mesh == 0 || instances.empty() || m_inShadowPass) {
+    if (mesh == 0 || mesh > m_meshes.size() || !m_meshes[mesh - 1].valid() || instances.empty() || m_inShadowPass) {
         return;
     }
     uploadModelMatrix(glm::mat4{1.0F});
@@ -417,7 +425,7 @@ void GlRenderer::drawColliders(uint32_t mesh, std::span<const glm::mat4> instanc
 // terrain â€” the direct view of the mesh-vs-collider agreement.
 void GlRenderer::drawTerrainWireframe(uint32_t mesh, const glm::vec3& color, float alpha)
 {
-    if (mesh == 0 || m_inShadowPass) {
+    if (mesh == 0 || mesh > m_meshes.size() || !m_meshes[mesh - 1].valid() || m_inShadowPass) {
         return;
     }
     // Wireframe packets must not inherit a preceding draw's transforms.
@@ -482,6 +490,8 @@ public:
     std::expected<void, AssetError> init() override { return m_gl.init(); }
     void resize(int width, int height) override { m_gl.resize(width, height); }
     MeshHandle uploadMesh(const Mesh& mesh) override { return {m_gl.uploadMesh(mesh)}; }
+    void releaseMesh(MeshHandle mesh) override { m_gl.releaseMesh(mesh.value); }
+    void releaseTexture(TextureHandle texture) override { m_gl.releaseTexture(texture.value); }
     TextureHandle createTextureFromFile(const std::string& path, bool srgb) override
     {
         return {m_gl.createTextureFromFile(path, srgb)};

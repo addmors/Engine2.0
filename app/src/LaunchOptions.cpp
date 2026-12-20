@@ -1,5 +1,6 @@
 #include "LaunchOptions.hpp"
 #include "ProjectSelfTest.hpp"
+#include "AssetSelfTest.hpp"
 #include "SelfTest.hpp"
 #include <engine/core/Log.hpp>
 #include <engine/project/ProjectContext.hpp>
@@ -20,6 +21,9 @@ application::LaunchOptions application::parseLaunchOptions(int argc, char* argv[
 
     if (std::ranges::find(args, std::string_view{"--selftest-project"}) != args.end()) {
         return LaunchOptions{.exitCode = selftest::runProject() ? 0 : 1};
+    }
+    if (std::ranges::find(args, std::string_view{"--selftest-assets"}) != args.end()) {
+        return LaunchOptions{.exitCode = selftest::runAssetStore() ? 0 : 1};
     }
     if (std::ranges::find(args, std::string_view{"--selftest-cpu"}) != args.end()) {
         return LaunchOptions{.exitCode = selftest::runProject() && selftest::runHeadless() ? 0 : 1};

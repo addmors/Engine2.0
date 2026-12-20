@@ -332,6 +332,22 @@ namespace engine
                 endUpload(command);
                 return {static_cast<uint32_t>(m_textures.size())};
             }
+            void releaseMesh(MeshHandle mesh) override
+            {
+                if (!mesh || mesh.value > m_meshes.size()) { return; }
+                waitIdle();
+                const auto index = mesh.value - 1;
+                m_meshes[index] = VulkanMesh{};
+                m_lines[index] = VulkanMesh{};
+                m_meshMaxBone[index] = -1;
+            }
+            void releaseTexture(TextureHandle texture) override
+            {
+                // Slot 1 is the backend's white fallback, never a public upload.
+                if (texture.value <= 1 || texture.value > m_textures.size()) { return; }
+                waitIdle();
+                m_textures[texture.value - 1].reset();
+            }
             void beginFrame(const Environment &environment) override
             {
                 m_environment = environment;
@@ -975,7 +991,8 @@ namespace engine
                     {
                         continue;
                     }
-                    if (!packet.mesh || packet.mesh.value > m_meshes.size())
+                    if (!packet.mesh || packet.mesh.value > m_meshes.size()
+                        || !m_meshes[packet.mesh.value - 1].vertices.buffer)
                     {
                         throw std::runtime_error("Invalid Vulkan mesh handle");
                     }
@@ -1011,7 +1028,8 @@ namespace engine
                     for (size_t i = 0; i < images.size(); ++i)
                     {
                         const auto handle = packet.textures[i].value;
-                        if (handle > m_textures.size() || ((packet.constants.terrain || (packet.constants.skinned && i < 3)) && !handle))
+                        if (handle > m_textures.size() || (handle && !m_textures[handle - 1].view)
+                            || ((packet.constants.terrain || (packet.constants.skinned && i < 3)) && !handle))
                         {
                             throw std::runtime_error("Invalid Vulkan texture handle");
                         }

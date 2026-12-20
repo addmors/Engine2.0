@@ -1,6 +1,7 @@
 #include "LaunchOptions.hpp"
 #include "Game.hpp"
 #include "ProjectSelfTest.hpp"
+#include "AssetSelfTest.hpp"
 #include "SelfTest.hpp"
 #include <engine/core/Input.hpp>
 #include <engine/core/Log.hpp>
@@ -72,6 +73,7 @@ int application::runRuntime(const LaunchOptions& options)
     else { ui = std::make_unique<engine::Ui>(window.handle()); }
 
     if (selftest) {
+        if (!selftest::runAssetGpu(window, *graphics)) { return 1; }
         if (!selftest::runRenderer(window, graphics.get(), renderer == "vulkan" ? "artifacts/vulkan-stage8" : "artifacts/vulkan-baseline")) {
             engine::Log::error("renderer selftest failed");
             return 1;

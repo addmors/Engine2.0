@@ -37,6 +37,8 @@ Game. UI/resize и WSI stress описаны в [RENDERER.md](RENDERER.md).
 Контракт проекта и сериализации YAML: [PROJECT_FORMAT.md](PROJECT_FORMAT.md).
 Проверка проекта без окна/GPU: `candy.exe --check-project --project <файл.yaml>`.
 `--selftest-project` проверяет загрузчик, `--selftest-cpu` — проект и CPU-наборы.
+`--selftest-assets` проверяет реестр ресурсов, YAML-метаданные и CPU-владение;
+обычный `--selftest` также проверяет загрузку/освобождение ресурсов на GPU.
 Пример: `examples/minimal/project.candy.yaml`. Запуск сцены проекта появится
 в пункте 4; текущая демонстрация запускается без `--project`.
 
