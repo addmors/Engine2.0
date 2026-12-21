@@ -235,3 +235,17 @@
 - Проверки/результаты: Debug candy_editor собран без новых предупреждений; git diff --check пройден.
 - Артефакты: build/debug/bin/Debug/candy_editor.exe (не добавляется в git).
 - Ограничения: интерактивная проверка кнопки и контекстного меню не выполнялась. Статусы roadmap не изменены.
+
+### Вне плана: компоненты Vulkan renderer / 2026-12-22
+- Статус: завершено.
+- Изменения: VulkanSmoke.hpp/.cpp переименованы в VulkanRender.hpp/.cpp, класс реализации — VulkanRender; обновлены потребители и CMake. Выделены самостоятельные компоненты с закрытым состоянием и собственным временем жизни: VulkanDevice (instance/surface/device/queues/validation), VulkanSwapchain (WSI, attachments, acquire/present и presentation fences), VulkanPipelines (shader modules, pipelines/layouts), VulkanUiRenderer (ImGui backend, обновления текстур, копии draw data). VulkanResources сохраняет ответственность за VMA и загрузки. Pipeline-компонент не зависит от окна/swapchain и переиспользуется при изменении только extent. Общий shader ABI выделен в VulkanShaderContract.hpp. Обновлена карта ответственности в RENDERER.md; тестовый runVulkanSmoke и CLI --vulkan-smoke сохранены.
+- Проверки/результаты: Debug candy_tests и candy_editor собраны; полные --selftest Vulkan/GL, --selftest --vulkan-smoke и --editor-verify Vulkan прошли с кодом 0. WSI: 181 кадр, 5 swapchains, 20 suspended/minimized, 2 restores, 2 retired buffers. Fault injection после instance/device/allocator/resources/swapchain/ui: ожидаемый код 1, очистка без validation errors. Vulkan: 0 validation errors, 4 предупреждения внешних layers. Новых compiler warnings нет; остаются GLEW LNK4099 и CRT LNK4098. git diff --check пройден.
+- Артефакты: artifacts/vulkan-components-{build,vulkan,gl,wsi,editor}.log, artifacts/vulkan-components-fault-*.log; кадры штатных selftests в artifacts/picking/ и artifacts/vulkan-stage8/. Кадры и настройки editor verification пересозданы при проверке, затем восстановлены из HEAD, чтобы не включать сгенерированные изменения в diff.
+- Ограничения: Release и ручная визуальная приёмка не выполнялись. Координатор сохраняет draw packets, таблицы ресурсов, frame contexts, descriptor preparation, offscreen editor targets, запись проходов и capture; компоненты не зависят от класса координатора. Статусы roadmap не изменены; коммиты не создавались.
+
+### Выделение UI backend / 2026-12-22
+- Статус: выполнено по отдельному запросу; статусы пунктов плана не изменены.
+- Изменения: Ui владеет контекстом ImGui и делегирует инициализацию и управление жизненным циклом backend через UiBackend; OpenGL и Vulkan выделены в отдельные реализации. Добавлены обработка ошибок инициализации GL и безопасная передача GLSL version из string_view через строку с завершающим нулём.
+- Проверки/результаты: сборка Debug candy_tests успешна; --selftest --renderer=vulkan и --selftest --renderer=gl завершились с кодом 0. Vulkan: 0 validation errors, 4 warnings. Сохраняются предупреждения линкера LNK4099/LNK4098.
+- Артефакты: artifacts/ui-backend-vulkan.log, artifacts/ui-backend-gl.log.
+- Ограничения: публичные конструкторы Ui сохранены; взаимодействие с VulkanRenderer сосредоточено в Vulkan UI backend.

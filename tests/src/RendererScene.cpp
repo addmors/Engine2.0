@@ -5,7 +5,8 @@
 #include <engine/platform/Window.hpp>
 #include <engine/renderers/StaticSceneFixture.hpp>
 #include <engine/renderers/SkinnedSceneFixture.hpp>
-#include <engine/renderers/vk/VulkanSmoke.hpp>
+#include <engine/renderers/vk/VulkanRender.hpp>
+#include <engine/renderers/vk/VulkanValidation.hpp>
 #include <engine/ui/Ui.hpp>
 #include <imgui.h>
 #include <filesystem>

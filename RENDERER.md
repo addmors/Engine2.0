@@ -41,6 +41,34 @@ The shared interface does not build scene visibility or batching; application
 collection remains common to backends. Both backends support the full Game.
 Sections below record historical checks; stage 9 describes the current default.
 
+## Vulkan component ownership
+
+`engine/renderers/vk/VulkanRender.hpp` is the entry point; `VulkanRender.cpp`
+implements the Renderer adapter and coordinates frame submission and render passes.
+Backend components live in `engine/src/renderers/vk/` and own their state privately:
+
+| Component | Ownership and operations |
+|---|---|
+| `VulkanDevice` | Instance, surface, physical/logical device selection, queues, validation callback and context teardown. Outlives GPU resources. |
+| `VulkanSwapchain` | WSI images/views, depth attachments, image presentation semaphores/fences; acquire, present, presentation completion and recreation. |
+| `VulkanPipelines` | Shader loading, graphics pipelines and pipeline layouts. Inputs are device, attachment format, descriptor layouts and wireframe capability; no window/swapchain dependency. |
+| `VulkanUiRenderer` | ImGui Vulkan backend, texture updates and owned draw-data copies. Receives a completion callback for texture updates. |
+| `VulkanResources` | VMA allocator, buffer/image allocation and uploads; move-only buffer/image allocations. |
+
+`VulkanShaderContract.hpp` defines the shared CPU/shader ABI and layout assertions.
+The coordinator retains draw packets, asset handles, frame contexts, offscreen editor
+targets, descriptor preparation, command recording and capture. It waits for GPU and
+presentation completion before replacing or destroying dependent components. Pipelines
+are reused on extent-only resize and rebuilt when the attachment format changes.
+ImGui's active attachment format must remain compatible with the swapchain.
+
+The separate `runVulkanSmoke` test entry point and `--vulkan-smoke` CLI remain available;
+these names describe the WSI/lifetime test, not the renderer implementation.
+
+Manual editor check: launch `candy_editor.exe`, resize the native window and docked
+viewport, minimize/restore, select and hover objects, then close the editor. Verify
+the viewport, outlines and ImGui survive every resize and shutdown reports no validation errors.
+
 ## Vulkan resource smoke (stages 3–4)
 
 Install a Vulkan 1.4 SDK with glslc and validation layers; set VULKAN_SDK through

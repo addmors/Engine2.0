@@ -1,5 +1,6 @@
 #include <engine/application/ApplicationHost.hpp>
-#include <engine/renderers/vk/VulkanSmoke.hpp>
+#include <engine/renderers/vk/VulkanRender.hpp>
+#include <engine/renderers/vk/VulkanValidation.hpp>
 #include <stdexcept>
 #include <utility>
 

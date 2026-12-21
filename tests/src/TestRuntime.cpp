@@ -7,7 +7,7 @@
 #include "PickingSelfTest.hpp"
 #include <engine/application/ApplicationHost.hpp>
 #include <engine/core/Log.hpp>
-#include <engine/renderers/vk/VulkanSmoke.hpp>
+#include "VulkanSmoke.hpp"
 #include <ranges>
 #include <span>
 #include <filesystem>

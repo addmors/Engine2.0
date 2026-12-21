@@ -1,5 +1,6 @@
 #pragma once
 
+#include <memory>
 #include <string_view>
 
 struct GLFWwindow;
@@ -7,6 +8,7 @@ struct GLFWwindow;
 namespace engine {
 
 class Renderer;
+class UiBackend;
 
 // Owns the Dear ImGui context and GLFW/renderer backend lifecycle.
 // The Vulkan renderer must be initialized first and outlive this object.
@@ -25,8 +27,7 @@ public:
     void renderFrame() const;
 
 private:
-    GLFWwindow* m_window = nullptr;
-    Renderer* m_vulkanRenderer = nullptr;
+    std::unique_ptr<UiBackend> m_backend;
 };
 
 } // namespace engine

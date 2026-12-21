@@ -1,6 +1,7 @@
 # Selftests and renderer fixtures have their own executable and entry point.
 add_executable(candy_tests
     src/main.cpp
+    src/VulkanSmoke.cpp
     src/TestRuntime.cpp
     src/EditorSelfTest.cpp
     src/RendererScene.cpp

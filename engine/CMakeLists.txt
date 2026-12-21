@@ -11,6 +11,8 @@ add_library(engine SHARED
     src/core/Input.cpp
     src/platform/Window.cpp
     src/ui/Ui.cpp
+    src/ui/GlUiBackend.cpp
+    src/ui/VulkanUiBackend.cpp
     src/assets/Image.cpp
     src/assets/AssetRegistry.cpp
     src/assets/AssetStore.cpp
@@ -34,7 +36,12 @@ add_library(engine SHARED
     src/renderers/gl/GlRenderer.cpp
     src/renderers/gl/GlFrameDump.cpp
     src/renderers/vk/VulkanResources.cpp
-    src/renderers/vk/VulkanSmoke.cpp
+    src/renderers/vk/VulkanRender.cpp
+    src/renderers/vk/VulkanRenderer.cpp
+    src/renderers/vk/VulkanDevice.cpp
+    src/renderers/vk/VulkanUiRenderer.cpp
+    src/renderers/vk/VulkanSwapchain.cpp
+    src/renderers/vk/VulkanPipelines.cpp
 )
 
 target_include_directories(engine PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
