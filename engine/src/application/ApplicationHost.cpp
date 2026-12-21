@@ -25,6 +25,36 @@ ApplicationHost::ApplicationHost(const WindowDesc& desc) : m_vulkan(desc.api == 
 }
 ApplicationHost::~ApplicationHost() = default;
 
+unsigned ApplicationHost::run(const LoopCallbacks& callbacks, unsigned frameLimit)
+{
+    unsigned frames = 0;
+    while (!frameLimit || frames < frameLimit) {
+        m_input.beginFrame();
+        Window::pollEvents();
+        m_input.dispatchActions();
+        if (m_window.shouldClose()) {
+            if (!callbacks.closeRequested) { break; }
+            glfwSetWindowShouldClose(m_window.handle(), GLFW_FALSE);
+            callbacks.closeRequested();
+        }
+        if (callbacks.update && !callbacks.update()) { break; }
+        const bool ready = !callbacks.beforeFrame || callbacks.beforeFrame();
+        const auto [width, height] = m_window.framebufferSize();
+        if (!ready || width <= 0 || height <= 0 ||
+            glfwGetWindowAttrib(m_window.handle(), GLFW_ICONIFIED)) {
+            if (callbacks.suspended) { callbacks.suspended(); }
+            glfwWaitEventsTimeout(0.05);
+            continue;
+        }
+        m_renderer->resize(width, height);
+        callbacks.frame();
+        m_renderer->present(m_window);
+        if (callbacks.afterPresent) { callbacks.afterPresent(); }
+        ++frames;
+    }
+    return frames;
+}
+
 bool ApplicationHost::finish()
 {
     m_ui.reset();

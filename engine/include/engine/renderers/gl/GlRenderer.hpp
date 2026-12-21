@@ -61,6 +61,7 @@ public:
     void drawTerrain(uint32_t mesh, std::span<const uint32_t, 5> textures, PbrMaterial material = {});
     void drawSkinned(uint32_t mesh, const glm::mat4& model, const uint32_t textures[3], PbrMaterial material = {});
     void drawInstanced(uint32_t mesh, std::span<const glm::mat4> instances, const glm::vec3& color, PbrMaterial material = {});
+    void drawEditorMesh(uint32_t mesh) { if (mesh && mesh <= m_meshes.size()) { m_meshes[mesh - 1].draw(); } }
     void drawSky(); // procedural, call after beginFrame clears
 
     // Debug overlays (main pass only, no-ops in the shadow pass): unlit,

@@ -23,6 +23,16 @@ struct TextureHandle {
 
 enum class RenderBackend { OpenGL, Vulkan };
 
+// Editor geometry pass. IDs are frame-local table indices; zero is background.
+// Selected/hovered flags form a visible screen mask without changing mesh geometry.
+struct SelectionDraw {
+    MeshHandle mesh{};
+    glm::mat4 model{1.0F};
+    uint32_t objectId{};
+    bool selected{};
+    bool hovered{};
+};
+
 struct Environment {
     glm::mat4 view{1.0F};
     // OpenGL clip depth [-w,w], also used by shared CPU frustum extraction.

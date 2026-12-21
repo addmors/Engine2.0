@@ -145,6 +145,16 @@ bool runTerrainAssets(engine::Renderer* renderer, engine::Window* window) try
     const auto heights = definition.build(registry);
     require(heights.resolution() == 8 && std::abs(heights.heightAt(0, 0) + 0.15686F) < 0.001F,
         "Heightmap resource generation");
+    auto heightmapYaml = yaml;
+    heightmapYaml.replace(heightmapYaml.find("generator: hills"), std::string{"generator: hills"}.size(),
+        "generator: heightmap\nheightmap: \"" + definition.heightmap.string() + "\"");
+    write(file, heightmapYaml);
+    const auto heightmapTerrain = store.terrain(id);
+    require(heightmapTerrain.get(), "Heightmap terrain load failed");
+    store.release(definition.heightmap);
+    require(!heightmapTerrain.get(), "CPU-only heightmap release must invalidate dependent terrain");
+    require(store.terrain(id).get(), "Heightmap terrain reload failed");
+    store.release(id);
     for (const auto& field : {"resolution", "world_size"}) {
         auto malformed = yaml;
         const auto begin = malformed.find(std::string{field} + ": ");

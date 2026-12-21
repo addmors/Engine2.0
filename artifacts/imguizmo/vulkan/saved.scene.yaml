@@ -1,0 +1,102 @@
+version: 1
+name: Candy Demo
+entities:
+  - id: "19d6030dec2f408c2f22646458e19563"
+    parent: "8e162a9462f6507f9c130d71e2290385"
+    components:
+      Name:
+        version: 1
+        properties:
+          value: Object
+      Primitive:
+        version: 1
+        properties:
+          shape: box
+      Transform:
+        version: 1
+        properties:
+          position: [0, 0, 0]
+          rotation: [0, -0, 0]
+          scale: [1, 1, 1]
+  - id: "20000000000000000000000000000001"
+    parent: "00000000000000000000000000000000"
+    components:
+      Material:
+        version: 1
+        properties:
+          color: [1, 1, 1]
+          metallic: 0
+          roughness: 0.5
+          texture: "00000000000000000000000000000000"
+      Mesh:
+        version: 1
+        properties:
+          model: "10000000000000000000000000000001"
+      Name:
+        version: 1
+        properties:
+          value: Resource triangle 1
+      Transform:
+        version: 1
+        properties:
+          position: [1.25335288, 3, 0]
+          rotation: [0, -0, 0]
+          scale: [1, 1, 1]
+  - id: "20000000000000000000000000000002"
+    parent: "00000000000000000000000000000000"
+    components:
+      Material:
+        version: 1
+        properties:
+          color: [1, 1, 1]
+          metallic: 0
+          roughness: 0.5
+          texture: "00000000000000000000000000000000"
+      Mesh:
+        version: 1
+        properties:
+          model: "10000000000000000000000000000001"
+      Name:
+        version: 1
+        properties:
+          value: Resource triangle 2
+      Transform:
+        version: 1
+        properties:
+          position: [-2, 3, 0]
+          rotation: [0, 0, 0]
+          scale: [1, 1, 1]
+  - id: "20000000000000000000000000000003"
+    parent: "00000000000000000000000000000000"
+    components:
+      Name:
+        version: 1
+        properties:
+          value: Terrain
+      Terrain:
+        version: 1
+        properties:
+          asset: "30000000000000000000000000000001"
+      Transform:
+        version: 1
+        properties:
+          position: [0, 0, 0]
+          rotation: [0, 0, 0]
+          scale: [1, 1, 1]
+  - id: "8e162a9462f6507f9c130d71e2290385"
+    parent: "00000000000000000000000000000000"
+    components:
+      Name:
+        version: 1
+        properties:
+          value: Object
+      Primitive:
+        version: 1
+        properties:
+          shape: box
+      Transform:
+        version: 1
+        properties:
+          position: [0, 0, 0]
+          rotation: [0, 0, 0]
+          scale: [1, 1, 1]

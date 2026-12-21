@@ -99,6 +99,18 @@ target_include_directories(imgui PUBLIC
 )
 target_link_libraries(imgui PUBLIC glfw Vulkan::Vulkan)
 
+# Compile the standalone gizmo into the same DLL as ImGui. Its public API uses
+# IMGUI_API, so this also preserves the existing dllimport/dllexport contract.
+FetchContent_Declare(imguizmo
+    GIT_REPOSITORY https://github.com/CedricGuillemet/ImGuizmo.git
+    GIT_TAG        1.10
+    GIT_SHALLOW    TRUE
+    SOURCE_SUBDIR candy-populate-only
+)
+FetchContent_MakeAvailable(imguizmo)
+target_sources(imgui PRIVATE ${imguizmo_SOURCE_DIR}/src/ImGuizmo.cpp)
+target_include_directories(imgui PUBLIC ${imguizmo_SOURCE_DIR}/src)
+
 # --- stb: image loading (stb_image) ----------------------------------------------
 # stb has no CMakeLists at its root -> populated only, we declare an INTERFACE target.
 FetchContent_Declare(stb

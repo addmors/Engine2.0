@@ -29,6 +29,13 @@ public:
     virtual void setViewportSize(int width, int height) = 0;
     [[nodiscard]] virtual uintptr_t viewportTexture() const = 0;
     [[nodiscard]] virtual bool viewportFlipped() const { return false; }
+    // Between frames, reads the last completed viewport; top-left physical pixels.
+    // Returns zero for background, invalid coordinates, or a resized viewport.
+    [[nodiscard]] virtual uint32_t readPickingId(int x, int y) = 0;
+    // Editor only, after endMainPass: submit geometry, then finish ID/mask rendering
+    // and screen-space highlights. Omitting this pair adds no selection passes.
+    virtual void drawSelection(const SelectionDraw& draw) = 0;
+    virtual void finishSelection() = 0;
     [[nodiscard]] virtual MeshHandle uploadMesh(const Mesh& mesh) = 0;
     [[nodiscard]] virtual TextureHandle createTextureFromFile(
         const std::string& path, bool srgb = false) = 0;

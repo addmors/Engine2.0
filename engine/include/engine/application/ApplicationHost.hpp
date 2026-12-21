@@ -5,6 +5,7 @@
 #include <engine/renderers/Renderer.hpp>
 #include <engine/ui/Ui.hpp>
 #include <memory>
+#include <functional>
 
 namespace engine {
 
@@ -21,6 +22,19 @@ public:
     Input& input() { return m_input; }
     Renderer& renderer() { return *m_renderer; }
     Ui& ui() { return *m_ui; }
+    struct LoopCallbacks {
+        std::function<void()> closeRequested;
+        // Runs after events, including while minimized; false stops the loop.
+        std::function<bool()> update;
+        // Optional hook for automated scenarios; false skips rendering this tick.
+        std::function<bool()> beforeFrame;
+        std::function<void()> suspended;
+        std::function<void()> frame;
+        std::function<void()> afterPresent;
+    };
+    // Owns event processing, drawable checks, resize, presentation and frame limits.
+    unsigned run(const LoopCallbacks& callbacks, unsigned frameLimit = 0);
+
     // Release UI before the Vulkan validation/shutdown check.
     [[nodiscard]] bool finish();
 

@@ -15,6 +15,10 @@ struct TextureAsset {
     ImageData cpu;
     TextureHandle gpu;
 };
+struct PrimitiveAsset {
+    Mesh cpu;
+    MeshHandle gpu;
+};
 struct ModelAsset {
     Model cpu;
     std::vector<MeshHandle> gpu;
@@ -69,9 +73,12 @@ public:
     [[nodiscard]] AssetRef<TextureAsset> texture(const AssetId& id);
     [[nodiscard]] AssetRef<ModelAsset> model(const AssetId& id);
     [[nodiscard]] AssetRef<TerrainAsset> terrain(const AssetId& id);
+    [[nodiscard]] AssetRef<PrimitiveAsset> primitive(const std::string& shape);
     void release(const AssetId& id);
     void close(); // Call between frames, after present; invalidates all references.
 private:
+    void releaseTerrain(AssetSlot<TerrainAsset>& slot);
+    std::map<std::string, std::shared_ptr<AssetSlot<PrimitiveAsset>>> m_primitives;
     const AssetRegistry& m_registry;
     Renderer* m_renderer;
     std::map<AssetId, std::shared_ptr<AssetSlot<TextureAsset>>> m_textures;

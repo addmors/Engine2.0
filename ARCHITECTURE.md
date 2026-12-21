@@ -93,3 +93,11 @@ Terrain пока поддерживает только корневой един
 относятся к последующим пунктам roadmap. Полноценный PBR-material asset и перенос
 импорта animated avatar/клипов в общий pipeline также остаются дальнейшей работой.
 Реорганизация не объявляет эти возможности реализованными.
+
+
+Редактор изменяет документ сцены через команды SceneDocument (`SceneCommands.hpp`).
+Изменённый документ и новый runtime применяются совместно; ID и ссылки на ресурсы
+сохраняются для Undo. Primitive хранит только shape (box/sphere/cylinder);
+AssetStore кэширует PrimitiveAsset с CPU mesh и GPU mesh по форме. Runtime хранит
+AssetRef<PrimitiveAsset>, а drawSceneResources разрешает ссылки для каждого прохода.
+Gizmo и picking принадлежат редактору и в документ сцены не входят.

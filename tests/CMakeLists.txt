@@ -4,6 +4,7 @@ add_executable(candy_tests
     src/TestRuntime.cpp
     src/EditorSelfTest.cpp
     src/RendererScene.cpp
+    src/PickingSelfTest.cpp
     src/ProjectSelfTest.cpp
     src/AssetSelfTest.cpp
     src/DescriptionSelfTest.cpp

@@ -154,9 +154,10 @@ namespace engine
             std::vector<vk::UniqueSemaphore> rendered;
             std::vector<vk::UniqueFence> presented;
             std::vector<bool> pendingPresent;
-            vk::UniquePipelineLayout layout;
+            vk::UniquePipelineLayout layout, compositeLayout;
             vk::UniquePipeline pipeline;
             vk::UniquePipeline shadowPipeline, skyPipeline, colliderPipeline, wirePipeline;
+            vk::UniquePipeline pickPipeline, outlinePipeline;
 
             ~Swapchain()
             {
@@ -165,6 +166,7 @@ namespace engine
                 colliderPipeline.reset();
                 wirePipeline.reset();
                 pipeline.reset();
+                outlinePipeline.reset(); pickPipeline.reset(); compositeLayout.reset();
                 layout.reset();
                 presented.clear();
                 rendered.clear();
@@ -210,6 +212,9 @@ namespace engine
                     }
                     m_viewColor.reset();
                     m_viewDepth.reset();
+                    m_maskPool.reset(); m_maskColor.reset(); m_pickColor.reset();
+                    m_pickDepth.reset();
+                    m_pickReadback.reset();
                     m_sampler.reset();
                     m_shadowSampler.reset();
                     for (auto &texture : m_textures)
@@ -223,7 +228,7 @@ namespace engine
                         frame.storage.reset();
                         frame.shadow.reset();
                     }
-                    m_descriptorLayout.reset();
+                    m_maskLayout.reset(); m_descriptorLayout.reset();
                     m_resources.reset();
                     for (auto &frame : m_frames)
                     {
@@ -267,17 +272,25 @@ namespace engine
             }
             void setViewportSize(int width, int height) override
             {
-                m_editorViewport = true;
                 width = std::max(width, 1);
                 height = std::max(height, 1);
-                if (m_viewExtent == vk::Extent2D{static_cast<uint32_t>(width), static_cast<uint32_t>(height)}) { return; }
+                if (m_viewExtent == vk::Extent2D{static_cast<uint32_t>(width), static_cast<uint32_t>(height)})
+                {
+                    return;
+                }
                 waitIdle();
-                if (m_viewDescriptor) { ImGui_ImplVulkan_RemoveTexture(m_viewDescriptor); m_viewDescriptor = VK_NULL_HANDLE; }
+                if (m_viewDescriptor)
+                {
+                    ImGui_ImplVulkan_RemoveTexture(m_viewDescriptor);
+                    m_viewDescriptor = VK_NULL_HANDLE;
+                }
                 m_viewExtent = vk::Extent2D{static_cast<uint32_t>(width), static_cast<uint32_t>(height)};
                 m_viewColor = m_resources->image(m_vkDevice, m_viewExtent, static_cast<vk::Format>(m_swapchain->bootstrap.image_format),
-                    vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eSampled, vk::ImageAspectFlagBits::eColor);
+                                                 vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eSampled, vk::ImageAspectFlagBits::eColor);
                 m_viewDepth = m_resources->image(m_vkDevice, m_viewExtent, vk::Format::eD32Sfloat,
-                    vk::ImageUsageFlagBits::eDepthStencilAttachment, vk::ImageAspectFlagBits::eDepth);
+                                                 vk::ImageUsageFlagBits::eDepthStencilAttachment, vk::ImageAspectFlagBits::eDepth);
+                m_maskPool.reset(); m_maskColor.reset(); m_pickColor.reset(); m_pickDepth.reset(); m_pickReadback.reset();
+                m_pickReady = false;
                 m_viewDescriptor = ImGui_ImplVulkan_AddTexture(static_cast<VkSampler>(*m_sampler), static_cast<VkImageView>(*m_viewColor.view), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
             }
             uintptr_t viewportTexture() const override { return reinterpret_cast<uintptr_t>(m_viewDescriptor); }
@@ -341,19 +354,22 @@ namespace engine
             }
             TextureHandle createTexture(const ImageData &image, bool srgb) override
             {
-                if (image.width <= 0 || image.height <= 0 || image.channels != 4
-                    || image.pixels.size() != static_cast<size_t>(image.width) * static_cast<size_t>(image.height) * 4) {
+                if (image.width <= 0 || image.height <= 0 || image.channels != 4 || image.pixels.size() != static_cast<size_t>(image.width) * static_cast<size_t>(image.height) * 4)
+                {
                     throw std::runtime_error("texture requires RGBA8 pixels");
                 }
                 auto command = beginUpload();
                 m_textures.push_back(m_resources->uploadTexture(m_vkDevice, command,
-                    static_cast<uint32_t>(image.width), static_cast<uint32_t>(image.height), image.pixels, srgb, m_uploadStaging));
+                                                                static_cast<uint32_t>(image.width), static_cast<uint32_t>(image.height), image.pixels, srgb, m_uploadStaging));
                 endUpload(command);
                 return {static_cast<uint32_t>(m_textures.size())};
             }
             void releaseMesh(MeshHandle mesh) override
             {
-                if (!mesh || mesh.value > m_meshes.size()) { return; }
+                if (!mesh || mesh.value > m_meshes.size())
+                {
+                    return;
+                }
                 waitIdle();
                 const auto index = mesh.value - 1;
                 m_meshes[index] = VulkanMesh{};
@@ -363,7 +379,10 @@ namespace engine
             void releaseTexture(TextureHandle texture) override
             {
                 // Slot 1 is the backend's white fallback, never a public upload.
-                if (texture.value <= 1 || texture.value > m_textures.size()) { return; }
+                if (texture.value <= 1 || texture.value > m_textures.size())
+                {
+                    return;
+                }
                 waitIdle();
                 m_textures[texture.value - 1].reset();
             }
@@ -371,9 +390,57 @@ namespace engine
             {
                 m_environment = environment;
                 m_packets.clear();
+                m_selection.clear();
+                m_selectionRequested = false;
+                m_pickReady = false;
                 clearUiData();
                 m_hasShadow = false;
                 m_inShadow = false;
+            }
+            void drawSelection(const SelectionDraw &value) override { m_selection.push_back(value); }
+            void finishSelection() override {
+                if (!m_viewColor.image) { return; }
+                m_selectionRequested = true;
+                if (!m_pickColor.image) {
+                    m_pickColor = m_resources->image(m_vkDevice, m_viewExtent, vk::Format::eR32Uint, vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eTransferSrc, vk::ImageAspectFlagBits::eColor);
+                    m_maskColor = m_resources->image(m_vkDevice, m_viewExtent, vk::Format::eR32G32B32A32Sfloat, vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eSampled, vk::ImageAspectFlagBits::eColor);
+                    const auto poolSize = vk::DescriptorPoolSize{vk::DescriptorType::eCombinedImageSampler, 1};
+                    m_maskPool = m_vkDevice.createDescriptorPoolUnique(vk::DescriptorPoolCreateInfo{}.setMaxSets(1).setPoolSizes(poolSize));
+                    m_maskSet = m_vkDevice.allocateDescriptorSets(vk::DescriptorSetAllocateInfo{}.setDescriptorPool(*m_maskPool).setSetLayouts(*m_maskLayout)).front();
+                    const auto maskImage = vk::DescriptorImageInfo{*m_sampler, *m_maskColor.view, vk::ImageLayout::eShaderReadOnlyOptimal};
+                    const auto maskWrite = vk::WriteDescriptorSet{}.setDstSet(m_maskSet).setDstBinding(0).setDescriptorType(vk::DescriptorType::eCombinedImageSampler).setImageInfo(maskImage);
+                    m_vkDevice.updateDescriptorSets(maskWrite, {});
+                    m_pickDepth = m_resources->image(m_vkDevice, m_viewExtent, vk::Format::eD32Sfloat, vk::ImageUsageFlagBits::eDepthStencilAttachment, vk::ImageAspectFlagBits::eDepth);
+                    m_pickReadback = m_resources->buffer(sizeof(uint32_t), vk::BufferUsageFlagBits::eTransferDst, true);
+                }
+            }
+            uint32_t readPickingId(int x, int y) override
+            {
+                if (!m_pickReady || x < 0 || y < 0 || x >= int(m_viewExtent.width) || y >= int(m_viewExtent.height))
+                {
+                    return 0;
+                }
+                // Queue order puts this copy after the previous scene submission.
+                // The upload fence also protects its command pool and the tiny readback.
+                const auto command = beginUpload();
+                const auto copy = vk::BufferImageCopy{}.setImageSubresource(vk::ImageSubresourceLayers{vk::ImageAspectFlagBits::eColor, 0, 0, 1}).setImageOffset(vk::Offset3D{x, y, 0}).setImageExtent(vk::Extent3D{1, 1, 1});
+                command.copyImageToBuffer(m_pickColor.image, vk::ImageLayout::eTransferSrcOptimal, m_pickReadback.buffer, copy);
+                const auto host = vk::BufferMemoryBarrier2{}.setBuffer(m_pickReadback.buffer).setSize(VK_WHOLE_SIZE).setSrcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED).setDstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED).setSrcStageMask(vk::PipelineStageFlagBits2::eTransfer).setSrcAccessMask(vk::AccessFlagBits2::eTransferWrite).setDstStageMask(vk::PipelineStageFlagBits2::eHost).setDstAccessMask(vk::AccessFlagBits2::eHostRead);
+                command.pipelineBarrier2(vk::DependencyInfo{}.setBufferMemoryBarriers(host));
+                endUpload(command);
+                void *data = nullptr;
+                if (vmaMapMemory(m_pickReadback.allocator, m_pickReadback.allocation, &data) != VK_SUCCESS)
+                {
+                    return 0;
+                }
+                const auto result = vmaInvalidateAllocation(m_pickReadback.allocator, m_pickReadback.allocation, 0, VK_WHOLE_SIZE);
+                uint32_t id = 0;
+                if (result == VK_SUCCESS)
+                {
+                    std::memcpy(&id, data, 4);
+                }
+                vmaUnmapMemory(m_pickReadback.allocator, m_pickReadback.allocation);
+                return id;
             }
             void beginMainPass() override {}
             void endMainPass() override {}
@@ -624,6 +691,7 @@ namespace engine
                 rendering.colorAttachmentCount = 1;
                 rendering.pColorAttachmentFormats = &m_uiFormat;
                 rendering.depthAttachmentFormat = VK_FORMAT_D32_SFLOAT;
+                rendering.stencilAttachmentFormat = VK_FORMAT_UNDEFINED;
                 info.CheckVkResultFn = [](VkResult result)
                 {
                     if (result < 0)
@@ -672,7 +740,11 @@ namespace engine
                     Log::error("Vulkan UI shutdown wait: {}", e.what());
                 }
                 clearUiData();
-                if (m_viewDescriptor) { ImGui_ImplVulkan_RemoveTexture(m_viewDescriptor); m_viewDescriptor = VK_NULL_HANDLE; }
+                if (m_viewDescriptor)
+                {
+                    ImGui_ImplVulkan_RemoveTexture(m_viewDescriptor);
+                    m_viewDescriptor = VK_NULL_HANDLE;
+                }
                 ImGui_ImplVulkan_Shutdown();
                 m_uiInitialized = false;
             }
@@ -949,6 +1021,8 @@ namespace engine
                     vk::DescriptorSetLayoutBinding{1, vk::DescriptorType::eCombinedImageSampler, 5, vk::ShaderStageFlagBits::eFragment},
                     vk::DescriptorSetLayoutBinding{2, vk::DescriptorType::eCombinedImageSampler, 1, vk::ShaderStageFlagBits::eFragment},
                     vk::DescriptorSetLayoutBinding{3, vk::DescriptorType::eStorageBuffer, 1, vk::ShaderStageFlagBits::eVertex}};
+                const auto maskBinding = vk::DescriptorSetLayoutBinding{0, vk::DescriptorType::eCombinedImageSampler, 1, vk::ShaderStageFlagBits::eFragment};
+                m_maskLayout = m_vkDevice.createDescriptorSetLayoutUnique(vk::DescriptorSetLayoutCreateInfo{}.setBindings(maskBinding));
                 m_descriptorLayout = m_vkDevice.createDescriptorSetLayoutUnique(vk::DescriptorSetLayoutCreateInfo{}.setBindings(bindings));
                 m_sampler = m_vkDevice.createSamplerUnique(vk::SamplerCreateInfo{}.setMagFilter(vk::Filter::eLinear).setMinFilter(vk::Filter::eLinear).setMipmapMode(vk::SamplerMipmapMode::eLinear).setAnisotropyEnable(true).setMaxAnisotropy(vk::PhysicalDevice{m_device.physical_device.physical_device}.getProperties().limits.maxSamplerAnisotropy).setAddressModeU(vk::SamplerAddressMode::eRepeat).setAddressModeV(vk::SamplerAddressMode::eRepeat).setMaxLod(VK_LOD_CLAMP_NONE));
                 m_shadowSampler = m_vkDevice.createSamplerUnique(vk::SamplerCreateInfo{}
@@ -1011,8 +1085,7 @@ namespace engine
                     {
                         continue;
                     }
-                    if (!packet.mesh || packet.mesh.value > m_meshes.size()
-                        || !m_meshes[packet.mesh.value - 1].vertices.buffer)
+                    if (!packet.mesh || packet.mesh.value > m_meshes.size() || !m_meshes[packet.mesh.value - 1].vertices.buffer)
                     {
                         throw std::runtime_error("Invalid Vulkan mesh handle");
                     }
@@ -1048,8 +1121,7 @@ namespace engine
                     for (size_t i = 0; i < images.size(); ++i)
                     {
                         const auto handle = packet.textures[i].value;
-                        if (handle > m_textures.size() || (handle && !m_textures[handle - 1].view)
-                            || ((packet.constants.terrain || (packet.constants.skinned && i < 3)) && !handle))
+                        if (handle > m_textures.size() || (handle && !m_textures[handle - 1].view) || ((packet.constants.terrain || (packet.constants.skinned && i < 3)) && !handle))
                         {
                             throw std::runtime_error("Invalid Vulkan texture handle");
                         }
@@ -1198,7 +1270,7 @@ namespace engine
                 auto blend = vk::PipelineColorBlendStateCreateInfo{}.setAttachments(attachment);
                 const std::array dynamicStates{vk::DynamicState::eViewport, vk::DynamicState::eScissor};
                 const auto dynamic = vk::PipelineDynamicStateCreateInfo{}.setDynamicStates(dynamicStates);
-                auto rendering = vk::PipelineRenderingCreateInfo{}.setColorAttachmentFormats(format).setDepthAttachmentFormat(vk::Format::eD32Sfloat);
+                auto rendering = vk::PipelineRenderingCreateInfo{}.setColorAttachmentFormats(format).setDepthAttachmentFormat(vk::Format::eD32Sfloat).setStencilAttachmentFormat(vk::Format::eUndefined);
                 auto depthState = vk::PipelineDepthStencilStateCreateInfo{}.setDepthTestEnable(true).setDepthWriteEnable(true).setDepthCompareOp(vk::CompareOp::eLess);
                 auto pipeline = vk::GraphicsPipelineCreateInfo{}.setPNext(&rendering).setStages(stages).setPVertexInputState(&vertexInput).setPInputAssemblyState(&assembly).setPViewportState(&viewport).setPRasterizationState(&raster).setPMultisampleState(&samples).setPColorBlendState(&blend).setPDynamicState(&dynamic).setPDepthStencilState(&depthState).setLayout(*next->layout);
                 next->pipeline = m_vkDevice.createGraphicsPipelineUnique(nullptr, pipeline).value;
@@ -1206,12 +1278,16 @@ namespace engine
                 const auto shadowVertex = shader("shadow.vert.spv");
                 const auto shadowStage = vk::PipelineShaderStageCreateInfo{}.setStage(vk::ShaderStageFlagBits::eVertex).setModule(*shadowVertex).setPName("main");
                 raster.setCullMode(vk::CullModeFlagBits::eNone)
-                    .setDepthBiasEnable(true).setDepthBiasSlopeFactor(1.75F).setDepthBiasConstantFactor(1.0F);
+                    .setDepthBiasEnable(true)
+                    .setDepthBiasSlopeFactor(1.75F)
+                    .setDepthBiasConstantFactor(1.0F);
+                rendering.setDepthAttachmentFormat(vk::Format::eD32Sfloat).setStencilAttachmentFormat(vk::Format::eUndefined);
                 rendering.setColorAttachmentCount(0).setPColorAttachmentFormats(nullptr);
                 blend.setAttachmentCount(0).setPAttachments(nullptr);
                 pipeline.setStages(shadowStage);
                 next->shadowPipeline = m_vkDevice.createGraphicsPipelineUnique(nullptr, pipeline).value;
                 rendering.setColorAttachmentFormats(format);
+                rendering.setDepthAttachmentFormat(vk::Format::eD32Sfloat).setStencilAttachmentFormat(vk::Format::eUndefined);
                 raster.setCullMode(vk::CullModeFlagBits::eBack).setDepthBiasEnable(false);
                 const auto overlayVertex = shader("overlay.vert.spv"), overlayFragment = shader("overlay.frag.spv");
                 const std::array overlayStages{
@@ -1234,9 +1310,40 @@ namespace engine
                 {
                     assembly.setTopology(vk::PrimitiveTopology::eLineList);
                     raster.setCullMode(vk::CullModeFlagBits::eNone)
-                    .setDepthBiasEnable(true).setDepthBiasSlopeFactor(1.75F).setDepthBiasConstantFactor(1.0F);
+                        .setDepthBiasEnable(true)
+                        .setDepthBiasSlopeFactor(1.75F)
+                        .setDepthBiasConstantFactor(1.0F);
                 }
                 next->wirePipeline = m_vkDevice.createGraphicsPipelineUnique(nullptr, pipeline).value;
+                raster.setPolygonMode(vk::PolygonMode::eFill).setCullMode(vk::CullModeFlagBits::eBack).setDepthBiasEnable(false);
+                assembly.setTopology(vk::PrimitiveTopology::eTriangleList);
+                const std::array editorAttributes{attributes[0]};
+                vertexInput.setVertexAttributeDescriptions(editorAttributes);
+                const auto editorVertex = shader("editor.vert.spv"), pickFragment = shader("editor_pick.frag.spv"), outlineFragment = shader("editor_outline.frag.spv");
+                std::array editorStages{
+                    vk::PipelineShaderStageCreateInfo{}.setStage(vk::ShaderStageFlagBits::eVertex).setModule(*editorVertex).setPName("main"),
+                    vk::PipelineShaderStageCreateInfo{}.setStage(vk::ShaderStageFlagBits::eFragment).setModule(*pickFragment).setPName("main")};
+                pipeline.setStages(editorStages);
+                attachment.setBlendEnable(false);
+                blend.setAttachments(attachment);
+                depthState.setDepthTestEnable(true).setDepthWriteEnable(true);
+                const std::array pickFormat{vk::Format::eR32Uint, vk::Format::eR32G32B32A32Sfloat};
+                const std::array pickBlend{attachment, attachment}; blend.setAttachments(pickBlend);
+                rendering.setColorAttachmentFormats(pickFormat).setDepthAttachmentFormat(vk::Format::eD32Sfloat).setStencilAttachmentFormat(vk::Format::eUndefined);
+                next->pickPipeline = m_vkDevice.createGraphicsPipelineUnique(nullptr, pipeline).value;
+                rendering.setColorAttachmentFormats(format).setDepthAttachmentFormat(vk::Format::eD32Sfloat).setStencilAttachmentFormat(vk::Format::eUndefined);
+                const auto outlineRange = vk::PushConstantRange{vk::ShaderStageFlagBits::eFragment, 0, sizeof(int32_t)};
+                next->compositeLayout = m_vkDevice.createPipelineLayoutUnique(vk::PipelineLayoutCreateInfo{}.setSetLayouts(*m_maskLayout).setPushConstantRanges(outlineRange));
+                const auto compositeVertex = shader("editor_composite.vert.spv");
+                editorStages[0].setModule(*compositeVertex); editorStages[1].setModule(*outlineFragment); pipeline.setStages(editorStages).setLayout(*next->compositeLayout);
+                vertexInput.setVertexBindingDescriptionCount(0).setVertexAttributeDescriptionCount(0);
+                raster.setCullMode(vk::CullModeFlagBits::eNone);
+                depthState.setDepthTestEnable(true).setDepthWriteEnable(false).setDepthCompareOp(vk::CompareOp::eLessOrEqual);
+                attachment.setBlendEnable(true).setSrcColorBlendFactor(vk::BlendFactor::eSrcAlpha).setDstColorBlendFactor(vk::BlendFactor::eOneMinusSrcAlpha).setColorBlendOp(vk::BlendOp::eAdd).setSrcAlphaBlendFactor(vk::BlendFactor::eOne).setDstAlphaBlendFactor(vk::BlendFactor::eOneMinusSrcAlpha).setAlphaBlendOp(vk::BlendOp::eAdd);
+                blend.setAttachments(attachment);
+                next->outlinePipeline = m_vkDevice.createGraphicsPipelineUnique(nullptr, pipeline).value;
+                pipeline.setLayout(*next->layout);
+                rendering.setDepthAttachmentFormat(vk::Format::eD32Sfloat).setStencilAttachmentFormat(vk::Format::eUndefined);
                 const auto skyVertex = shader("sky.vert.spv"), skyFragment = shader("sky.frag.spv");
                 const std::array skyStages{
                     vk::PipelineShaderStageCreateInfo{}.setStage(vk::ShaderStageFlagBits::eVertex).setModule(*skyVertex).setPName("main"),
@@ -1304,14 +1411,15 @@ namespace engine
                 command.pipelineBarrier2(vk::DependencyInfo{}.setImageMemoryBarriers(shadowBarrier));
                 auto barrier = vk::ImageMemoryBarrier2{}.setImage(m_swapchain->images[image]).setSrcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED).setDstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED).setSubresourceRange(vk::ImageSubresourceRange{vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1}).setOldLayout(vk::ImageLayout::eUndefined).setNewLayout(vk::ImageLayout::eColorAttachmentOptimal).setSrcStageMask(vk::PipelineStageFlagBits2::eColorAttachmentOutput).setDstStageMask(vk::PipelineStageFlagBits2::eColorAttachmentOutput).setDstAccessMask(vk::AccessFlagBits2::eColorAttachmentWrite);
                 command.pipelineBarrier2(vk::DependencyInfo{}.setImageMemoryBarriers(barrier));
-                const auto sceneExtent = m_editorViewport ? m_viewExtent : extent;
-                if (m_editorViewport) {
+                const auto sceneExtent = m_viewColor.image ? m_viewExtent : extent;
+                if (m_viewColor.image)
+                {
                     auto targetBarrier = barrier;
                     targetBarrier.setImage(m_viewColor.image).setSrcStageMask(vk::PipelineStageFlagBits2::eFragmentShader).setSrcAccessMask(vk::AccessFlagBits2::eShaderSampledRead);
                     command.pipelineBarrier2(vk::DependencyInfo{}.setImageMemoryBarriers(targetBarrier));
                 }
                 const auto depthBarrier = vk::ImageMemoryBarrier2{}
-                                              .setImage(m_editorViewport ? m_viewDepth.image : m_swapchain->depth[m_frame].image)
+                                              .setImage(m_viewColor.image ? m_viewDepth.image : m_swapchain->depth[m_frame].image)
                                               .setSrcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
                                               .setDstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
                                               .setSubresourceRange(vk::ImageSubresourceRange{vk::ImageAspectFlagBits::eDepth, 0, 1, 0, 1})
@@ -1322,8 +1430,8 @@ namespace engine
                                               .setDstStageMask(vk::PipelineStageFlagBits2::eEarlyFragmentTests | vk::PipelineStageFlagBits2::eLateFragmentTests)
                                               .setDstAccessMask(vk::AccessFlagBits2::eDepthStencilAttachmentRead | vk::AccessFlagBits2::eDepthStencilAttachmentWrite);
                 command.pipelineBarrier2(vk::DependencyInfo{}.setImageMemoryBarriers(depthBarrier));
-                const auto depth = vk::RenderingAttachmentInfo{}.setImageView(m_editorViewport ? *m_viewDepth.view : *m_swapchain->depth[m_frame].view).setImageLayout(vk::ImageLayout::eDepthAttachmentOptimal).setLoadOp(vk::AttachmentLoadOp::eClear).setStoreOp(vk::AttachmentStoreOp::eDontCare).setClearValue(vk::ClearValue{vk::ClearDepthStencilValue{1.0f, 0}});
-                const auto color = vk::RenderingAttachmentInfo{}.setImageView(m_editorViewport ? *m_viewColor.view : *m_swapchain->views[image]).setImageLayout(vk::ImageLayout::eColorAttachmentOptimal).setLoadOp(vk::AttachmentLoadOp::eClear).setStoreOp(vk::AttachmentStoreOp::eStore).setClearValue(vk::ClearValue{vk::ClearColorValue{std::array{0.18f, 0.30f, 0.48f, 1.0f}}});
+                const auto depth = vk::RenderingAttachmentInfo{}.setImageView(m_viewColor.image ? *m_viewDepth.view : *m_swapchain->depth[m_frame].view).setImageLayout(vk::ImageLayout::eDepthAttachmentOptimal).setLoadOp(vk::AttachmentLoadOp::eClear).setStoreOp(vk::AttachmentStoreOp::eStore).setClearValue(vk::ClearValue{vk::ClearDepthStencilValue{1.0f, 0}});
+                const auto color = vk::RenderingAttachmentInfo{}.setImageView(m_viewColor.image ? *m_viewColor.view : *m_swapchain->views[image]).setImageLayout(vk::ImageLayout::eColorAttachmentOptimal).setLoadOp(vk::AttachmentLoadOp::eClear).setStoreOp(vk::AttachmentStoreOp::eStore).setClearValue(vk::ClearValue{vk::ClearColorValue{std::array{0.18f, 0.30f, 0.48f, 1.0f}}});
                 command.beginRendering(vk::RenderingInfo{}.setRenderArea(vk::Rect2D{{0, 0}, sceneExtent}).setLayerCount(1).setColorAttachments(color).setPDepthAttachment(&depth));
                 command.bindPipeline(vk::PipelineBindPoint::eGraphics, *m_swapchain->pipeline);
                 command.setViewport(0, vk::Viewport{0, 0, static_cast<float>(sceneExtent.width), static_cast<float>(sceneExtent.height), 0, 1});
@@ -1350,8 +1458,81 @@ namespace engine
                     command.bindPipeline(vk::PipelineBindPoint::eGraphics, selected);
                     recordPacket(command, packet);
                 }
-                if (m_editorViewport) {
+                if (m_selectionRequested)
+                {
                     command.endRendering();
+                    auto pickBarrier = barrier;
+                    pickBarrier.setImage(m_pickColor.image).setOldLayout(vk::ImageLayout::eUndefined).setSrcStageMask(vk::PipelineStageFlagBits2::eTransfer | vk::PipelineStageFlagBits2::eColorAttachmentOutput).setSrcAccessMask(vk::AccessFlagBits2::eTransferRead | vk::AccessFlagBits2::eColorAttachmentWrite);
+                    command.pipelineBarrier2(vk::DependencyInfo{}.setImageMemoryBarriers(pickBarrier));
+                    auto maskBarrier = pickBarrier;
+                    maskBarrier.setImage(m_maskColor.image).setSrcStageMask(vk::PipelineStageFlagBits2::eFragmentShader | vk::PipelineStageFlagBits2::eColorAttachmentOutput).setSrcAccessMask(vk::AccessFlagBits2::eShaderSampledRead | vk::AccessFlagBits2::eColorAttachmentWrite);
+                    command.pipelineBarrier2(vk::DependencyInfo{}.setImageMemoryBarriers(maskBarrier));
+                    auto pickDepthBarrier = depthBarrier;
+                    pickDepthBarrier.setImage(m_pickDepth.image).setSubresourceRange(vk::ImageSubresourceRange{vk::ImageAspectFlagBits::eDepth, 0, 1, 0, 1}).setNewLayout(vk::ImageLayout::eDepthAttachmentOptimal);
+                    command.pipelineBarrier2(vk::DependencyInfo{}.setImageMemoryBarriers(pickDepthBarrier));
+                    auto pickColor = color;
+                    pickColor.setImageView(*m_pickColor.view).setClearValue(vk::ClearValue{vk::ClearColorValue{std::array<uint32_t, 4>{0, 0, 0, 0}}});
+                    auto pickDepth = depth;
+                    pickDepth.setImageView(*m_pickDepth.view).setImageLayout(vk::ImageLayout::eDepthAttachmentOptimal);
+                    auto maskColor = color; maskColor.setImageView(*m_maskColor.view).setClearValue(vk::ClearValue{vk::ClearColorValue{std::array<float,4>{0,0,0,0}}});
+                    const std::array pickAttachments{pickColor, maskColor};
+                    command.beginRendering(vk::RenderingInfo{}.setRenderArea(vk::Rect2D{{0, 0}, sceneExtent}).setLayerCount(1).setColorAttachments(pickAttachments).setPDepthAttachment(&pickDepth));
+                    command.bindPipeline(vk::PipelineBindPoint::eGraphics, *m_swapchain->pickPipeline);
+                    for (const auto &item : m_selection)
+                    {
+                        if (!item.mesh || item.mesh.value > m_meshes.size() || !m_meshes[item.mesh.value - 1].indexCount) { continue; }
+                        Packet packet;
+                        packet.mesh = item.mesh;
+                        packet.constants.model = item.model;
+                        packet.constants.terrain = item.objectId;
+                        packet.constants.instanced = item.selected ? 1U : 0U;
+                        packet.constants.skinned = item.hovered ? 1U : 0U;
+                        packet.descriptor = m_packets.empty() ? vk::DescriptorSet{} : m_packets.front().descriptor;
+                        if (packet.descriptor)
+                        {
+                            const auto& mesh = m_meshes[item.mesh.value - 1];
+                            const vk::DeviceSize offset = 0;
+                            command.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, *m_swapchain->layout, 0, packet.descriptor, {});
+                            command.bindVertexBuffers(0, mesh.vertices.buffer, offset);
+                            command.bindIndexBuffer(mesh.indices.buffer, 0, vk::IndexType::eUint32);
+                            command.pushConstants(*m_swapchain->layout, vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment, 0, sizeof(DrawConstants), &packet.constants);
+                            command.drawIndexed(mesh.indexCount, 1, 0, 0, 0);
+                        }
+                    }
+                    command.endRendering();
+                    pickBarrier.setOldLayout(vk::ImageLayout::eColorAttachmentOptimal).setNewLayout(vk::ImageLayout::eTransferSrcOptimal).setSrcStageMask(vk::PipelineStageFlagBits2::eColorAttachmentOutput).setSrcAccessMask(vk::AccessFlagBits2::eColorAttachmentWrite).setDstStageMask(vk::PipelineStageFlagBits2::eTransfer).setDstAccessMask(vk::AccessFlagBits2::eTransferRead);
+                    command.pipelineBarrier2(vk::DependencyInfo{}.setImageMemoryBarriers(pickBarrier));
+                    maskBarrier.setOldLayout(vk::ImageLayout::eColorAttachmentOptimal).setNewLayout(vk::ImageLayout::eShaderReadOnlyOptimal).setSrcStageMask(vk::PipelineStageFlagBits2::eColorAttachmentOutput).setSrcAccessMask(vk::AccessFlagBits2::eColorAttachmentWrite).setDstStageMask(vk::PipelineStageFlagBits2::eFragmentShader).setDstAccessMask(vk::AccessFlagBits2::eShaderSampledRead);
+                    command.pipelineBarrier2(vk::DependencyInfo{}.setImageMemoryBarriers(maskBarrier));
+                    const bool highlighted = std::any_of(m_selection.begin(), m_selection.end(), [](const SelectionDraw& item) { return item.selected || item.hovered; });
+                    if (highlighted) {
+                    auto compositeBarrier = barrier;
+                    compositeBarrier.setImage(m_viewColor.image).setOldLayout(vk::ImageLayout::eColorAttachmentOptimal).setSrcStageMask(vk::PipelineStageFlagBits2::eColorAttachmentOutput).setSrcAccessMask(vk::AccessFlagBits2::eColorAttachmentWrite).setDstAccessMask(vk::AccessFlagBits2::eColorAttachmentRead | vk::AccessFlagBits2::eColorAttachmentWrite);
+                    command.pipelineBarrier2(vk::DependencyInfo{}.setImageMemoryBarriers(compositeBarrier));
+                    auto compositeDepthBarrier = depthBarrier;
+                    compositeDepthBarrier.setOldLayout(vk::ImageLayout::eDepthAttachmentOptimal);
+                    command.pipelineBarrier2(vk::DependencyInfo{}.setImageMemoryBarriers(compositeDepthBarrier));
+                    auto compositeDepth = depth; compositeDepth.setLoadOp(vk::AttachmentLoadOp::eLoad);
+                    auto compositeColor = color; compositeColor.setLoadOp(vk::AttachmentLoadOp::eLoad);
+                    command.beginRendering(vk::RenderingInfo{}.setRenderArea(vk::Rect2D{{0,0}, sceneExtent}).setLayerCount(1).setColorAttachments(compositeColor).setPDepthAttachment(&compositeDepth));
+                    command.bindPipeline(vk::PipelineBindPoint::eGraphics, *m_swapchain->outlinePipeline);
+                    command.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, *m_swapchain->compositeLayout, 0, m_maskSet, {});
+                    // Composite hover and selection separately; selection has final priority.
+                    for (const int32_t channel : {1, 0}) {
+                        const bool active = std::any_of(m_selection.begin(), m_selection.end(), [channel](const SelectionDraw& item) {
+                            return channel == 0 ? item.selected : item.hovered && !item.selected;
+                        });
+                        if (!active) { continue; }
+                        command.pushConstants(*m_swapchain->compositeLayout, vk::ShaderStageFlagBits::eFragment, 0, sizeof(channel), &channel);
+                        command.draw(3,1,0,0);
+                    }
+                    command.endRendering();
+                    }
+                    m_pickReady = true;
+                }
+                if (m_viewColor.image)
+                {
+                    if (!m_selectionRequested) { command.endRendering(); }
                     auto sampled = barrier;
                     sampled.setImage(m_viewColor.image).setOldLayout(vk::ImageLayout::eColorAttachmentOptimal).setNewLayout(vk::ImageLayout::eShaderReadOnlyOptimal).setSrcAccessMask(vk::AccessFlagBits2::eColorAttachmentWrite).setDstStageMask(vk::PipelineStageFlagBits2::eFragmentShader).setDstAccessMask(vk::AccessFlagBits2::eShaderSampledRead);
                     command.pipelineBarrier2(vk::DependencyInfo{}.setImageMemoryBarriers(sampled));
@@ -1387,9 +1568,12 @@ namespace engine
                 command.end();
             }
 
-            bool m_editorViewport = false;
             vk::Extent2D m_viewExtent{};
-            VulkanImage m_viewColor, m_viewDepth;
+            VulkanImage m_viewColor, m_viewDepth, m_pickColor, m_pickDepth;
+            VulkanBuffer m_pickReadback;
+            bool m_pickReady = false;
+            bool m_selectionRequested = false;
+            std::vector<SelectionDraw> m_selection;
             VkDescriptorSet m_viewDescriptor = VK_NULL_HANDLE;
             Window &m_window;
             Validation m_ownedValidation;
@@ -1411,7 +1595,10 @@ namespace engine
             glm::mat4 m_light{1.0F};
             std::vector<Packet> m_packets;
             Environment m_environment;
-            vk::UniqueDescriptorSetLayout m_descriptorLayout;
+            vk::UniqueDescriptorSetLayout m_descriptorLayout, m_maskLayout;
+            vk::UniqueDescriptorPool m_maskPool;
+            vk::DescriptorSet m_maskSet;
+            VulkanImage m_maskColor;
             vk::UniqueSampler m_sampler, m_shadowSampler;
             std::vector<VulkanImage> m_textures;
             std::unique_ptr<VulkanResources> m_resources;

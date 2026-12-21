@@ -490,7 +490,7 @@ namespace {
 class GlBackend final : public Renderer {
 public:
     std::expected<void, AssetError> init() override { return m_gl.init(); }
-    ~GlBackend() override { releaseViewport(); }
+    ~GlBackend() override { releaseViewport(); if (m_compositeVao) { glDeleteVertexArrays(1, &m_compositeVao); } }
     void resize(int width, int height) override {
         m_windowWidth = width; m_windowHeight = height;
         if (!m_editor) { m_gl.resize(width, height); }
@@ -517,6 +517,97 @@ public:
             releaseViewport(); throw std::runtime_error("Editor viewport framebuffer is incomplete");
         }
     }
+    uint32_t readPickingId(int x, int y) override {
+        if (!m_pickValid || x < 0 || y < 0 || x >= m_targetWidth || y >= m_targetHeight) { return 0; }
+        GLint previous; glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previous);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, m_pickFbo);
+        uint32_t id = 0;
+        glReadPixels(x, m_targetHeight - 1 - y, 1, 1, GL_RED_INTEGER, GL_UNSIGNED_INT, &id);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(previous));
+        return id;
+    }
+    void drawSelection(const SelectionDraw& packet) override { m_selection.push_back(packet); }
+    void finishSelection() override {
+        if (!m_viewportFbo) { return; }
+        if (!m_editorPick.handle()) {
+            auto pick = GlProgram::createFromFile(CANDY_SHADERS_DIR "/editor.vert", CANDY_SHADERS_DIR "/editor_pick.frag");
+            auto outline = GlProgram::createFromFile(CANDY_SHADERS_DIR "/editor_composite.vert", CANDY_SHADERS_DIR "/editor_outline.frag");
+            if (!pick || !outline) { throw std::runtime_error("Editor selection shader compilation failed"); }
+            m_editorPick = std::move(*pick); m_editorOutline = std::move(*outline);
+        }
+        if (!m_pickFbo) {
+            glCreateFramebuffers(1, &m_pickFbo);
+            glCreateTextures(GL_TEXTURE_2D, 1, &m_pickColor);
+            glTextureStorage2D(m_pickColor, 1, GL_R32UI, m_targetWidth, m_targetHeight);
+            glCreateTextures(GL_TEXTURE_2D, 1, &m_pickMask);
+            glTextureStorage2D(m_pickMask, 1, GL_RGBA32F, m_targetWidth, m_targetHeight);
+            glTextureParameteri(m_pickMask, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            glTextureParameteri(m_pickMask, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+            glNamedFramebufferTexture(m_pickFbo, GL_COLOR_ATTACHMENT1, m_pickMask, 0);
+            const std::array<GLenum, 2> attachments{GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1};
+            glNamedFramebufferDrawBuffers(m_pickFbo, 2, attachments.data());
+            glCreateRenderbuffers(1, &m_pickDepth);
+            glNamedRenderbufferStorage(m_pickDepth, GL_DEPTH_COMPONENT24, m_targetWidth, m_targetHeight);
+            glNamedFramebufferTexture(m_pickFbo, GL_COLOR_ATTACHMENT0, m_pickColor, 0);
+            glNamedFramebufferRenderbuffer(m_pickFbo, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, m_pickDepth);
+            if (glCheckNamedFramebufferStatus(m_pickFbo, GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) { throw std::runtime_error("Picking framebuffer incomplete"); }
+        }
+        // Main-pass state is restored before any caller draws overlays.
+        const GLboolean blendEnabled = glIsEnabled(GL_BLEND);
+        const GLboolean depthEnabled = glIsEnabled(GL_DEPTH_TEST);
+        GLboolean depthWrite; glGetBooleanv(GL_DEPTH_WRITEMASK, &depthWrite);
+        const GLboolean cullEnabled = glIsEnabled(GL_CULL_FACE);
+        GLint depthFunction, program, vao, blendSrcRgb, blendDstRgb, blendSrcAlpha, blendDstAlpha, blendEquationRgb, blendEquationAlpha;
+        glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &vao);
+        glGetIntegerv(GL_BLEND_SRC_RGB, &blendSrcRgb); glGetIntegerv(GL_BLEND_DST_RGB, &blendDstRgb);
+        glGetIntegerv(GL_BLEND_SRC_ALPHA, &blendSrcAlpha); glGetIntegerv(GL_BLEND_DST_ALPHA, &blendDstAlpha);
+        glGetIntegerv(GL_BLEND_EQUATION_RGB, &blendEquationRgb); glGetIntegerv(GL_BLEND_EQUATION_ALPHA, &blendEquationAlpha);
+        glGetIntegerv(GL_DEPTH_FUNC, &depthFunction);
+        glGetIntegerv(GL_CURRENT_PROGRAM, &program);
+        glBindFramebuffer(GL_FRAMEBUFFER, m_pickFbo);
+        glViewport(0, 0, m_targetWidth, m_targetHeight);
+        glDisable(GL_BLEND); glEnable(GL_DEPTH_TEST); glDepthMask(GL_TRUE); glDepthFunc(GL_LESS);
+        const std::array<GLuint, 4> zero{}; const GLfloat one = 1;
+        glClearBufferuiv(GL_COLOR, 0, zero.data()); glClearBufferfv(GL_DEPTH, 0, &one);
+        const std::array<GLfloat, 4> emptyMask{}; glClearBufferfv(GL_COLOR, 1, emptyMask.data());
+        m_editorPick.use(); m_editorPick.setMat4("vp", m_environment.projection * m_environment.view);
+        bool composite = false;
+        for (const auto& packet : m_selection) {
+            m_editorPick.setMat4("model", packet.model);
+            m_editorPick.setVec3("flags", {packet.selected ? 1.0F : 0.0F, packet.hovered ? 1.0F : 0.0F, 0});
+            composite |= packet.selected || packet.hovered;
+            glUniform1ui(m_editorPick.uniformLocation("objectId"), packet.objectId);
+            m_gl.drawEditorMesh(packet.mesh.value);
+        }
+        m_pickValid = true;
+        glBindFramebuffer(GL_FRAMEBUFFER, m_viewportFbo);
+        if (composite) {
+            if (!m_compositeVao) { glCreateVertexArrays(1, &m_compositeVao); }
+            glEnable(GL_DEPTH_TEST); glDepthFunc(GL_LEQUAL); glDepthMask(GL_FALSE); glDisable(GL_CULL_FACE);
+            glEnable(GL_BLEND); glBlendEquation(GL_FUNC_ADD);
+            glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+            m_editorOutline.use(); m_editorOutline.setInt("maskTexture", 0);
+            glBindTextureUnit(0, m_pickMask);
+            glBindVertexArray(m_compositeVao);
+            // Composite hover first, then selection, using independent mask channels.
+            for (const int channel : {1, 0}) {
+                const bool active = std::any_of(m_selection.begin(), m_selection.end(), [channel](const SelectionDraw& item) {
+                    return channel == 0 ? item.selected : item.hovered && !item.selected;
+                });
+                if (!active) { continue; }
+                m_editorOutline.setInt("selectionChannel", channel);
+                glDrawArrays(GL_TRIANGLES, 0, 3);
+            }
+        }
+        glDepthMask(depthWrite); glDepthFunc(static_cast<GLenum>(depthFunction));
+        if (blendEnabled) { glEnable(GL_BLEND); } else { glDisable(GL_BLEND); }
+        if (depthEnabled) { glEnable(GL_DEPTH_TEST); } else { glDisable(GL_DEPTH_TEST); }
+        if (cullEnabled) { glEnable(GL_CULL_FACE); } else { glDisable(GL_CULL_FACE); }
+        glBlendEquationSeparate(static_cast<GLenum>(blendEquationRgb), static_cast<GLenum>(blendEquationAlpha));
+        glBlendFuncSeparate(static_cast<GLenum>(blendSrcRgb), static_cast<GLenum>(blendDstRgb), static_cast<GLenum>(blendSrcAlpha), static_cast<GLenum>(blendDstAlpha));
+        glBindVertexArray(static_cast<GLuint>(vao));
+        glUseProgram(static_cast<GLuint>(program));
+    }
     uintptr_t viewportTexture() const override { return m_viewportColor; }
     bool viewportFlipped() const override { return true; }
     MeshHandle uploadMesh(const Mesh& mesh) override { return {m_gl.uploadMesh(mesh)}; }
@@ -530,7 +621,7 @@ public:
     {
         return {m_gl.createTexture(image, srgb)};
     }
-    void beginFrame(const Environment& environment) override { m_environment = environment; }
+    void beginFrame(const Environment& environment) override { m_environment = environment; m_selection.clear(); m_pickValid = false; }
     void beginShadowPass(const glm::mat4& lightViewProjection) override
     {
         m_gl.beginShadowPass(lightViewProjection);
@@ -608,6 +699,12 @@ public:
 
 private:
     void releaseViewport() {
+        m_pickValid = false;
+        if (m_pickFbo) { glDeleteFramebuffers(1, &m_pickFbo); }
+        if (m_pickColor) { glDeleteTextures(1, &m_pickColor); }
+        if (m_pickDepth) { glDeleteRenderbuffers(1, &m_pickDepth); }
+        if (m_pickMask) { glDeleteTextures(1, &m_pickMask); }
+        m_pickFbo = m_pickColor = m_pickDepth = m_pickMask = 0;
         if (m_viewportFbo) { glDeleteFramebuffers(1, &m_viewportFbo); }
         if (m_viewportDepth) { glDeleteRenderbuffers(1, &m_viewportDepth); }
         if (m_viewportColor) { glDeleteTextures(1, &m_viewportColor); }
@@ -617,6 +714,10 @@ private:
     int m_windowWidth = 0, m_windowHeight = 0;
     int m_targetWidth = 0, m_targetHeight = 0;
     unsigned m_viewportFbo = 0, m_viewportColor = 0, m_viewportDepth = 0;
+    unsigned m_pickFbo = 0, m_pickColor = 0, m_pickDepth = 0, m_pickMask = 0, m_compositeVao = 0;
+    bool m_pickValid = false;
+    GlProgram m_editorPick, m_editorOutline;
+    std::vector<SelectionDraw> m_selection;
     GlRenderer m_gl;
     Environment m_environment;
 };
