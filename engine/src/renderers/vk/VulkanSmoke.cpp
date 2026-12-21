@@ -166,7 +166,9 @@ namespace engine
                 colliderPipeline.reset();
                 wirePipeline.reset();
                 pipeline.reset();
-                outlinePipeline.reset(); pickPipeline.reset(); compositeLayout.reset();
+                outlinePipeline.reset();
+                pickPipeline.reset();
+                compositeLayout.reset();
                 layout.reset();
                 presented.clear();
                 rendered.clear();
@@ -212,7 +214,9 @@ namespace engine
                     }
                     m_viewColor.reset();
                     m_viewDepth.reset();
-                    m_maskPool.reset(); m_maskColor.reset(); m_pickColor.reset();
+                    m_maskPool.reset();
+                    m_maskColor.reset();
+                    m_pickColor.reset();
                     m_pickDepth.reset();
                     m_pickReadback.reset();
                     m_sampler.reset();
@@ -228,7 +232,8 @@ namespace engine
                         frame.storage.reset();
                         frame.shadow.reset();
                     }
-                    m_maskLayout.reset(); m_descriptorLayout.reset();
+                    m_maskLayout.reset();
+                    m_descriptorLayout.reset();
                     m_resources.reset();
                     for (auto &frame : m_frames)
                     {
@@ -289,7 +294,11 @@ namespace engine
                                                  vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eSampled, vk::ImageAspectFlagBits::eColor);
                 m_viewDepth = m_resources->image(m_vkDevice, m_viewExtent, vk::Format::eD32Sfloat,
                                                  vk::ImageUsageFlagBits::eDepthStencilAttachment, vk::ImageAspectFlagBits::eDepth);
-                m_maskPool.reset(); m_maskColor.reset(); m_pickColor.reset(); m_pickDepth.reset(); m_pickReadback.reset();
+                m_maskPool.reset();
+                m_maskColor.reset();
+                m_pickColor.reset();
+                m_pickDepth.reset();
+                m_pickReadback.reset();
                 m_pickReady = false;
                 m_viewDescriptor = ImGui_ImplVulkan_AddTexture(static_cast<VkSampler>(*m_sampler), static_cast<VkImageView>(*m_viewColor.view), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
             }
@@ -398,10 +407,15 @@ namespace engine
                 m_inShadow = false;
             }
             void drawSelection(const SelectionDraw &value) override { m_selection.push_back(value); }
-            void finishSelection() override {
-                if (!m_viewColor.image) { return; }
+            void finishSelection() override
+            {
+                if (!m_viewColor.image)
+                {
+                    return;
+                }
                 m_selectionRequested = true;
-                if (!m_pickColor.image) {
+                if (!m_pickColor.image)
+                {
                     m_pickColor = m_resources->image(m_vkDevice, m_viewExtent, vk::Format::eR32Uint, vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eTransferSrc, vk::ImageAspectFlagBits::eColor);
                     m_maskColor = m_resources->image(m_vkDevice, m_viewExtent, vk::Format::eR32G32B32A32Sfloat, vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eSampled, vk::ImageAspectFlagBits::eColor);
                     const auto poolSize = vk::DescriptorPoolSize{vk::DescriptorType::eCombinedImageSampler, 1};
@@ -1328,14 +1342,17 @@ namespace engine
                 blend.setAttachments(attachment);
                 depthState.setDepthTestEnable(true).setDepthWriteEnable(true);
                 const std::array pickFormat{vk::Format::eR32Uint, vk::Format::eR32G32B32A32Sfloat};
-                const std::array pickBlend{attachment, attachment}; blend.setAttachments(pickBlend);
+                const std::array pickBlend{attachment, attachment};
+                blend.setAttachments(pickBlend);
                 rendering.setColorAttachmentFormats(pickFormat).setDepthAttachmentFormat(vk::Format::eD32Sfloat).setStencilAttachmentFormat(vk::Format::eUndefined);
                 next->pickPipeline = m_vkDevice.createGraphicsPipelineUnique(nullptr, pipeline).value;
                 rendering.setColorAttachmentFormats(format).setDepthAttachmentFormat(vk::Format::eD32Sfloat).setStencilAttachmentFormat(vk::Format::eUndefined);
                 const auto outlineRange = vk::PushConstantRange{vk::ShaderStageFlagBits::eFragment, 0, sizeof(int32_t)};
                 next->compositeLayout = m_vkDevice.createPipelineLayoutUnique(vk::PipelineLayoutCreateInfo{}.setSetLayouts(*m_maskLayout).setPushConstantRanges(outlineRange));
                 const auto compositeVertex = shader("editor_composite.vert.spv");
-                editorStages[0].setModule(*compositeVertex); editorStages[1].setModule(*outlineFragment); pipeline.setStages(editorStages).setLayout(*next->compositeLayout);
+                editorStages[0].setModule(*compositeVertex);
+                editorStages[1].setModule(*outlineFragment);
+                pipeline.setStages(editorStages).setLayout(*next->compositeLayout);
                 vertexInput.setVertexBindingDescriptionCount(0).setVertexAttributeDescriptionCount(0);
                 raster.setCullMode(vk::CullModeFlagBits::eNone);
                 depthState.setDepthTestEnable(true).setDepthWriteEnable(false).setDepthCompareOp(vk::CompareOp::eLessOrEqual);
@@ -1474,13 +1491,17 @@ namespace engine
                     pickColor.setImageView(*m_pickColor.view).setClearValue(vk::ClearValue{vk::ClearColorValue{std::array<uint32_t, 4>{0, 0, 0, 0}}});
                     auto pickDepth = depth;
                     pickDepth.setImageView(*m_pickDepth.view).setImageLayout(vk::ImageLayout::eDepthAttachmentOptimal);
-                    auto maskColor = color; maskColor.setImageView(*m_maskColor.view).setClearValue(vk::ClearValue{vk::ClearColorValue{std::array<float,4>{0,0,0,0}}});
+                    auto maskColor = color;
+                    maskColor.setImageView(*m_maskColor.view).setClearValue(vk::ClearValue{vk::ClearColorValue{std::array<float, 4>{0, 0, 0, 0}}});
                     const std::array pickAttachments{pickColor, maskColor};
                     command.beginRendering(vk::RenderingInfo{}.setRenderArea(vk::Rect2D{{0, 0}, sceneExtent}).setLayerCount(1).setColorAttachments(pickAttachments).setPDepthAttachment(&pickDepth));
                     command.bindPipeline(vk::PipelineBindPoint::eGraphics, *m_swapchain->pickPipeline);
                     for (const auto &item : m_selection)
                     {
-                        if (!item.mesh || item.mesh.value > m_meshes.size() || !m_meshes[item.mesh.value - 1].indexCount) { continue; }
+                        if (!item.mesh || item.mesh.value > m_meshes.size() || !m_meshes[item.mesh.value - 1].indexCount)
+                        {
+                            continue;
+                        }
                         Packet packet;
                         packet.mesh = item.mesh;
                         packet.constants.model = item.model;
@@ -1490,7 +1511,7 @@ namespace engine
                         packet.descriptor = m_packets.empty() ? vk::DescriptorSet{} : m_packets.front().descriptor;
                         if (packet.descriptor)
                         {
-                            const auto& mesh = m_meshes[item.mesh.value - 1];
+                            const auto &mesh = m_meshes[item.mesh.value - 1];
                             const vk::DeviceSize offset = 0;
                             command.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, *m_swapchain->layout, 0, packet.descriptor, {});
                             command.bindVertexBuffers(0, mesh.vertices.buffer, offset);
@@ -1504,35 +1525,45 @@ namespace engine
                     command.pipelineBarrier2(vk::DependencyInfo{}.setImageMemoryBarriers(pickBarrier));
                     maskBarrier.setOldLayout(vk::ImageLayout::eColorAttachmentOptimal).setNewLayout(vk::ImageLayout::eShaderReadOnlyOptimal).setSrcStageMask(vk::PipelineStageFlagBits2::eColorAttachmentOutput).setSrcAccessMask(vk::AccessFlagBits2::eColorAttachmentWrite).setDstStageMask(vk::PipelineStageFlagBits2::eFragmentShader).setDstAccessMask(vk::AccessFlagBits2::eShaderSampledRead);
                     command.pipelineBarrier2(vk::DependencyInfo{}.setImageMemoryBarriers(maskBarrier));
-                    const bool highlighted = std::any_of(m_selection.begin(), m_selection.end(), [](const SelectionDraw& item) { return item.selected || item.hovered; });
-                    if (highlighted) {
-                    auto compositeBarrier = barrier;
-                    compositeBarrier.setImage(m_viewColor.image).setOldLayout(vk::ImageLayout::eColorAttachmentOptimal).setSrcStageMask(vk::PipelineStageFlagBits2::eColorAttachmentOutput).setSrcAccessMask(vk::AccessFlagBits2::eColorAttachmentWrite).setDstAccessMask(vk::AccessFlagBits2::eColorAttachmentRead | vk::AccessFlagBits2::eColorAttachmentWrite);
-                    command.pipelineBarrier2(vk::DependencyInfo{}.setImageMemoryBarriers(compositeBarrier));
-                    auto compositeDepthBarrier = depthBarrier;
-                    compositeDepthBarrier.setOldLayout(vk::ImageLayout::eDepthAttachmentOptimal);
-                    command.pipelineBarrier2(vk::DependencyInfo{}.setImageMemoryBarriers(compositeDepthBarrier));
-                    auto compositeDepth = depth; compositeDepth.setLoadOp(vk::AttachmentLoadOp::eLoad);
-                    auto compositeColor = color; compositeColor.setLoadOp(vk::AttachmentLoadOp::eLoad);
-                    command.beginRendering(vk::RenderingInfo{}.setRenderArea(vk::Rect2D{{0,0}, sceneExtent}).setLayerCount(1).setColorAttachments(compositeColor).setPDepthAttachment(&compositeDepth));
-                    command.bindPipeline(vk::PipelineBindPoint::eGraphics, *m_swapchain->outlinePipeline);
-                    command.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, *m_swapchain->compositeLayout, 0, m_maskSet, {});
-                    // Composite hover and selection separately; selection has final priority.
-                    for (const int32_t channel : {1, 0}) {
-                        const bool active = std::any_of(m_selection.begin(), m_selection.end(), [channel](const SelectionDraw& item) {
-                            return channel == 0 ? item.selected : item.hovered && !item.selected;
-                        });
-                        if (!active) { continue; }
-                        command.pushConstants(*m_swapchain->compositeLayout, vk::ShaderStageFlagBits::eFragment, 0, sizeof(channel), &channel);
-                        command.draw(3,1,0,0);
-                    }
-                    command.endRendering();
+                    const bool highlighted = std::any_of(m_selection.begin(), m_selection.end(), [](const SelectionDraw &item)
+                                                         { return item.selected || item.hovered; });
+                    if (highlighted)
+                    {
+                        auto compositeBarrier = barrier;
+                        compositeBarrier.setImage(m_viewColor.image).setOldLayout(vk::ImageLayout::eColorAttachmentOptimal).setSrcStageMask(vk::PipelineStageFlagBits2::eColorAttachmentOutput).setSrcAccessMask(vk::AccessFlagBits2::eColorAttachmentWrite).setDstAccessMask(vk::AccessFlagBits2::eColorAttachmentRead | vk::AccessFlagBits2::eColorAttachmentWrite);
+                        command.pipelineBarrier2(vk::DependencyInfo{}.setImageMemoryBarriers(compositeBarrier));
+                        auto compositeDepthBarrier = depthBarrier;
+                        compositeDepthBarrier.setOldLayout(vk::ImageLayout::eDepthAttachmentOptimal);
+                        command.pipelineBarrier2(vk::DependencyInfo{}.setImageMemoryBarriers(compositeDepthBarrier));
+                        auto compositeDepth = depth;
+                        compositeDepth.setLoadOp(vk::AttachmentLoadOp::eLoad);
+                        auto compositeColor = color;
+                        compositeColor.setLoadOp(vk::AttachmentLoadOp::eLoad);
+                        command.beginRendering(vk::RenderingInfo{}.setRenderArea(vk::Rect2D{{0, 0}, sceneExtent}).setLayerCount(1).setColorAttachments(compositeColor).setPDepthAttachment(&compositeDepth));
+                        command.bindPipeline(vk::PipelineBindPoint::eGraphics, *m_swapchain->outlinePipeline);
+                        command.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, *m_swapchain->compositeLayout, 0, m_maskSet, {});
+                        // Composite hover and selection separately; selection has final priority.
+                        for (const int32_t channel : {1, 0})
+                        {
+                            const bool active = std::any_of(m_selection.begin(), m_selection.end(), [channel](const SelectionDraw &item)
+                                                            { return channel == 0 ? item.selected : item.hovered && !item.selected; });
+                            if (!active)
+                            {
+                                continue;
+                            }
+                            command.pushConstants(*m_swapchain->compositeLayout, vk::ShaderStageFlagBits::eFragment, 0, sizeof(channel), &channel);
+                            command.draw(3, 1, 0, 0);
+                        }
+                        command.endRendering();
                     }
                     m_pickReady = true;
                 }
                 if (m_viewColor.image)
                 {
-                    if (!m_selectionRequested) { command.endRendering(); }
+                    if (!m_selectionRequested)
+                    {
+                        command.endRendering();
+                    }
                     auto sampled = barrier;
                     sampled.setImage(m_viewColor.image).setOldLayout(vk::ImageLayout::eColorAttachmentOptimal).setNewLayout(vk::ImageLayout::eShaderReadOnlyOptimal).setSrcAccessMask(vk::AccessFlagBits2::eColorAttachmentWrite).setDstStageMask(vk::PipelineStageFlagBits2::eFragmentShader).setDstAccessMask(vk::AccessFlagBits2::eShaderSampledRead);
                     command.pipelineBarrier2(vk::DependencyInfo{}.setImageMemoryBarriers(sampled));
