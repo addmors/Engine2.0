@@ -85,9 +85,9 @@ private:
         GlProgram debugWire;  // terrain.vert + debug.frag: terrain collider wireframe
     };
 
-    static constexpr int shadowMapSize = 4096;
-    static constexpr int maxBones = 128;
-    static constexpr int maxInstances = 256;
+    static constexpr int m_shadowMapSize = 4096;
+    static constexpr int m_maxBones = 128;
+    static constexpr int m_maxInstances = 256;
 
     [[nodiscard]] std::expected<void, AssetError> initFramebuffersAndPrograms();
     void uploadModelMatrix(const glm::mat4& model);

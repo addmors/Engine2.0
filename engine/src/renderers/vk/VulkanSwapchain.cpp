@@ -28,11 +28,11 @@ VulkanSwapchain::VulkanSwapchain(const vkb::Device &device, vk::Device vkDevice,
             .set_desired_min_image_count(3);
         if (previous)
         {
-            builder.set_old_swapchain(previous->bootstrap);
+            builder.set_old_swapchain(previous->m_bootstrap);
         }
-        bootstrap = checked(builder.build(), "Vulkan swapchain");
-        const auto rawImages = checked(bootstrap.get_images(), "Vulkan swapchain images");
-        const vk::Format format{bootstrap.image_format};
+        m_bootstrap = checked(builder.build(), "Vulkan swapchain");
+        const auto rawImages = checked(m_bootstrap.get_images(), "Vulkan swapchain images");
+        const vk::Format format{m_bootstrap.image_format};
         if (format != vk::Format::eB8G8R8A8Unorm && format != vk::Format::eR8G8B8A8Unorm)
         {
             throw std::runtime_error("Reference GL color parity requires an UNORM swapchain");
@@ -44,15 +44,15 @@ VulkanSwapchain::VulkanSwapchain(const vkb::Device &device, vk::Device vkDevice,
         }
         for (const auto image : rawImages)
         {
-            images.emplace_back(image);
-            views.push_back(vkDevice.createImageViewUnique(
+            m_images.emplace_back(image);
+            m_views.push_back(vkDevice.createImageViewUnique(
                 vk::ImageViewCreateInfo{}
                     .setImage(image)
                     .setViewType(vk::ImageViewType::e2D)
                     .setFormat(format)
                     .setSubresourceRange(vk::ImageSubresourceRange{vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1})));
-            rendered.push_back(vkDevice.createSemaphoreUnique({}));
-            presented.push_back(vkDevice.createFenceUnique({}));
+            m_rendered.push_back(vkDevice.createSemaphoreUnique({}));
+            m_presented.push_back(vkDevice.createFenceUnique({}));
         }
         const auto depthProperties =
             vk::PhysicalDevice{device.physical_device.physical_device}.getFormatProperties(vk::Format::eD32Sfloat);
@@ -60,43 +60,43 @@ VulkanSwapchain::VulkanSwapchain(const vkb::Device &device, vk::Device vkDevice,
         {
             throw std::runtime_error("D32 depth attachment unsupported");
         }
-        for (auto &attachment : depth)
+        for (auto &attachment : m_depth)
         {
             attachment =
-                resources.image(vkDevice, vk::Extent2D{bootstrap.extent}, vk::Format::eD32Sfloat,
+                resources.image(vkDevice, vk::Extent2D{m_bootstrap.extent}, vk::Format::eD32Sfloat,
                                 vk::ImageUsageFlagBits::eDepthStencilAttachment, vk::ImageAspectFlagBits::eDepth);
         }
-        pendingPresent.resize(rawImages.size(), false);
+        m_pendingPresent.resize(rawImages.size(), false);
     }
     catch (...)
     {
-        presented.clear();
-        rendered.clear();
-        views.clear();
-        if (bootstrap.swapchain != VK_NULL_HANDLE)
-            vkb::destroy_swapchain(bootstrap);
+        m_presented.clear();
+        m_rendered.clear();
+        m_views.clear();
+        if (m_bootstrap.swapchain != VK_NULL_HANDLE)
+            vkb::destroy_swapchain(m_bootstrap);
         throw;
     }
 }
 VulkanSwapchain::~VulkanSwapchain()
 {
-    presented.clear();
-    rendered.clear();
-    views.clear();
-    if (bootstrap.swapchain != VK_NULL_HANDLE)
-        vkb::destroy_swapchain(bootstrap);
+    m_presented.clear();
+    m_rendered.clear();
+    m_views.clear();
+    if (m_bootstrap.swapchain != VK_NULL_HANDLE)
+        vkb::destroy_swapchain(m_bootstrap);
 }
 vk::ResultValue<uint32_t> VulkanSwapchain::acquire(uint64_t timeout, vk::Semaphore acquired)
 {
-    auto result = m_device.acquireNextImageKHR(bootstrap.swapchain, timeout, acquired, nullptr);
+    auto result = m_device.acquireNextImageKHR(m_bootstrap.swapchain, timeout, acquired, nullptr);
     if ((result.result == vk::Result::eSuccess || result.result == vk::Result::eSuboptimalKHR) &&
-        pendingPresent.at(result.value))
+        m_pendingPresent.at(result.value))
     {
-        const auto fence = *presented.at(result.value);
+        const auto fence = *m_presented.at(result.value);
         if (m_device.waitForFences(fence, true, timeout) != vk::Result::eSuccess)
             throw std::runtime_error("Vulkan presentation fence wait failed");
         m_device.resetFences(fence);
-        pendingPresent[result.value] = false;
+        m_pendingPresent[result.value] = false;
     }
     return result;
 }
@@ -104,16 +104,16 @@ bool VulkanSwapchain::present(vk::Queue graphics, vk::Queue queue, uint32_t imag
 {
     // Signal once, after all screenshot submissions for this acquired image.
     const auto signal = vk::SemaphoreSubmitInfo{}
-                            .setSemaphore(*rendered.at(image))
+                            .setSemaphore(*m_rendered.at(image))
                             .setStageMask(vk::PipelineStageFlagBits2::eAllCommands);
     graphics.submit2(vk::SubmitInfo2{}.setSignalSemaphoreInfos(signal));
-    const vk::SwapchainKHR swapchain{bootstrap.swapchain};
-    const auto fences = vk::SwapchainPresentFenceInfoEXT{}.setFences(*presented.at(image));
-    const vk::Semaphore semaphore = *rendered.at(image);
+    const vk::SwapchainKHR swapchain{m_bootstrap.swapchain};
+    const auto fences = vk::SwapchainPresentFenceInfoEXT{}.setFences(*m_presented.at(image));
+    const vk::Semaphore semaphore = *m_rendered.at(image);
     const auto info =
         vk::PresentInfoKHR{}.setPNext(&fences).setWaitSemaphores(semaphore).setSwapchains(swapchain).setImageIndices(
             image);
-    pendingPresent.at(image) = true;
+    m_pendingPresent.at(image) = true;
     try
     {
         return queue.presentKHR(info) == vk::Result::eSuboptimalKHR;
@@ -124,19 +124,19 @@ bool VulkanSwapchain::present(vk::Queue graphics, vk::Queue queue, uint32_t imag
     }
     catch (const vk::OutOfHostMemoryError &)
     {
-        pendingPresent[image] = false;
+        m_pendingPresent[image] = false;
         throw;
     }
     catch (const vk::OutOfDeviceMemoryError &)
     {
-        pendingPresent[image] = false;
+        m_pendingPresent[image] = false;
         throw;
     }
 }
 void VulkanSwapchain::waitPresentations(uint64_t timeout) const
 {
-    for (size_t i = 0; i < presented.size(); ++i)
-        if (pendingPresent[i] && m_device.waitForFences(*presented[i], true, timeout) != vk::Result::eSuccess)
+    for (size_t i = 0; i < m_presented.size(); ++i)
+        if (m_pendingPresent[i] && m_device.waitForFences(*m_presented[i], true, timeout) != vk::Result::eSuccess)
             throw std::runtime_error("Vulkan presentation fence wait failed");
 }
 } // namespace engine::vulkan

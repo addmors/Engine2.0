@@ -22,30 +22,30 @@ namespace editor::detail
         void stop();
         void cancelCameraDrag()
         {
-            dragging = false;
+            m_dragging = false;
         }
         bool manipulating() const
         {
-            return tools.active;
+            return m_tools.active;
         }
         int width() const
         {
-            return viewportWidth;
+            return m_viewportWidth;
         }
         int height() const
         {
-            return viewportHeight;
+            return m_viewportHeight;
         }
 
     private:
-        engine::Window &window;
-        engine::Renderer &renderer;
+        engine::Window &m_window;
+        engine::Renderer &m_renderer;
         Callbacks m_callbacks;
-        engine::Camera camera;
-        ViewportTools tools;
-        engine::EntityId hoveredObject;
-        std::vector<engine::EntityId> pickingIds;
-        int viewportWidth = 0, viewportHeight = 0;
-        bool dragging = false;
+        engine::Camera m_camera;
+        ViewportTools m_tools;
+        engine::EntityId m_hoveredObject;
+        std::vector<engine::EntityId> m_pickingIds;
+        int m_viewportWidth = 0, m_viewportHeight = 0;
+        bool m_dragging = false;
     };
 }

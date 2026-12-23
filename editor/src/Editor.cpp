@@ -35,9 +35,9 @@ namespace editor
                        [this](const std::string &shape) { m_document.create(m_selection, shape); }}),
           m_inspector(editCallbacks())
     {
-        m_document.onMessage = [this](const auto &text) { message(text); };
-        m_document.onChanged = [this] { m_selection.prune(m_document.data()); };
-        m_document.onReset = [this] {
+        m_document.m_onMessage = [this](const auto &text) { message(text); };
+        m_document.m_onChanged = [this] { m_selection.prune(m_document.data()); };
+        m_document.m_onReset = [this] {
             m_selection.clear();
             m_viewport.stop();
         };

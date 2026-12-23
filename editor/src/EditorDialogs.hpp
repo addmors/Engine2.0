@@ -27,16 +27,16 @@ namespace editor::detail
         void draw(const Context &context);
         bool guarding(Command command) const
         {
-            return guarded == command;
+            return m_guarded == command;
         }
         void cancel()
         {
-            pending = guarded = pathCommand = Command::None;
+            m_pending = m_guarded = m_pathCommand = Command::None;
         }
 
     private:
         Callbacks m_callbacks;
-        Command pending = Command::None, guarded = Command::None, pathCommand = Command::None;
-        std::array<char, 2048> path{};
+        Command m_pending = Command::None, m_guarded = Command::None, m_pathCommand = Command::None;
+        std::array<char, 2048> m_path{};
     };
 }

@@ -6,96 +6,96 @@
 namespace editor::detail
 {
     EditorViewport::EditorViewport(engine::Window &sourceWindow, engine::Renderer &sourceRenderer, Callbacks callbacks)
-        : window(sourceWindow), renderer(sourceRenderer), m_callbacks(std::move(callbacks))
+        : m_window(sourceWindow), m_renderer(sourceRenderer), m_callbacks(std::move(callbacks))
     {
-        camera.target = {0, 2, 0};
-        camera.distance = 20;
+        m_camera.m_target = {0, 2, 0};
+        m_camera.m_distance = 20;
     }
 
     void EditorViewport::beginFrame()
     {
-        tools.beginFrame();
+        m_tools.beginFrame();
     }
 
     void EditorViewport::stop()
     {
-        dragging = false;
-        tools.stop();
-        pickingIds.clear();
-        hoveredObject = {};
+        m_dragging = false;
+        m_tools.stop();
+        m_pickingIds.clear();
+        m_hoveredObject = {};
     }
 
     void EditorViewport::render(const engine::SceneInstance &scene, const Selection &selection)
     {
-        camera.update(ImGui::GetIO().DeltaTime);
+        m_camera.update(ImGui::GetIO().DeltaTime);
         engine::Environment environment;
-        environment.view = camera.viewMatrix();
-        environment.projection = camera.projectionMatrix(
-            viewportHeight > 0 ? static_cast<float>(viewportWidth) / static_cast<float>(viewportHeight) : 1.0F);
-        environment.cameraPosition = camera.position();
-        renderer.beginFrame(environment);
-        if (viewportWidth > 0 && viewportHeight > 0)
+        environment.view = m_camera.viewMatrix();
+        environment.projection = m_camera.projectionMatrix(
+            m_viewportHeight > 0 ? static_cast<float>(m_viewportWidth) / static_cast<float>(m_viewportHeight) : 1.0F);
+        environment.cameraPosition = m_camera.position();
+        m_renderer.beginFrame(environment);
+        if (m_viewportWidth > 0 && m_viewportHeight > 0)
         {
             const auto light = glm::ortho(-40.0F, 40.0F, -40.0F, 40.0F, 1.0F, 300.0F) *
-                               glm::lookAt(camera.target - glm::normalize(environment.sunDirection) * 100.0F,
-                                           camera.target, glm::vec3{0, 1, 0});
-            renderer.beginShadowPass(light);
-            engine::drawSceneResources(renderer, scene.runtime->registry());
-            renderer.endShadowPass();
-            renderer.beginMainPass();
-            renderer.drawSky();
-            engine::drawSceneResources(renderer, scene.runtime->registry());
-            renderer.endMainPass();
-            pickingIds = engine::drawSceneSelection(renderer, scene.runtime->registry(),
-                                                    std::span<const engine::EntityId>{selection.ids}, hoveredObject);
+                               glm::lookAt(m_camera.m_target - glm::normalize(environment.sunDirection) * 100.0F,
+                                           m_camera.m_target, glm::vec3{0, 1, 0});
+            m_renderer.beginShadowPass(light);
+            engine::drawSceneResources(m_renderer, scene.runtime->registry());
+            m_renderer.endShadowPass();
+            m_renderer.beginMainPass();
+            m_renderer.drawSky();
+            engine::drawSceneResources(m_renderer, scene.runtime->registry());
+            m_renderer.endMainPass();
+            m_pickingIds = engine::drawSceneSelection(m_renderer, scene.runtime->registry(),
+                                                    std::span<const engine::EntityId>{selection.ids}, m_hoveredObject);
         }
-        renderer.beginOverlayPass();
-        renderer.endOverlayPass();
+        m_renderer.beginOverlayPass();
+        m_renderer.endOverlayPass();
     }
 
     void EditorViewport::draw(bool &visible, const engine::SceneDocument &document, const Selection &selection)
     {
         auto selected = selection.active;
-        hoveredObject = {};
-        viewportWidth = viewportHeight = 0;
+        m_hoveredObject = {};
+        m_viewportWidth = m_viewportHeight = 0;
         if (!visible)
         {
-            renderer.setViewportSize(0, 0);
-            dragging = false;
-            tools.stop();
+            m_renderer.setViewportSize(0, 0);
+            m_dragging = false;
+            m_tools.stop();
             m_callbacks.edits.end();
             return;
         }
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2{0, 0});
         if (ImGui::Begin(panels[0], &visible))
         {
-            tools.toolbar();
+            m_tools.toolbar();
             const auto size = ImGui::GetContentRegionAvail();
             const auto scale = ImGui::GetIO().DisplayFramebufferScale;
-            viewportWidth = std::clamp(static_cast<int>(size.x * scale.x), 0, 8192);
-            viewportHeight = std::clamp(static_cast<int>(size.y * scale.y), 0, 8192);
-            renderer.setViewportSize(viewportWidth, viewportHeight);
-            if (viewportWidth > 0 && viewportHeight > 0 && renderer.viewportTexture())
+            m_viewportWidth = std::clamp(static_cast<int>(size.x * scale.x), 0, 8192);
+            m_viewportHeight = std::clamp(static_cast<int>(size.y * scale.y), 0, 8192);
+            m_renderer.setViewportSize(m_viewportWidth, m_viewportHeight);
+            if (m_viewportWidth > 0 && m_viewportHeight > 0 && m_renderer.viewportTexture())
             {
-                const auto uv0 = renderer.viewportFlipped() ? ImVec2{0, 1} : ImVec2{0, 0};
-                const auto uv1 = renderer.viewportFlipped() ? ImVec2{1, 0} : ImVec2{1, 1};
-                ImGui::Image(static_cast<ImTextureID>(renderer.viewportTexture()), size, uv0, uv1);
+                const auto uv0 = m_renderer.viewportFlipped() ? ImVec2{0, 1} : ImVec2{0, 0};
+                const auto uv1 = m_renderer.viewportFlipped() ? ImVec2{1, 0} : ImVec2{1, 1};
+                ImGui::Image(static_cast<ImTextureID>(m_renderer.viewportTexture()), size, uv0, uv1);
                 const bool hovered = ImGui::IsItemHovered();
-                const bool windowFocused = glfwGetWindowAttrib(window.handle(), GLFW_FOCUSED) != 0;
-                if (hovered && windowFocused && !dragging && !tools.active &&
+                const bool windowFocused = glfwGetWindowAttrib(m_window.handle(), GLFW_FOCUSED) != 0;
+                if (hovered && windowFocused && !m_dragging && !m_tools.active &&
                     !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId))
                 {
                     const auto mouse = ImGui::GetIO().MousePos;
                     const auto min = ImGui::GetItemRectMin();
-                    const int x = static_cast<int>((mouse.x - min.x) * static_cast<float>(viewportWidth) / size.x);
-                    const int y = static_cast<int>((mouse.y - min.y) * static_cast<float>(viewportHeight) / size.y);
-                    const auto id = renderer.readPickingId(x, y);
-                    if (id < pickingIds.size())
+                    const int x = static_cast<int>((mouse.x - min.x) * static_cast<float>(m_viewportWidth) / size.x);
+                    const int y = static_cast<int>((mouse.y - min.y) * static_cast<float>(m_viewportHeight) / size.y);
+                    const auto id = m_renderer.readPickingId(x, y);
+                    if (id < m_pickingIds.size())
                     {
-                        const auto candidate = pickingIds[id];
+                        const auto candidate = m_pickingIds[id];
                         if (findEntity(document, candidate))
                         {
-                            hoveredObject = candidate;
+                            m_hoveredObject = candidate;
                         }
                     }
                 }
@@ -107,35 +107,35 @@ namespace editor::detail
                     {
                         matrix = worldMatrix(document, *object);
                     }
-                    const auto manipulated = tools.draw(camera,
-                        {selected, ImGui::GetItemRectMin(), size, windowFocused, hoveredObject}, matrix);
+                    const auto manipulated = m_tools.draw(m_camera,
+                        {selected, ImGui::GetItemRectMin(), size, windowFocused, m_hoveredObject}, matrix);
                     if (manipulated && object)
                     {
                         auto changes = gizmoTransformChanges(document, *object,
-                            selection.ids, tools.mode, *manipulated);
+                            selection.ids, m_tools.mode, *manipulated);
                         for (auto &item : changes)
                         {
                             m_callbacks.edits.setComponent(item.id, std::move(item.components.at("Transform")));
                         }
                     }
-                    if (tools.clicked)
+                    if (m_tools.clicked)
                     {
-                        m_callbacks.select(*tools.clicked, ImGui::GetIO().KeyShift);
+                        m_callbacks.select(*m_tools.clicked, ImGui::GetIO().KeyShift);
                     }
                 }
                 catch (const std::exception &error)
                 {
                     m_callbacks.edits.message(error.what());
                 }
-                if (hoveredObject && !tools.over && !tools.active)
+                if (m_hoveredObject && !m_tools.over && !m_tools.active)
                 {
                     ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
                 }
-                if (tools.started)
+                if (m_tools.started)
                 {
                     m_callbacks.edits.begin();
                 }
-                if (tools.finished)
+                if (m_tools.finished)
                 {
                     m_callbacks.edits.end();
                 }
@@ -155,45 +155,45 @@ namespace editor::detail
                     draw->AddText({hintMin.x + 8, hintMin.y + 5}, IM_COL32(190, 204, 212, 255), hint);
                 }
                 const auto &io = ImGui::GetIO();
-                const bool active = glfwGetWindowAttrib(window.handle(), GLFW_FOCUSED) &&
+                const bool active = glfwGetWindowAttrib(m_window.handle(), GLFW_FOCUSED) &&
                                     !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
                 if (!active ||
                     (!ImGui::IsMouseDown(ImGuiMouseButton_Right) && !ImGui::IsMouseDown(ImGuiMouseButton_Middle)))
                 {
-                    dragging = false;
+                    m_dragging = false;
                 }
-                if (active && hovered && !tools.active &&
+                if (active && hovered && !m_tools.active &&
                     (ImGui::IsMouseClicked(ImGuiMouseButton_Right) || ImGui::IsMouseClicked(ImGuiMouseButton_Middle)))
                 {
-                    dragging = true;
+                    m_dragging = true;
                     ImGui::SetWindowFocus();
                 }
-                if (!hovered || !ImGui::IsWindowFocused() || tools.active)
+                if (!hovered || !ImGui::IsWindowFocused() || m_tools.active)
                 {
-                    dragging = false;
+                    m_dragging = false;
                 }
-                if (dragging)
+                if (m_dragging)
                 {
                     if (ImGui::IsMouseDown(ImGuiMouseButton_Right))
                     {
-                        camera.orbitDrag(io.MouseDelta.x, io.MouseDelta.y);
+                        m_camera.orbitDrag(io.MouseDelta.x, io.MouseDelta.y);
                     }
                     if (ImGui::IsMouseDown(ImGuiMouseButton_Middle))
                     {
-                        camera.panDrag(io.MouseDelta.x, io.MouseDelta.y, camera.distance * 0.0015F);
+                        m_camera.panDrag(io.MouseDelta.x, io.MouseDelta.y, m_camera.m_distance * 0.0015F);
                     }
                 }
-                if (active && hovered && !tools.active)
+                if (active && hovered && !m_tools.active)
                 {
-                    camera.zoomStep(io.MouseWheel);
+                    m_camera.zoomStep(io.MouseWheel);
                 }
             }
         }
         else
         {
-            renderer.setViewportSize(0, 0);
-            dragging = false;
-            tools.stop();
+            m_renderer.setViewportSize(0, 0);
+            m_dragging = false;
+            m_tools.stop();
             m_callbacks.edits.end();
         }
         ImGui::End();

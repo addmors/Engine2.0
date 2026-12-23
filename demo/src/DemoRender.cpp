@@ -20,29 +20,29 @@ namespace game {
 
 void DemoSession::render()
 {
-    const DebugSettings& settings = registry.ctx().get<DebugSettings>();
-    const RenderAssets& assets = registry.ctx().get<RenderAssets>();
+    const DebugSettings& settings = m_registry.ctx().get<DebugSettings>();
+    const RenderAssets& assets = m_registry.ctx().get<RenderAssets>();
     std::vector<engine::ColliderDraw> overlays;
     const auto drawInstanced = [this](engine::MeshHandle mesh,
         std::span<const glm::mat4> instances, const glm::vec3& color) {
-        renderer.draw(engine::InstancedDraw{mesh, {instances.begin(), instances.end()}, color});
+        m_renderer.draw(engine::InstancedDraw{mesh, {instances.begin(), instances.end()}, color});
     };
     const auto drawColliders = [&overlays](engine::MeshHandle mesh,
         std::span<const glm::mat4> instances, const glm::vec3& color, float alpha) {
         overlays.push_back(engine::ColliderDraw{mesh, {instances.begin(), instances.end()}, color, alpha});
     };
-    const auto [framebufferWidth, framebufferHeight] = window.framebufferSize();
-    renderer.resize(framebufferWidth, framebufferHeight);
+    const auto [framebufferWidth, framebufferHeight] = m_window.framebufferSize();
+    m_renderer.resize(framebufferWidth, framebufferHeight);
 
     const engine::Environment environment{
-        .view = camera.viewMatrix(),
-        .projection = camera.projectionMatrix(
-            static_cast<float>(viewportWidth) / static_cast<float>(viewportHeight)),
-        .cameraPosition = camera.position(),
+        .view = m_camera.viewMatrix(),
+        .projection = m_camera.projectionMatrix(
+            static_cast<float>(m_viewportWidth) / static_cast<float>(m_viewportHeight)),
+        .cameraPosition = m_camera.position(),
         .sunDirection = glm::normalize(glm::vec3{0.4F, -1.0F, 0.2F}),
     };
     const glm::mat4 lightView = glm::lookAt(
-        camera.target - environment.sunDirection * 100.0F, camera.target, glm::vec3{0.0F, 1.0F, 0.0F});
+        m_camera.m_target - environment.sunDirection * 100.0F, m_camera.m_target, glm::vec3{0.0F, 1.0F, 0.0F});
     // Snap the projection to shadow texels to keep edges stable as the rig moves.
     glm::mat4 lightViewProjection
         = glm::ortho(-32.0F, 32.0F, -32.0F, 32.0F, 1.0F, 300.0F) * lightView;
@@ -56,7 +56,7 @@ void DemoSession::render()
     // matrix syncPropTransforms() wrote this frame.
     const auto buildInstances = [this](engine::PhysicsBodyDesc::Shape shape) {
         std::vector<glm::mat4> matrices;
-        const auto view = registry.view<const engine::RigidBody, const engine::WorldTransform>();
+        const auto view = m_registry.view<const engine::RigidBody, const engine::WorldTransform>();
         for (const auto [entity, body, world] : view.each()) {
             if (body.shape == shape) {
                 matrices.push_back(world.matrix);
@@ -65,11 +65,11 @@ void DemoSession::render()
         return matrices;
     };
 
-    if (rendererReady) {
-        const auto* animatorComponent = registry.try_get<engine::AnimatorC>(avatar);
-        const auto* skinned = registry.try_get<engine::SkinnedMeshRenderer>(avatar);
-        const auto* avatarWorld = registry.try_get<engine::WorldTransform>(avatar);
-        const auto* terrainRef = registry.try_get<engine::AssetRef<engine::TerrainAsset>>(terrainEntity);
+    if (m_rendererReady) {
+        const auto* animatorComponent = m_registry.try_get<engine::AnimatorC>(m_avatar);
+        const auto* skinned = m_registry.try_get<engine::SkinnedMeshRenderer>(m_avatar);
+        const auto* avatarWorld = m_registry.try_get<engine::WorldTransform>(m_avatar);
+        const auto* terrainRef = m_registry.try_get<engine::AssetRef<engine::TerrainAsset>>(m_terrainEntity);
         const auto* terrainAsset = terrainRef ? terrainRef->get() : nullptr;
 
         overlays.clear();
@@ -84,10 +84,10 @@ void DemoSession::render()
                 avatarDraw.bones.assign(palette.begin(), palette.end());
             }
         }
-        renderer.beginFrame(environment);
-        renderer.beginShadowPass(lightViewProjection);
+        m_renderer.beginFrame(environment);
+        m_renderer.beginShadowPass(lightViewProjection);
         if (avatarDraw.mesh) {
-            renderer.draw(avatarDraw);
+            m_renderer.draw(avatarDraw);
         }
         drawInstanced(
             assets.boxMesh, buildInstances(engine::PhysicsBodyDesc::Shape::Box), {0.6F, 0.4F, 0.3F});
@@ -95,14 +95,14 @@ void DemoSession::render()
             assets.sphereMesh, buildInstances(engine::PhysicsBodyDesc::Shape::Sphere), {0.3F, 0.5F, 0.7F});
         drawInstanced(
             assets.cylinderMesh, buildInstances(engine::PhysicsBodyDesc::Shape::Cylinder), {0.4F, 0.6F, 0.4F});
-        engine::drawSceneResources(renderer, registry);
-        renderer.endShadowPass();
+        engine::drawSceneResources(m_renderer, m_registry);
+        m_renderer.endShadowPass();
 
-        renderer.beginMainPass();
-        renderer.drawSky();
-        engine::drawSceneResources(renderer, registry);
+        m_renderer.beginMainPass();
+        m_renderer.drawSky();
+        engine::drawSceneResources(m_renderer, m_registry);
         if (avatarDraw.mesh) {
-            renderer.draw(avatarDraw);
+            m_renderer.draw(avatarDraw);
         }
         // DEBUG (sinking probe): the capsule center (green) and its bottom --
         // the feet anchor the avatar parks on (red) -- as x-ray markers
@@ -114,7 +114,7 @@ void DemoSession::render()
         // avatar matrix directly carries its S(scale) (~0.01 -- the DAE is
         // centimeter-scaled) and shrinks the 0.5-radius sphere template
         // into an invisible millimeter dot at the feet anchor.
-        if (const auto* playerComponent = registry.try_get<engine::PlayerControllerC>(avatar);
+        if (const auto* playerComponent = m_registry.try_get<engine::PlayerControllerC>(m_avatar);
             playerComponent != nullptr && playerComponent->controller != nullptr) {
             const engine::PlayerController& player = *playerComponent->controller;
             const glm::vec3 capsuleCenter = player.position();
@@ -161,11 +161,11 @@ void DemoSession::render()
         drawInstanced(
             assets.cylinderMesh, buildInstances(engine::PhysicsBodyDesc::Shape::Cylinder), {0.4F, 0.6F, 0.4F});
         // IK targets remain ordinary depth-tested main-pass geometry.
-        if (const auto* arm = registry.try_get<AvatarArmReach>(avatar)) {
-            arm->value.drawDebug(renderer, assets.sphereMesh);
+        if (const auto* arm = m_registry.try_get<AvatarArmReach>(m_avatar)) {
+            arm->value.drawDebug(m_renderer, assets.sphereMesh);
         }
-        renderer.endMainPass();
-        renderer.beginOverlayPass();
+        m_renderer.endMainPass();
+        m_renderer.beginOverlayPass();
         // Collider debug overlays (main pass only; the shadow pass skips
         // them internally): x-ray solids over the props and the terrain
         // heightfield wireframe.
@@ -181,12 +181,12 @@ void DemoSession::render()
         }
 
         for (const auto& overlay : overlays) {
-            renderer.draw(overlay);
+            m_renderer.draw(overlay);
         }
         if (settings.showTerrainCollider && terrainAsset != nullptr && terrainAsset->gpu) {
-            renderer.draw(engine::WireframeDraw{terrainAsset->gpu, {0.1F, 1.0F, 0.2F}, 0.35F});
+            m_renderer.draw(engine::WireframeDraw{terrainAsset->gpu, {0.1F, 1.0F, 0.2F}, 0.35F});
         }
-        renderer.endOverlayPass();
+        m_renderer.endOverlayPass();
     }
 
 }

@@ -8,7 +8,7 @@ namespace game {
 
 void DemoSession::crossFadeAvatarTo(size_t clipIndex)
 {
-    if (auto* animatorComponent = registry.try_get<engine::AnimatorC>(avatar);
+    if (auto* animatorComponent = m_registry.try_get<engine::AnimatorC>(m_avatar);
         animatorComponent != nullptr && animatorComponent->animator != nullptr) {
         animatorComponent->animator->crossFadeTo(clipIndex);
     }
@@ -16,7 +16,7 @@ void DemoSession::crossFadeAvatarTo(size_t clipIndex)
 
 void DemoSession::resolveLocomotionClip()
 {
-    const auto* locomotion = registry.try_get<LocomotionInput>(avatar);
+    const auto* locomotion = m_registry.try_get<LocomotionInput>(m_avatar);
     if (locomotion == nullptr) {
         return;
     }

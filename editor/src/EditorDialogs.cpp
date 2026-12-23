@@ -10,15 +10,15 @@ namespace editor::detail
         if (dirty && (command == Command::New || command == Command::Open || command == Command::Project ||
                       command == Command::Exit))
         {
-            guarded = command;
+            m_guarded = command;
             return;
         }
-        pending = command;
+        m_pending = command;
     }
 
     void EditorDialogs::execute(const Context &context)
     {
-        const auto command = std::exchange(pending, Command::None);
+        const auto command = std::exchange(m_pending, Command::None);
         try
         {
             if (command == Command::Save && !context.sceneFile.empty())
@@ -35,11 +35,11 @@ namespace editor::detail
             }
             else if (command != Command::None)
             {
-                pathCommand = command == Command::Save ? Command::SaveAs : command;
+                m_pathCommand = command == Command::Save ? Command::SaveAs : command;
                 const auto value =
                     context.sceneFile.empty() ? context.startupScene.string() : context.sceneFile.string();
-                std::fill(path.begin(), path.end(), '\0');
-                std::copy_n(value.data(), std::min(value.size(), path.size() - 1), path.data());
+                std::fill(m_path.begin(), m_path.end(), '\0');
+                std::copy_n(value.data(), std::min(value.size(), m_path.size() - 1), m_path.data());
             }
         }
         catch (const std::exception &error)
@@ -50,7 +50,7 @@ namespace editor::detail
 
     void EditorDialogs::draw(const Context &context)
     {
-        if (guarded != Command::None && pathCommand == Command::None && !ImGui::IsPopupOpen("Unsaved scene"))
+        if (m_guarded != Command::None && m_pathCommand == Command::None && !ImGui::IsPopupOpen("Unsaved scene"))
         {
             ImGui::OpenPopup("Unsaved scene");
         }
@@ -63,14 +63,14 @@ namespace editor::detail
                 {
                     if (context.sceneFile.empty())
                     {
-                        pending = Command::SaveAs;
+                        m_pending = Command::SaveAs;
                         ImGui::CloseCurrentPopup();
                     }
                     else
                     {
                         m_callbacks.save();
-                        pending = guarded;
-                        guarded = Command::None;
+                        m_pending = m_guarded;
+                        m_guarded = Command::None;
                         ImGui::CloseCurrentPopup();
                     }
                 }
@@ -82,34 +82,34 @@ namespace editor::detail
             ImGui::SameLine();
             if (ImGui::Button("Discard"))
             {
-                pending = guarded;
-                guarded = Command::None;
+                m_pending = m_guarded;
+                m_guarded = Command::None;
                 ImGui::CloseCurrentPopup();
             }
             ImGui::SameLine();
             if (ImGui::Button("Cancel"))
             {
-                guarded = Command::None;
+                m_guarded = Command::None;
                 ImGui::CloseCurrentPopup();
             }
             ImGui::EndPopup();
         }
-        if (pathCommand != Command::None && !ImGui::IsPopupOpen("File path"))
+        if (m_pathCommand != Command::None && !ImGui::IsPopupOpen("File path"))
         {
             ImGui::OpenPopup("File path");
         }
         if (ImGui::BeginPopupModal("File path", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
         {
-            ImGui::TextUnformatted(pathCommand == Command::Project ? "Project file (*.candy.yaml)"
+            ImGui::TextUnformatted(m_pathCommand == Command::Project ? "Project file (*.candy.yaml)"
                                                                    : "Scene file (*.scene.yaml)");
             ImGui::TextUnformatted("Enter an absolute path, or a path relative to the current project.");
             ImGui::SetNextItemWidth(620);
-            ImGui::InputText("Path", path.data(), path.size());
+            ImGui::InputText("Path", m_path.data(), m_path.size());
             if (ImGui::Button("Continue"))
             {
                 try
                 {
-                    std::filesystem::path file{path.data()};
+                    std::filesystem::path file{m_path.data()};
                     if (file.empty())
                     {
                         throw std::runtime_error("Choose a file path");
@@ -118,25 +118,25 @@ namespace editor::detail
                     {
                         file = context.projectFile.parent_path() / file;
                     }
-                    if (pathCommand == Command::Project)
+                    if (m_pathCommand == Command::Project)
                     {
                         m_callbacks.openProject(file);
                     }
-                    else if (pathCommand == Command::Open)
+                    else if (m_pathCommand == Command::Open)
                     {
                         m_callbacks.openScene(file);
                     }
                     else
                     {
                         m_callbacks.saveAs(file);
-                        if (guarded != Command::None)
+                        if (m_guarded != Command::None)
                         {
-                            pending = guarded;
-                            guarded = Command::None;
+                            m_pending = m_guarded;
+                            m_guarded = Command::None;
                         }
                     }
                     m_callbacks.message("File operation completed: " + file.string());
-                    pathCommand = Command::None;
+                    m_pathCommand = Command::None;
                     ImGui::CloseCurrentPopup();
                 }
                 catch (const std::exception &error)
@@ -147,7 +147,7 @@ namespace editor::detail
             ImGui::SameLine();
             if (ImGui::Button("Cancel"))
             {
-                pathCommand = Command::None;
+                m_pathCommand = Command::None;
                 ImGui::CloseCurrentPopup();
             }
             ImGui::EndPopup();

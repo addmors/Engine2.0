@@ -21,40 +21,40 @@ namespace editor::detail
     {
     public:
         EditorDocument(const engine::ProjectContext &project, engine::Renderer &renderer);
-        std::function<void(const std::string &)> onMessage;
-        std::function<void()> onReset;
-        std::function<void()> onChanged;
+        std::function<void(const std::string &)> m_onMessage;
+        std::function<void()> m_onReset;
+        std::function<void()> m_onChanged;
         const engine::SceneDocument &data() const
         {
-            return world->scene.document;
+            return m_world->scene.document;
         }
         const engine::SceneInstance &scene() const
         {
-            return world->scene;
+            return m_world->scene;
         }
         const engine::AssetRegistry &assets() const
         {
-            return world->registry;
+            return m_world->registry;
         }
         const engine::ProjectContext &project() const
         {
-            return world->project;
+            return m_world->project;
         }
         const std::filesystem::path &file() const
         {
-            return sceneFile;
+            return m_sceneFile;
         }
         bool modified() const
         {
-            return dirty;
+            return m_dirty;
         }
         bool canUndo() const
         {
-            return history.canUndo();
+            return m_history.canUndo();
         }
         bool canRedo() const
         {
-            return history.canRedo();
+            return m_history.canRedo();
         }
         void addComponent(engine::EntityId id, engine::ComponentDescription component);
         void removeComponent(engine::EntityId id, std::string type);
@@ -63,11 +63,11 @@ namespace editor::detail
         const engine::EntityDescription *lookup(engine::EntityId id) const;
         void beginEdit()
         {
-            editBegin = true;
+            m_editBegin = true;
         }
         void endEdit()
         {
-            editEnd = true;
+            m_editEnd = true;
         }
         void flushEdits(bool interacting);
         void undo();
@@ -86,18 +86,18 @@ namespace editor::detail
         void resetHistory();
         void message(const std::string &text) const
         {
-            if (onMessage)
+            if (m_onMessage)
             {
-                onMessage(text);
+                m_onMessage(text);
             }
         }
-        engine::Renderer &renderer;
-        std::unique_ptr<ProjectWorld> world;
-        std::filesystem::path sceneFile;
-        mutable SceneHistory history;
-        std::optional<size_t> savedRevision = 0;
-        std::vector<std::function<void()>> pendingEdits;
-        bool dirty = false;
-        bool editBegin = false, editEnd = false;
+        engine::Renderer &m_renderer;
+        std::unique_ptr<ProjectWorld> m_world;
+        std::filesystem::path m_sceneFile;
+        mutable SceneHistory m_history;
+        std::optional<size_t> m_savedRevision = 0;
+        std::vector<std::function<void()>> m_pendingEdits;
+        bool m_dirty = false;
+        bool m_editBegin = false, m_editEnd = false;
     };
 }

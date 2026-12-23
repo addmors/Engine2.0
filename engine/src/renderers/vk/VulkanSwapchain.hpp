@@ -13,19 +13,19 @@ struct VulkanSwapchain final
     ~VulkanSwapchain();
     const auto &getBootstrap() const
     {
-        return bootstrap;
+        return m_bootstrap;
     }
     const auto &getImages() const
     {
-        return images;
+        return m_images;
     }
     const auto &getViews() const
     {
-        return views;
+        return m_views;
     }
     const auto &getDepth() const
     {
-        return depth;
+        return m_depth;
     }
     vk::ResultValue<uint32_t> acquire(uint64_t timeout, vk::Semaphore acquired);
     // Returns true when presentation requires recreation.
@@ -36,13 +36,13 @@ struct VulkanSwapchain final
 
   private:
     vk::Device m_device;
-    vkb::Swapchain bootstrap;
-    std::vector<vk::Image> images;
-    std::vector<vk::UniqueImageView> views;
-    std::array<VulkanImage, 2> depth;
+    vkb::Swapchain m_bootstrap;
+    std::vector<vk::Image> m_images;
+    std::vector<vk::UniqueImageView> m_views;
+    std::array<VulkanImage, 2> m_depth;
     // Presentation semaphores/fences belong to images, not frame contexts.
-    std::vector<vk::UniqueSemaphore> rendered;
-    std::vector<vk::UniqueFence> presented;
-    std::vector<bool> pendingPresent;
+    std::vector<vk::UniqueSemaphore> m_rendered;
+    std::vector<vk::UniqueFence> m_presented;
+    std::vector<bool> m_pendingPresent;
 };
 } // namespace engine::vulkan

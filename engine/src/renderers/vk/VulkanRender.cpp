@@ -41,6 +41,6 @@ namespace engine
     VulkanRenderStatistics vulkanRenderStatistics(Renderer &renderer)
     {
         const auto &vk = dynamic_cast<VulkanRenderer &>(renderer);
-        return {vk.frames, vk.recreations, vk.suspended, vk.retired};
+        return {vk.m_frameCount, vk.m_recreations, vk.m_suspended, vk.m_retired};
     }
 } // namespace engine

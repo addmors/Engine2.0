@@ -42,7 +42,7 @@ void Input::onMouseMove(double x, double y)
 
 void Input::onMouseButton(int button, int action)
 {
-    if (button >= 0 && button < maxMouseButtons) {
+    if (button >= 0 && button < m_maxMouseButtons) {
         m_mouseButtons[button] = (action != 0);
     }
 }
@@ -65,14 +65,14 @@ void Input::beginFrame()
 
 void Input::addActionOnPress(int key, ActionCallback callback)
 {
-    if (key >= 0 && key < maxKeys && callback) {
+    if (key >= 0 && key < m_maxKeys && callback) {
         m_pressActions[key].push_back(std::move(callback));
     }
 }
 
 void Input::addActionOnRelease(int key, ActionCallback callback)
 {
-    if (key >= 0 && key < maxKeys && callback) {
+    if (key >= 0 && key < m_maxKeys && callback) {
         m_releaseActions[key].push_back(std::move(callback));
     }
 }
@@ -127,7 +127,7 @@ bool Input::released(int key) const
 
 bool Input::anyKeyDown() const
 {
-    for (int i = 1; i < maxKeys; ++i) {
+    for (int i = 1; i < m_maxKeys; ++i) {
         if (m_keys[i] && !m_prevKeys[i]) {
             return true;
         }
@@ -137,12 +137,12 @@ bool Input::anyKeyDown() const
 
 bool Input::mouseDown(int button) const
 {
-    return button >= 0 && button < maxMouseButtons && m_mouseButtons[button];
+    return button >= 0 && button < m_maxMouseButtons && m_mouseButtons[button];
 }
 
 bool Input::mousePressed(int button) const
 {
-    return button >= 0 && button < maxMouseButtons && m_mouseButtons[button] && !m_prevMouseButtons[button];
+    return button >= 0 && button < m_maxMouseButtons && m_mouseButtons[button] && !m_prevMouseButtons[button];
 }
 
 } // namespace engine

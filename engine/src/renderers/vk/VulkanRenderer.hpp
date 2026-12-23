@@ -33,7 +33,7 @@ namespace engine
         using VulkanSwapchain = vulkan::VulkanSwapchain;
         using VulkanPipelines = vulkan::VulkanPipelines;
         using VulkanUiRenderer = vulkan::VulkanUiRenderer;
-        static constexpr auto forever = std::numeric_limits<uint64_t>::max();
+        static constexpr auto m_forever = std::numeric_limits<uint64_t>::max();
 
         struct Packet;
         struct Frame;
@@ -90,10 +90,10 @@ namespace engine
 
         void waitIdle();
 
-        unsigned retired = 0;
-        unsigned frames = 0;
-        unsigned recreations = 0;
-        unsigned suspended = 0;
+        unsigned m_retired = 0;
+        unsigned m_frameCount = 0;
+        unsigned m_recreations = 0;
+        unsigned m_suspended = 0;
 
     private:
         template <class Handle>
@@ -154,7 +154,7 @@ namespace engine
         bool m_initialized = false;
         std::optional<uint32_t> m_pendingImage;
         bool m_retireStorageRequested = false;
-        uint64_t m_waitTimeout = forever;
+        uint64_t m_waitTimeout = m_forever;
     };
 
 } // namespace engine

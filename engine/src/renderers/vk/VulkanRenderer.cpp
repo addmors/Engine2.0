@@ -521,7 +521,7 @@ namespace engine
 
     void VulkanRenderer::init(bool automated)
     {
-        m_waitTimeout = automated ? 5'000'000'000ULL : forever;
+        m_waitTimeout = automated ? 5'000'000'000ULL : m_forever;
         m_context.initialize(m_window, m_validation, automated);
         m_resources = std::make_unique<VulkanResources>(vk::Instance{m_context.getInstance().instance},
                                                         vk::PhysicalDevice{m_context.getDevice().physical_device.physical_device}, m_context.getVkDevice());
@@ -599,7 +599,7 @@ namespace engine
         // Windows may retain a nonzero client size while iconified.
         if (width <= 0 || height <= 0 || glfwGetWindowAttrib(m_window.handle(), GLFW_ICONIFIED))
         {
-            ++suspended;
+            ++m_suspended;
             return false;
         }
         if (!m_swapchain || m_dirty || m_width != width || m_height != height)
@@ -608,7 +608,7 @@ namespace engine
         }
         auto &frame = m_frames[m_frame];
         wait(*frame.complete);
-        retired += static_cast<unsigned>(frame.retired.size());
+        m_retired += static_cast<unsigned>(frame.retired.size());
         frame.retired.clear();
         if (m_retireStorageRequested)
         {
@@ -676,7 +676,7 @@ namespace engine
         m_dirty = m_swapchain->present(m_context.getGraphics(), m_context.getPresent(), image) || m_dirty;
 
         m_frame = (m_frame + 1) % m_frames.size();
-        ++frames;
+        ++m_frameCount;
         m_pendingImage.reset();
     }
 
@@ -922,7 +922,7 @@ namespace engine
         m_width = width;
         m_height = height;
         m_dirty = false;
-        ++recreations;
+        ++m_recreations;
         Log::info("Vulkan swapchain: {}x{}, {} images, {}", m_swapchain->getBootstrap().extent.width,
                   m_swapchain->getBootstrap().extent.height, m_swapchain->getImages().size(), vk::to_string(format));
     }

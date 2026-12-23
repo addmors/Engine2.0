@@ -339,8 +339,8 @@ void checkGizmoInteraction() {
     io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
     editor::detail::ViewportTools tools;
     engine::Camera camera;
-    camera.yaw = camera.pitch = 0;
-    camera.distance = 10;
+    camera.m_yaw = camera.m_pitch = 0;
+    camera.m_distance = 10;
     engine::SceneDocument document;
     auto selected = editor::detail::createEntity(document);
     const auto original = document;

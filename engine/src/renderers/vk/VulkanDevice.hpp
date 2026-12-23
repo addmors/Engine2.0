@@ -28,44 +28,44 @@ class VulkanDevice final
     void reset() noexcept;
     const vkb::Instance &getInstance() const
     {
-        return instance;
+        return m_instance;
     }
     const VkSurfaceKHR &getSurface() const
     {
-        return surface;
+        return m_surface;
     }
     const vkb::Device &getDevice() const
     {
-        return device;
+        return m_device;
     }
     const vk::Device &getVkDevice() const
     {
-        return vkDevice;
+        return m_vkDevice;
     }
     const vk::Queue &getGraphics() const
     {
-        return graphics;
+        return m_graphics;
     }
     const vk::Queue &getPresent() const
     {
-        return present;
+        return m_present;
     }
     const uint32_t &getGraphicsFamily() const
     {
-        return graphicsFamily;
+        return m_graphicsFamily;
     }
     const bool &getNonSolid() const
     {
-        return nonSolid;
+        return m_nonSolid;
     }
 
   private:
-    vkb::Instance instance;
-    VkSurfaceKHR surface = VK_NULL_HANDLE;
-    vkb::Device device;
-    vk::Device vkDevice;
-    vk::Queue graphics, present;
-    uint32_t graphicsFamily = 0;
-    bool nonSolid = false;
+    vkb::Instance m_instance;
+    VkSurfaceKHR m_surface = VK_NULL_HANDLE;
+    vkb::Device m_device;
+    vk::Device m_vkDevice;
+    vk::Queue m_graphics, m_present;
+    uint32_t m_graphicsFamily = 0;
+    bool m_nonSolid = false;
 };
 } // namespace engine::vulkan

@@ -10,47 +10,47 @@ struct VulkanPipelines final
                     vk::DescriptorSetLayout maskLayout, bool nonSolid);
     const vk::UniquePipelineLayout &getLayout() const
     {
-        return layout;
+        return m_layout;
     }
     const vk::UniquePipelineLayout &getCompositeLayout() const
     {
-        return compositeLayout;
+        return m_compositeLayout;
     }
     const vk::UniquePipeline &getPipeline() const
     {
-        return pipeline;
+        return m_pipeline;
     }
     const vk::UniquePipeline &getShadowPipeline() const
     {
-        return shadowPipeline;
+        return m_shadowPipeline;
     }
     const vk::UniquePipeline &getSkyPipeline() const
     {
-        return skyPipeline;
+        return m_skyPipeline;
     }
     const vk::UniquePipeline &getColliderPipeline() const
     {
-        return colliderPipeline;
+        return m_colliderPipeline;
     }
     const vk::UniquePipeline &getWirePipeline() const
     {
-        return wirePipeline;
+        return m_wirePipeline;
     }
     const vk::UniquePipeline &getPickPipeline() const
     {
-        return pickPipeline;
+        return m_pickPipeline;
     }
     const vk::UniquePipeline &getOutlinePipeline() const
     {
-        return outlinePipeline;
+        return m_outlinePipeline;
     }
     VulkanPipelines(const VulkanPipelines &) = delete;
     VulkanPipelines &operator=(const VulkanPipelines &) = delete;
 
   private:
-    vk::UniquePipelineLayout layout, compositeLayout;
-    vk::UniquePipeline pipeline;
-    vk::UniquePipeline shadowPipeline, skyPipeline, colliderPipeline, wirePipeline;
-    vk::UniquePipeline pickPipeline, outlinePipeline;
+    vk::UniquePipelineLayout m_layout, m_compositeLayout;
+    vk::UniquePipeline m_pipeline;
+    vk::UniquePipeline m_shadowPipeline, m_skyPipeline, m_colliderPipeline, m_wirePipeline;
+    vk::UniquePipeline m_pickPipeline, m_outlinePipeline;
 };
 } // namespace engine::vulkan

@@ -81,19 +81,19 @@ void VulkanDevice::initialize(Window &window, Validation &validationState, bool 
             .set_debug_callback_user_data_pointer(&validationState)
             .add_validation_feature_enable(VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT);
     }
-    instance = checked(builder.build(), "Vulkan 1.4 instance/validation");
-    VULKAN_HPP_DEFAULT_DISPATCHER.init(instance.fp_vkGetInstanceProcAddr);
-    VULKAN_HPP_DEFAULT_DISPATCHER.init(vk::Instance{instance.instance});
+    m_instance = checked(builder.build(), "Vulkan 1.4 instance/validation");
+    VULKAN_HPP_DEFAULT_DISPATCHER.init(m_instance.fp_vkGetInstanceProcAddr);
+    VULKAN_HPP_DEFAULT_DISPATCHER.init(vk::Instance{m_instance.instance});
     failVulkanAfter("instance");
-    const auto surfaceResult = glfwCreateWindowSurface(instance.instance, window.handle(), nullptr, &surface);
+    const auto surfaceResult = glfwCreateWindowSurface(m_instance.instance, window.handle(), nullptr, &m_surface);
     if (surfaceResult != VK_SUCCESS)
     {
         throw std::runtime_error("GLFW Vulkan surface: " + vk::to_string(vk::Result{surfaceResult}));
     }
     const auto features = vk::PhysicalDeviceVulkan13Features{}.setDynamicRendering(true).setSynchronization2(true);
     const auto maintenance = vk::PhysicalDeviceSwapchainMaintenance1FeaturesEXT{}.setSwapchainMaintenance1(true);
-    const auto physical = checked(vkb::PhysicalDeviceSelector{instance}
-                                      .set_surface(surface)
+    const auto physical = checked(vkb::PhysicalDeviceSelector{m_instance}
+                                      .set_surface(m_surface)
                                       .set_minimum_version(1, 4)
                                       .set_required_features(vk::PhysicalDeviceFeatures{}.setSamplerAnisotropy(true))
                                       .set_required_features_13(features)
@@ -102,42 +102,42 @@ void VulkanDevice::initialize(Window &window, Validation &validationState, bool 
                                       .select(),
                                   "Vulkan device (1.4, dynamic rendering, synchronization2, swapchain maintenance1)");
     auto enabledPhysical = physical;
-    nonSolid = vk::PhysicalDevice{physical.physical_device}.getFeatures().fillModeNonSolid != 0;
+    m_nonSolid = vk::PhysicalDevice{physical.physical_device}.getFeatures().fillModeNonSolid != 0;
     char *forceLines = nullptr;
     size_t forceSize = 0;
     _dupenv_s(&forceLines, &forceSize, "CANDY_VK_FORCE_LINES");
     if (forceLines && std::string_view{forceLines} == "1")
     {
-        nonSolid = false;
+        m_nonSolid = false;
     }
     std::free(forceLines);
-    enabledPhysical.features.fillModeNonSolid = nonSolid;
-    Log::info("Vulkan wireframe: {}", nonSolid ? "fillModeNonSolid" : "indexed line fallback");
-    device = checked(vkb::DeviceBuilder{enabledPhysical}.build(), "Vulkan logical device");
-    vkDevice = vk::Device{device.device};
-    VULKAN_HPP_DEFAULT_DISPATCHER.init(vkDevice);
-    graphics = vk::Queue{checked(device.get_queue(vkb::QueueType::graphics), "graphics queue")};
-    present = vk::Queue{checked(device.get_queue(vkb::QueueType::present), "present queue")};
-    graphicsFamily = checked(device.get_queue_index(vkb::QueueType::graphics), "graphics queue family");
+    enabledPhysical.features.fillModeNonSolid = m_nonSolid;
+    Log::info("Vulkan wireframe: {}", m_nonSolid ? "fillModeNonSolid" : "indexed line fallback");
+    m_device = checked(vkb::DeviceBuilder{enabledPhysical}.build(), "Vulkan logical device");
+    m_vkDevice = vk::Device{m_device.device};
+    VULKAN_HPP_DEFAULT_DISPATCHER.init(m_vkDevice);
+    m_graphics = vk::Queue{checked(m_device.get_queue(vkb::QueueType::graphics), "graphics queue")};
+    m_present = vk::Queue{checked(m_device.get_queue(vkb::QueueType::present), "present queue")};
+    m_graphicsFamily = checked(m_device.get_queue_index(vkb::QueueType::graphics), "graphics queue family");
     Log::info("Vulkan GPU: {}; validation={}, synchronization validation={}", physical.name, validation, validation);
     failVulkanAfter("device");
 }
 void VulkanDevice::reset() noexcept
 {
-    if (device.device != VK_NULL_HANDLE)
+    if (m_device.device != VK_NULL_HANDLE)
     {
-        vkb::destroy_device(device);
-        device.device = VK_NULL_HANDLE;
+        vkb::destroy_device(m_device);
+        m_device.device = VK_NULL_HANDLE;
     }
-    if (surface != VK_NULL_HANDLE)
+    if (m_surface != VK_NULL_HANDLE)
     {
-        vkb::destroy_surface(instance, surface);
-        surface = VK_NULL_HANDLE;
+        vkb::destroy_surface(m_instance, m_surface);
+        m_surface = VK_NULL_HANDLE;
     }
-    if (instance.instance != VK_NULL_HANDLE)
+    if (m_instance.instance != VK_NULL_HANDLE)
     {
-        vkb::destroy_instance(instance);
-        instance.instance = VK_NULL_HANDLE;
+        vkb::destroy_instance(m_instance);
+        m_instance.instance = VK_NULL_HANDLE;
     }
 }
 } // namespace engine::vulkan

@@ -75,15 +75,15 @@ std::expected<void, AssetError> GlRenderer::init()
     glBindBufferBase(GL_UNIFORM_BUFFER, 1, m_modelUbo);
 
     glCreateBuffers(1, &m_bonesUbo);
-    glNamedBufferData(m_bonesUbo, maxBones * sizeof(glm::mat4), nullptr, GL_DYNAMIC_DRAW);
+    glNamedBufferData(m_bonesUbo, m_maxBones * sizeof(glm::mat4), nullptr, GL_DYNAMIC_DRAW);
     glBindBufferBase(GL_UNIFORM_BUFFER, 2, m_bonesUbo);
     {
-        std::vector<glm::mat4> identity(static_cast<size_t>(maxBones), glm::mat4{1.0F});
-        glNamedBufferSubData(m_bonesUbo, 0, sizeof(glm::mat4) * maxBones, identity.data());
+        std::vector<glm::mat4> identity(static_cast<size_t>(m_maxBones), glm::mat4{1.0F});
+        glNamedBufferSubData(m_bonesUbo, 0, sizeof(glm::mat4) * m_maxBones, identity.data());
     }
 
     glCreateBuffers(1, &m_instancesUbo);
-    glNamedBufferData(m_instancesUbo, maxInstances * sizeof(glm::mat4), nullptr, GL_DYNAMIC_DRAW);
+    glNamedBufferData(m_instancesUbo, m_maxInstances * sizeof(glm::mat4), nullptr, GL_DYNAMIC_DRAW);
     glBindBufferBase(GL_UNIFORM_BUFFER, 4, m_instancesUbo);
     {
         const glm::mat4 identity{1.0F};
@@ -102,7 +102,7 @@ std::expected<void, AssetError> GlRenderer::initFramebuffersAndPrograms()
     // Shadow framebuffer -------------------------------------------------------
     glCreateFramebuffers(1, &m_shadowFbo);
     glCreateTextures(GL_TEXTURE_2D, 1, &m_shadowDepthTexture);
-    glTextureStorage2D(m_shadowDepthTexture, 1, GL_DEPTH_COMPONENT32F, shadowMapSize, shadowMapSize);
+    glTextureStorage2D(m_shadowDepthTexture, 1, GL_DEPTH_COMPONENT32F, m_shadowMapSize, m_shadowMapSize);
     glTextureParameteri(m_shadowDepthTexture, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTextureParameteri(m_shadowDepthTexture, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTextureParameteri(m_shadowDepthTexture, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
@@ -206,7 +206,7 @@ uint32_t GlRenderer::createTexture(const ImageData& image, bool srgb)
 
 void GlRenderer::setBonePalette(std::span<const glm::mat4> palette)
 {
-    if (palette.empty() || palette.size() > static_cast<size_t>(maxBones)) {
+    if (palette.empty() || palette.size() > static_cast<size_t>(m_maxBones)) {
         return;
     }
     glNamedBufferSubData(m_bonesUbo, 0, static_cast<GLsizeiptr>(palette.size() * sizeof(glm::mat4)),
@@ -255,13 +255,13 @@ void GlRenderer::beginShadowPass(const glm::mat4& lightViewProjection)
         glm::mat4 lightViewProjection;
         glm::vec4 params;
     };
-    const ShadowStd140 shadow{lightViewProjection, glm::vec4{1.0F, 1.0F / static_cast<float>(shadowMapSize),
+    const ShadowStd140 shadow{lightViewProjection, glm::vec4{1.0F, 1.0F / static_cast<float>(m_shadowMapSize),
                                                              0.0F, 0.0F}};
     glNamedBufferSubData(m_shadowUbo, 0, sizeof(ShadowStd140), &shadow);
 
     m_programs.shadow.use();
     glBindFramebuffer(GL_FRAMEBUFFER, m_shadowFbo);
-    glViewport(0, 0, shadowMapSize, shadowMapSize);
+    glViewport(0, 0, m_shadowMapSize, m_shadowMapSize);
     glClear(GL_DEPTH_BUFFER_BIT);
     glDisable(GL_CULL_FACE); // Thin surfaces and the avatar cast from both sides.
     glEnable(GL_POLYGON_OFFSET_FILL);
@@ -383,7 +383,7 @@ void GlRenderer::drawInstanced(uint32_t mesh, std::span<const glm::mat4> instanc
     // The instance UBO holds maxInstances matrices. Larger batches are split
     // into chunks instead of being silently clipped â€” the prop pile grows
     // without bound as the player keeps spawning.
-    constexpr size_t chunk = static_cast<size_t>(maxInstances);
+    constexpr size_t chunk = static_cast<size_t>(m_maxInstances);
     for (size_t offset = 0; offset < instances.size(); offset += chunk) {
         const size_t count = std::min(chunk, instances.size() - offset);
         glNamedBufferSubData(m_instancesUbo, 0, static_cast<GLsizeiptr>(count * sizeof(glm::mat4)),
@@ -411,7 +411,7 @@ void GlRenderer::drawColliders(uint32_t mesh, std::span<const glm::mat4> instanc
     glEnable(GL_BLEND);
     // Compose coverage separately so an opaque scene stays opaque in a UI texture.
     glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-    constexpr size_t chunk = static_cast<size_t>(maxInstances);
+    constexpr size_t chunk = static_cast<size_t>(m_maxInstances);
     for (size_t offset = 0; offset < instances.size(); offset += chunk) {
         const size_t count = std::min(chunk, instances.size() - offset);
         glNamedBufferSubData(m_instancesUbo, 0, static_cast<GLsizeiptr>(count * sizeof(glm::mat4)),

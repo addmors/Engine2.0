@@ -36,7 +36,7 @@ VulkanPipelines::VulkanPipelines(vk::Device device, vk::Format format, vk::Descr
 {
     const auto push = vk::PushConstantRange{vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment, 0,
                                             sizeof(DrawConstants)};
-    layout = device.createPipelineLayoutUnique(
+    m_layout = device.createPipelineLayoutUnique(
         vk::PipelineLayoutCreateInfo{}.setSetLayouts(descriptorLayout).setPushConstantRanges(push));
     const auto vertex = shader(device, "static.vert.spv");
     const auto fragment = shader(device, "static.frag.spv");
@@ -91,8 +91,8 @@ VulkanPipelines::VulkanPipelines(vk::Device device, vk::Format format, vk::Descr
                             .setPColorBlendState(&blend)
                             .setPDynamicState(&dynamic)
                             .setPDepthStencilState(&depthState)
-                            .setLayout(*layout);
-    pipeline = device.createGraphicsPipelineUnique(nullptr, pipelineInfo).value;
+                            .setLayout(*m_layout);
+    m_pipeline = device.createGraphicsPipelineUnique(nullptr, pipelineInfo).value;
     // All pipelines share the descriptor/push-constant contract.
     const auto shadowVertex = shader(device, "shadow.vert.spv");
     const auto shadowStage = vk::PipelineShaderStageCreateInfo{}
@@ -107,7 +107,7 @@ VulkanPipelines::VulkanPipelines(vk::Device device, vk::Format format, vk::Descr
     rendering.setColorAttachmentCount(0).setPColorAttachmentFormats(nullptr);
     blend.setAttachmentCount(0).setPAttachments(nullptr);
     pipelineInfo.setStages(shadowStage);
-    shadowPipeline = device.createGraphicsPipelineUnique(nullptr, pipelineInfo).value;
+    m_shadowPipeline = device.createGraphicsPipelineUnique(nullptr, pipelineInfo).value;
     rendering.setColorAttachmentFormats(format);
     rendering.setDepthAttachmentFormat(vk::Format::eD32Sfloat).setStencilAttachmentFormat(vk::Format::eUndefined);
     raster.setCullMode(vk::CullModeFlagBits::eBack).setDepthBiasEnable(false);
@@ -133,7 +133,7 @@ VulkanPipelines::VulkanPipelines(vk::Device device, vk::Format format, vk::Descr
         .setAlphaBlendOp(vk::BlendOp::eAdd);
     blend.setAttachments(attachment);
     depthState.setDepthTestEnable(false).setDepthWriteEnable(false);
-    colliderPipeline = device.createGraphicsPipelineUnique(nullptr, pipelineInfo).value;
+    m_colliderPipeline = device.createGraphicsPipelineUnique(nullptr, pipelineInfo).value;
     depthState.setDepthTestEnable(true);
     if (nonSolid)
     {
@@ -147,7 +147,7 @@ VulkanPipelines::VulkanPipelines(vk::Device device, vk::Format format, vk::Descr
             .setDepthBiasSlopeFactor(1.75F)
             .setDepthBiasConstantFactor(1.0F);
     }
-    wirePipeline = device.createGraphicsPipelineUnique(nullptr, pipelineInfo).value;
+    m_wirePipeline = device.createGraphicsPipelineUnique(nullptr, pipelineInfo).value;
     raster.setPolygonMode(vk::PolygonMode::eFill).setCullMode(vk::CullModeFlagBits::eBack).setDepthBiasEnable(false);
     assembly.setTopology(vk::PrimitiveTopology::eTriangleList);
     const std::array editorAttributes{attributes[0]};
@@ -172,17 +172,17 @@ VulkanPipelines::VulkanPipelines(vk::Device device, vk::Format format, vk::Descr
     rendering.setColorAttachmentFormats(pickFormat)
         .setDepthAttachmentFormat(vk::Format::eD32Sfloat)
         .setStencilAttachmentFormat(vk::Format::eUndefined);
-    pickPipeline = device.createGraphicsPipelineUnique(nullptr, pipelineInfo).value;
+    m_pickPipeline = device.createGraphicsPipelineUnique(nullptr, pipelineInfo).value;
     rendering.setColorAttachmentFormats(format)
         .setDepthAttachmentFormat(vk::Format::eD32Sfloat)
         .setStencilAttachmentFormat(vk::Format::eUndefined);
     const auto outlineRange = vk::PushConstantRange{vk::ShaderStageFlagBits::eFragment, 0, sizeof(int32_t)};
-    compositeLayout = device.createPipelineLayoutUnique(
+    m_compositeLayout = device.createPipelineLayoutUnique(
         vk::PipelineLayoutCreateInfo{}.setSetLayouts(maskLayout).setPushConstantRanges(outlineRange));
     const auto compositeVertex = shader(device, "editor_composite.vert.spv");
     editorStages[0].setModule(*compositeVertex);
     editorStages[1].setModule(*outlineFragment);
-    pipelineInfo.setStages(editorStages).setLayout(*compositeLayout);
+    pipelineInfo.setStages(editorStages).setLayout(*m_compositeLayout);
     vertexInput.setVertexBindingDescriptionCount(0).setVertexAttributeDescriptionCount(0);
     raster.setCullMode(vk::CullModeFlagBits::eNone);
     depthState.setDepthTestEnable(true).setDepthWriteEnable(false).setDepthCompareOp(vk::CompareOp::eLessOrEqual);
@@ -194,8 +194,8 @@ VulkanPipelines::VulkanPipelines(vk::Device device, vk::Format format, vk::Descr
         .setDstAlphaBlendFactor(vk::BlendFactor::eOneMinusSrcAlpha)
         .setAlphaBlendOp(vk::BlendOp::eAdd);
     blend.setAttachments(attachment);
-    outlinePipeline = device.createGraphicsPipelineUnique(nullptr, pipelineInfo).value;
-    pipelineInfo.setLayout(*layout);
+    m_outlinePipeline = device.createGraphicsPipelineUnique(nullptr, pipelineInfo).value;
+    pipelineInfo.setLayout(*m_layout);
     rendering.setDepthAttachmentFormat(vk::Format::eD32Sfloat).setStencilAttachmentFormat(vk::Format::eUndefined);
     const auto skyVertex = shader(device, "sky.vert.spv"), skyFragment = shader(device, "sky.frag.spv");
     const std::array skyStages{vk::PipelineShaderStageCreateInfo{}
@@ -213,6 +213,6 @@ VulkanPipelines::VulkanPipelines(vk::Device device, vk::Format format, vk::Descr
     depthState.setDepthTestEnable(false);
     attachment.setBlendEnable(false);
     blend.setAttachments(attachment);
-    skyPipeline = device.createGraphicsPipelineUnique(nullptr, pipelineInfo).value;
+    m_skyPipeline = device.createGraphicsPipelineUnique(nullptr, pipelineInfo).value;
 }
 } // namespace engine::vulkan

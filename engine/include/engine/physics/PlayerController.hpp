@@ -89,11 +89,11 @@ public:
     // instead of dropping dead in place.
     [[nodiscard]] glm::vec3 velocity() const;
 
-    float walkSpeed = 8.0F;
-    float jumpSpeed = 7.0F; // with the controller's -30 gravity this is a ~0.8 high jump
+    float m_walkSpeed = 8.0F;
+    float m_jumpSpeed = 7.0F; // with the controller's -30 gravity this is a ~0.8 high jump
     // Max horizontal force (N) the character pushes dynamic props with while
     // walking into them; 0 makes props behave like walls again.
-    float pushForce = 600.0F;
+    float m_pushForce = 600.0F;
 
     // Called by PhysicsWorld once per fixed simulation step.
     void step(float deltaSeconds);

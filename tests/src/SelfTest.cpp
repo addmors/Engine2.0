@@ -2032,10 +2032,10 @@ bool continueRendererTest(engine::Window& window, engine::Renderer& renderer,
         glm::vec3{0.0F, terrain.heightAt(0.0F, 0.0F) + 0.9F, 0.0F}) * dragonFit;
 
     engine::Camera camera;
-    camera.target = glm::vec3{dragonWorld[3]} + glm::vec3{0.0F, 0.8F, 0.0F}; // the standing avatar
-    camera.distance = 16.0F;
-    camera.pitch = 25.0F;
-    camera.yaw = 210.0F;
+    camera.m_target = glm::vec3{dragonWorld[3]} + glm::vec3{0.0F, 0.8F, 0.0F}; // the standing avatar
+    camera.m_distance = 16.0F;
+    camera.m_pitch = 25.0F;
+    camera.m_yaw = 210.0F;
 
     engine::Environment environment{
         .view = camera.viewMatrix(),
@@ -2045,7 +2045,7 @@ bool continueRendererTest(engine::Window& window, engine::Renderer& renderer,
         .sunDirection = glm::normalize(glm::vec3{0.4F, -1.0F, 0.2F}),
     };
     const glm::mat4 lightView = glm::lookAt(
-        camera.target - environment.sunDirection * 100.0F, camera.target, glm::vec3{0.0F, 1.0F, 0.0F});
+        camera.m_target - environment.sunDirection * 100.0F, camera.m_target, glm::vec3{0.0F, 1.0F, 0.0F});
     const glm::mat4 lightViewProjection
         = glm::ortho(-60.0F, 60.0F, -60.0F, 60.0F, 1.0F, 300.0F) * lightView;
 
@@ -2200,10 +2200,10 @@ bool continueRendererTest(engine::Window& window, engine::Renderer& renderer,
             = glm::translate(glm::mat4{1.0F}, glm::vec3{seedCenter.x + 2.4F, platformTop - 0.5F, seedCenter.z})
             * glm::scale(glm::mat4{1.0F}, glm::vec3{1.0F, 0.5F, 1.0F}); // pillar: 1 m tall, r 0.5
 
-        camera.target = ragdoll->hipsPosition(); // aim at the pile
-        camera.distance = 9.0F;
-        camera.pitch = 32.0F;
-        camera.yaw = 200.0F;
+        camera.m_target = ragdoll->hipsPosition(); // aim at the pile
+        camera.m_distance = 9.0F;
+        camera.m_pitch = 32.0F;
+        camera.m_yaw = 200.0F;
         const engine::Environment ragdollEnvironment{
             .view = camera.viewMatrix(),
             .projection = camera.projectionMatrix(
@@ -2212,7 +2212,7 @@ bool continueRendererTest(engine::Window& window, engine::Renderer& renderer,
             .sunDirection = glm::normalize(glm::vec3{0.4F, -1.0F, 0.2F}),
         };
         const glm::mat4 ragdollLightView = glm::lookAt(
-            camera.target - ragdollEnvironment.sunDirection * 100.0F, camera.target,
+            camera.m_target - ragdollEnvironment.sunDirection * 100.0F, camera.m_target,
             glm::vec3{0.0F, 1.0F, 0.0F});
         const glm::mat4 ragdollLightProjection
             = glm::ortho(-20.0F, 20.0F, -20.0F, 20.0F, 1.0F, 300.0F) * ragdollLightView;

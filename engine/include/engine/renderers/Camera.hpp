@@ -24,38 +24,38 @@ namespace engine {
 class Camera final {
 public:
     // --- desired state (drive directly or through the input handlers) -------
-    glm::vec3 target{0.0F};    // focus point the rig follows (the player)
-    glm::vec3 panOffset{0.0F}; // extra view-plane offset from `target` (pan)
-    float yaw = 45.0F;         // degrees around the Y axis
-    float pitch = 25.0F;       // degrees above the horizon
-    float distance = 8.0F;
-    float fov = 45.0F;
+    glm::vec3 m_target{0.0F};    // focus point the rig follows (the player)
+    glm::vec3 m_panOffset{0.0F}; // extra view-plane offset from `target` (pan)
+    float m_yaw = 45.0F;         // degrees around the Y axis
+    float m_pitch = 25.0F;       // degrees above the horizon
+    float m_distance = 8.0F;
+    float m_fov = 45.0F;
 
     // --- tuning ---------------------------------------------------------------
-    float orbitSpeed = 0.25F;         // degrees per dragged pixel
-    float zoomSpeed = 0.18F;          // per wheel notch (multiplicative)
-    float minDistance = 1.5F;
-    float maxDistance = 150.0F;
-    float minPitch = -85.0F;          // near-pole clamps keep lookAt stable
-    float maxPitch = 85.0F;
+    float m_orbitSpeed = 0.25F;         // degrees per dragged pixel
+    float m_zoomSpeed = 0.18F;          // per wheel notch (multiplicative)
+    float m_minDistance = 1.5F;
+    float m_maxDistance = 150.0F;
+    float m_minPitch = -85.0F;          // near-pole clamps keep lookAt stable
+    float m_maxPitch = 85.0F;
     // Damp time-constants, seconds: how fast the rendered state catches up
     // with the desired one. Larger = lazier. 0 = hard lock (no damping).
-    float rotationSmoothing = 0.075F;
-    float zoomSmoothing = 0.05F;
-    float panSmoothing = 0.09F;
+    float m_rotationSmoothing = 0.075F;
+    float m_zoomSmoothing = 0.05F;
+    float m_panSmoothing = 0.09F;
     // Follow lag behind the moving target. Hard-locked (0) on purpose: any
     // softness here lets the character slide off-center while strafing and
     // the whole rig reads as "running away from the camera". Damping is for
     // your input (orbit/zoom/pan), not for the followed player.
-    float targetSmoothing = 0.0F;
+    float m_targetSmoothing = 0.0F;
 
     // --- input handlers (feed per-frame deltas, only while the drag holds) ---
     void orbitDrag(float deltaX, float deltaY)
     {
-        yaw -= deltaX * orbitSpeed;
-        pitch += deltaY * orbitSpeed; // grab-the-world, as in the old orbit
-        yaw = wrapDegrees(yaw);
-        pitch = glm::clamp(pitch, minPitch, maxPitch);
+        m_yaw -= deltaX * m_orbitSpeed;
+        m_pitch += deltaY * m_orbitSpeed; // grab-the-world, as in the old orbit
+        m_yaw = wrapDegrees(m_yaw);
+        m_pitch = glm::clamp(m_pitch, m_minPitch, m_maxPitch);
     }
 
     // `worldUnitsPerPixel` â€” view-plane world size of one screen pixel at the
@@ -64,18 +64,18 @@ public:
     {
         // Grab-the-world: dragging right slides the scene right, i.e. the
         // focus point moves left along the view plane (and up for drag down).
-        panOffset -= right() * (deltaX * worldUnitsPerPixel);
-        panOffset += up() * (deltaY * worldUnitsPerPixel);
+        m_panOffset -= right() * (deltaX * worldUnitsPerPixel);
+        m_panOffset += up() * (deltaY * worldUnitsPerPixel);
     }
 
     void zoomStep(float wheelDelta)
     {
-        const float scale = std::exp(-wheelDelta * zoomSpeed);
-        distance = glm::clamp(distance * scale, minDistance, maxDistance);
+        const float scale = std::exp(-wheelDelta * m_zoomSpeed);
+        m_distance = glm::clamp(m_distance * scale, m_minDistance, m_maxDistance);
     }
 
     // Drops the pan offset (F key: frame the followed target again).
-    void recenter() { panOffset = glm::vec3{0.0F}; }
+    void recenter() { m_panOffset = glm::vec3{0.0F}; }
 
     // Damps the rendered state toward the desired one; call once per frame
     // with the frame delta in seconds (no-op for dt <= 0).
@@ -85,11 +85,11 @@ public:
             return;
         }
         ensureSmoothed();
-        m_smoothYaw = dampAngle(m_smoothYaw, yaw, rotationSmoothing, deltaTime);
-        m_smoothPitch += (pitch - m_smoothPitch) * dampFactor(rotationSmoothing, deltaTime);
-        m_smoothDistance += (distance - m_smoothDistance) * dampFactor(zoomSmoothing, deltaTime);
-        m_smoothTarget += (target - m_smoothTarget) * dampFactor(targetSmoothing, deltaTime);
-        m_smoothPanOffset += (panOffset - m_smoothPanOffset) * dampFactor(panSmoothing, deltaTime);
+        m_smoothYaw = dampAngle(m_smoothYaw, m_yaw, m_rotationSmoothing, deltaTime);
+        m_smoothPitch += (m_pitch - m_smoothPitch) * dampFactor(m_rotationSmoothing, deltaTime);
+        m_smoothDistance += (m_distance - m_smoothDistance) * dampFactor(m_zoomSmoothing, deltaTime);
+        m_smoothTarget += (m_target - m_smoothTarget) * dampFactor(m_targetSmoothing, deltaTime);
+        m_smoothPanOffset += (m_panOffset - m_smoothPanOffset) * dampFactor(m_panSmoothing, deltaTime);
     }
 
     // --- rendered state (post-damping; this is what is on screen) -----------
@@ -148,7 +148,7 @@ public:
 
     [[nodiscard]] glm::mat4 projectionMatrix(float aspectRatio) const
     {
-        return glm::perspective(glm::radians(fov), aspectRatio, 0.1F, 1000.0F);
+        return glm::perspective(glm::radians(m_fov), aspectRatio, 0.1F, 1000.0F);
     }
 
 private:
@@ -157,19 +157,19 @@ private:
     // (selftests, setup) yields correct matrices without a forced update().
     mutable glm::vec3 m_smoothTarget{0.0F};
     mutable glm::vec3 m_smoothPanOffset{0.0F};
-    mutable float m_smoothYaw = yaw;
-    mutable float m_smoothPitch = pitch;
-    mutable float m_smoothDistance = distance;
+    mutable float m_smoothYaw = m_yaw;
+    mutable float m_smoothPitch = m_pitch;
+    mutable float m_smoothDistance = m_distance;
     mutable bool m_smoothedValid = false;
 
     void ensureSmoothed() const
     {
         if (!m_smoothedValid) {
-            m_smoothTarget = target;
-            m_smoothPanOffset = panOffset;
-            m_smoothYaw = yaw;
-            m_smoothPitch = pitch;
-            m_smoothDistance = distance;
+            m_smoothTarget = m_target;
+            m_smoothPanOffset = m_panOffset;
+            m_smoothYaw = m_yaw;
+            m_smoothPitch = m_pitch;
+            m_smoothDistance = m_distance;
             m_smoothedValid = true;
         }
     }

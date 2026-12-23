@@ -42,11 +42,11 @@ void DemoSession::bootstrap()
         stageBegin = now;
     };
     // Scene-wide toggles the panels edit and the systems read.
-    registry.ctx().emplace<DebugSettings>();
+    m_registry.ctx().emplace<DebugSettings>();
     // Filled by the bootstrap below; a default entry keeps the loop running
     // even when the renderer fails to initialize (handles stay 0 = invalid).
-    registry.ctx().emplace<RenderAssets>();
-    game::installAvatarHooks(scene);
+    m_registry.ctx().emplace<RenderAssets>();
+    game::installAvatarHooks(m_scene);
 
     {
         const std::filesystem::path assetsDir{CANDY_ASSETS_DIR};
@@ -59,11 +59,11 @@ void DemoSession::bootstrap()
             if (!image) {
                 throw std::runtime_error(image.error().message);
             }
-            return renderer.createTexture(*image, srgb);
+            return m_renderer.createTexture(*image, srgb);
         };
-        engine::Log::info("Scene '{}' loaded: {} entities from {}", document.name,
-            document.entities.size(), project.startupScene.string());
-        for (const auto& entity : document.entities) {
+        engine::Log::info("Scene '{}' loaded: {} entities from {}", m_document.name,
+            m_document.entities.size(), m_project.startupScene.string());
+        for (const auto& entity : m_document.entities) {
             const auto position = std::get<glm::vec3>(engine::property(entity.components.at("Transform"), "position"));
             engine::Log::info("Authored entity {} position [{}, {}, {}]", entity.id.value.string(), position.x, position.y, position.z);
         }
@@ -100,34 +100,34 @@ void DemoSession::bootstrap()
         });
 
         {
-            rendererReady = true;
-            const auto [framebufferWidth, framebufferHeight] = window.framebufferSize();
-            renderer.resize(framebufferWidth, framebufferHeight);
+            m_rendererReady = true;
+            const auto [framebufferWidth, framebufferHeight] = m_window.framebufferSize();
+            m_renderer.resize(framebufferWidth, framebufferHeight);
 
             // Normal projects instantiate terrain through their scene document.
             // The legacy avatar demo still needs a floor for terrain-free projects.
-            const auto terrains = registry.view<const engine::AssetRef<engine::TerrainAsset>>();
+            const auto terrains = m_registry.view<const engine::AssetRef<engine::TerrainAsset>>();
             if (terrains.begin() == terrains.end()) {
-                const auto id = adapterRegistry.import("terrain/demo.terrain.yaml", engine::AssetType::Terrain);
+                const auto id = m_adapterRegistry.import("terrain/demo.terrain.yaml", engine::AssetType::Terrain);
                 engine::EntityDescription floor;
                 floor.components.emplace("Name", engine::describe("Name"));
                 engine::setProperty(floor.components.at("Name"), "value", std::string{"Demo floor"});
                 floor.components.emplace("Transform", engine::describe("Transform"));
                 floor.components.emplace("Terrain", engine::describe("Terrain"));
                 engine::setProperty(floor.components.at("Terrain"), "asset", id);
-                terrainEntity = engine::instantiateRoot(scene, floor, &adapterStore);
+                m_terrainEntity = engine::instantiateRoot(m_scene, floor, &m_adapterStore);
             } else {
-                terrainEntity = *terrains.begin();
+                m_terrainEntity = *terrains.begin();
             }
-            const auto* terrainAsset = registry.get<engine::AssetRef<engine::TerrainAsset>>(terrainEntity).get();
+            const auto* terrainAsset = m_registry.get<engine::AssetRef<engine::TerrainAsset>>(m_terrainEntity).get();
             if (!terrainAsset) { throw std::runtime_error("Terrain resource is unavailable"); }
             const auto& terrain = terrainAsset->cpu;
-            physics = &scene.ensurePhysics();
+            m_physics = &m_scene.ensurePhysics();
             startupStage("scene terrain resource and collider");
 
             const glm::vec3 spawn{0.0F, terrain.heightAt(0.0F, 0.0F) + 2.0F, 0.0F};
-            camera.target = spawn; // capsule center â‰ˆ chest height of the avatar
-            camera.distance = 7.0F;
+            m_camera.m_target = spawn; // capsule center â‰ˆ chest height of the avatar
+            m_camera.m_distance = 7.0F;
 
             // Fallback capsule (0.4 radius + 1.0 cylinder = 1.8 m tall), used
             // only when the model fails to load; otherwise rebuilt from the
@@ -136,10 +136,10 @@ void DemoSession::bootstrap()
             engine::CapsuleFit playerCapsule{0.4F, 1.0F};
             AvatarFit avatarFit;
 
-            avatar = scene.createEntity("avatar");
-            registry.emplace<engine::WorldTransform>(avatar);
-            registry.emplace<game::PlayerTag>(avatar);
-            registry.emplace<LocomotionInput>(avatar);
+            m_avatar = m_scene.createEntity("avatar");
+            m_registry.emplace<engine::WorldTransform>(m_avatar);
+            m_registry.emplace<game::PlayerTag>(m_avatar);
+            m_registry.emplace<LocomotionInput>(m_avatar);
 
             auto loadedRig = dragonLoad.get();
             if (auto& dragon = loadedRig.first; dragon) {
@@ -165,19 +165,19 @@ void DemoSession::bootstrap()
                     uploadImage(loadedRig.second[1], false),
                     uploadImage(loadedRig.second[2], false),
                 };
-                const engine::MeshHandle dragonMesh = renderer.uploadMesh(dragon->meshes().front());
+                const engine::MeshHandle dragonMesh = m_renderer.uploadMesh(dragon->meshes().front());
 
                 // The Model is shared, not owned by the entity: Animator holds
                 // a const Model& and both must keep stable addresses while the
                 // pools move components around.
                 auto model = std::make_shared<engine::Model>(std::move(*dragon));
-                registry.emplace<engine::ModelHandle>(avatar, engine::ModelHandle{model});
-                registry.emplace<engine::AnimatorC>(
-                    avatar, engine::AnimatorC{std::make_unique<engine::Animator>(*model)});
-                registry.emplace<engine::SkinnedMeshRenderer>(
-                    avatar, engine::SkinnedMeshRenderer{dragonMesh, dragonTextures});
+                m_registry.emplace<engine::ModelHandle>(m_avatar, engine::ModelHandle{model});
+                m_registry.emplace<engine::AnimatorC>(
+                    m_avatar, engine::AnimatorC{std::make_unique<engine::Animator>(*model)});
+                m_registry.emplace<engine::SkinnedMeshRenderer>(
+                    m_avatar, engine::SkinnedMeshRenderer{dragonMesh, dragonTextures});
 
-                engine::Animator& animator = *registry.get<engine::AnimatorC>(avatar).animator;
+                engine::Animator& animator = *m_registry.get<engine::AnimatorC>(m_avatar).animator;
                 animator.play(1); // clip 0 is the DAE's built-in stub
 
                 // Animation switching is signal-driven: the loop pumps these
@@ -187,41 +187,41 @@ void DemoSession::bootstrap()
                 // LocomotionInput component (last pressed key wins; releasing
                 // one of two held keys falls back to the other, releasing both
                 // lands on idle); 1/2/3 switch clips manually.
-                input.addActionOnPress(GLFW_KEY_W, [this] {
-                    if (auto* locomotion = registry.try_get<LocomotionInput>(avatar)) {
+                m_input.addActionOnPress(GLFW_KEY_W, [this] {
+                    if (auto* locomotion = m_registry.try_get<LocomotionInput>(m_avatar)) {
                         locomotion->walkHeld = true;
                     }
                     resolveLocomotionClip();
                 });
-                input.addActionOnRelease(GLFW_KEY_W, [this] {
-                    if (auto* locomotion = registry.try_get<LocomotionInput>(avatar)) {
+                m_input.addActionOnRelease(GLFW_KEY_W, [this] {
+                    if (auto* locomotion = m_registry.try_get<LocomotionInput>(m_avatar)) {
                         locomotion->walkHeld = false;
                     }
                     resolveLocomotionClip();
                 });
-                input.addActionOnPress(GLFW_KEY_S, [this] {
-                    if (auto* locomotion = registry.try_get<LocomotionInput>(avatar)) {
+                m_input.addActionOnPress(GLFW_KEY_S, [this] {
+                    if (auto* locomotion = m_registry.try_get<LocomotionInput>(m_avatar)) {
                         locomotion->backHeld = true;
                     }
                     resolveLocomotionClip();
                 });
-                input.addActionOnRelease(GLFW_KEY_S, [this] {
-                    if (auto* locomotion = registry.try_get<LocomotionInput>(avatar)) {
+                m_input.addActionOnRelease(GLFW_KEY_S, [this] {
+                    if (auto* locomotion = m_registry.try_get<LocomotionInput>(m_avatar)) {
                         locomotion->backHeld = false;
                     }
                     resolveLocomotionClip();
                 });
-                input.addActionOnPress(GLFW_KEY_1, [this] { crossFadeAvatarTo(1); }); // Idle
-                input.addActionOnPress(GLFW_KEY_2, [this] { crossFadeAvatarTo(2); }); // Walking
-                input.addActionOnPress(GLFW_KEY_3, [this] { crossFadeAvatarTo(3); }); // Back-pedal
+                m_input.addActionOnPress(GLFW_KEY_1, [this] { crossFadeAvatarTo(1); }); // Idle
+                m_input.addActionOnPress(GLFW_KEY_2, [this] { crossFadeAvatarTo(2); }); // Walking
+                m_input.addActionOnPress(GLFW_KEY_3, [this] { crossFadeAvatarTo(3); }); // Back-pedal
 
                 // IK chains: shoulder -> elbow -> wrist of the right arm, and
                 // both legs down to the ankles (the same bone names the
                 // ragdoll's part table uses). Attached once, updated per frame,
                 // reset when the ragdoll takes over.
-                auto& armComponent = registry.emplace<AvatarArmReach>(avatar);
+                auto& armComponent = m_registry.emplace<AvatarArmReach>(m_avatar);
                 armComponent.value.attach(animator);
-                auto& feetComponent = registry.emplace<AvatarFootGrounding>(avatar);
+                auto& feetComponent = m_registry.emplace<AvatarFootGrounding>(m_avatar);
                 feetComponent.value.attach(animator, *model, avatarFit.scale, avatarFit.bindBottomY);
 
                 startupStage("avatar GPU upload and IK setup");
@@ -243,20 +243,20 @@ void DemoSession::bootstrap()
                 engine::Log::error("dragon failed: {}", dragon.error().message);
             }
 
-            registry.emplace<AvatarFit>(avatar, avatarFit);
+            m_registry.emplace<AvatarFit>(m_avatar, avatarFit);
 
             // The capsule follows the avatar's skeleton, so the model has to
             // load (or the fallback fit apply) before the player is created.
-            registry.emplace<engine::PlayerControllerC>(avatar,
+            m_registry.emplace<engine::PlayerControllerC>(m_avatar,
                 engine::PlayerControllerC{std::make_unique<engine::PlayerController>(
-                    *physics, spawn, playerCapsule)});
+                    *m_physics, spawn, playerCapsule)});
 
-            const engine::MeshHandle boxMesh = renderer.uploadMesh(engine::makeBoxMesh({0.5F, 0.5F, 0.5F}));
-            const engine::MeshHandle sphereMesh = renderer.uploadMesh(engine::makeSphereMesh(0.5F));
-            const engine::MeshHandle cylinderMesh = renderer.uploadMesh(engine::makeCylinderMesh(0.5F, 1.0F));
+            const engine::MeshHandle boxMesh = m_renderer.uploadMesh(engine::makeBoxMesh({0.5F, 0.5F, 0.5F}));
+            const engine::MeshHandle sphereMesh = m_renderer.uploadMesh(engine::makeSphereMesh(0.5F));
+            const engine::MeshHandle cylinderMesh = m_renderer.uploadMesh(engine::makeCylinderMesh(0.5F, 1.0F));
 
             // Scene-wide handles the systems read (prop spawn, debug overlays).
-            registry.ctx().get<game::RenderAssets>()
+            m_registry.ctx().get<game::RenderAssets>()
                 = game::RenderAssets{boxMesh, sphereMesh, cylinderMesh};
         }
     }

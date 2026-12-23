@@ -64,9 +64,9 @@ namespace editor::detail
     {
         try
         {
-            history.travel(world->scene.document, redo);
-            dirty = !savedRevision || history.revision() != *savedRevision;
-            if (onChanged) { onChanged(); }
+            m_history.travel(m_world->scene.document, redo);
+            m_dirty = !m_savedRevision || m_history.revision() != *m_savedRevision;
+            if (m_onChanged) { m_onChanged(); }
         }
         catch (const std::exception &error) { message(error.what()); }
     }
@@ -75,8 +75,8 @@ namespace editor::detail
     {
         try
         {
-            pendingEdits.push_back([this, ids = selectedSubtrees(*world->scene.runtime, selection)] {
-                history.removeEntities(world->scene.document, ids);
+            m_pendingEdits.push_back([this, ids = selectedSubtrees(*m_world->scene.runtime, selection)] {
+                m_history.removeEntities(m_world->scene.document, ids);
             });
         }
         catch (const std::exception &error) { message(error.what()); }
@@ -86,7 +86,7 @@ namespace editor::detail
     {
         try
         {
-            const auto ids = selectedSubtrees(*world->scene.runtime, selection);
+            const auto ids = selectedSubtrees(*m_world->scene.runtime, selection);
             std::map<engine::EntityId, engine::EntityId> remap;
             for (const auto id : ids) { remap.emplace(id, engine::EntityId::generate()); }
             std::vector<engine::EntityDescription> copies;
@@ -99,8 +99,8 @@ namespace editor::detail
                 else { next.click(copy.id, true); }
                 copies.push_back(std::move(copy));
             }
-            pendingEdits.push_back([this, &selection, copies = std::move(copies), next = std::move(next)]() mutable {
-                history.createEntities(world->scene.document, copies);
+            m_pendingEdits.push_back([this, &selection, copies = std::move(copies), next = std::move(next)]() mutable {
+                m_history.createEntities(m_world->scene.document, copies);
                 selection = std::move(next);
             });
         }
@@ -109,61 +109,61 @@ namespace editor::detail
 
     void EditorDocument::resetHistory()
     {
-        history.attach(world->scene.runtime.get(), &world->assets);
-        savedRevision = history.revision();
-        if (onReset)
+        m_history.attach(m_world->scene.runtime.get(), &m_world->assets);
+        m_savedRevision = m_history.revision();
+        if (m_onReset)
         {
-            onReset();
+            m_onReset();
         }
-        pendingEdits.clear();
+        m_pendingEdits.clear();
     }
 
     void EditorDocument::save()
     {
-        history.commit(world->scene.document);
-        world->scene.document.save(sceneFile, &world->registry);
-        dirty = false;
-        savedRevision = history.revision();
-        message("Saved scene: " + sceneFile.string());
+        m_history.commit(m_world->scene.document);
+        m_world->scene.document.save(m_sceneFile, &m_world->registry);
+        m_dirty = false;
+        m_savedRevision = m_history.revision();
+        message("Saved scene: " + m_sceneFile.string());
     }
 
     EditorDocument::EditorDocument(const engine::ProjectContext &project, engine::Renderer &sourceRenderer)
-        : renderer(sourceRenderer), world(std::make_unique<ProjectWorld>(project, sourceRenderer)),
-          sceneFile(project.startupScene)
+        : m_renderer(sourceRenderer), m_world(std::make_unique<ProjectWorld>(project, sourceRenderer)),
+          m_sceneFile(project.startupScene)
     {
-        history.attach(world->scene.runtime.get(), &world->assets);
+        m_history.attach(m_world->scene.runtime.get(), &m_world->assets);
     }
 
     const engine::EntityDescription *EditorDocument::lookup(engine::EntityId id) const
     {
-        return history.lookup(world->scene.document, id);
+        return m_history.lookup(m_world->scene.document, id);
     }
 
     void EditorDocument::addComponent(engine::EntityId id, engine::ComponentDescription component)
     {
-        pendingEdits.push_back([this, id, component = std::move(component)] {
-            history.addComponent(world->scene.document, id, component);
+        m_pendingEdits.push_back([this, id, component = std::move(component)] {
+            m_history.addComponent(m_world->scene.document, id, component);
         });
     }
 
     void EditorDocument::removeComponent(engine::EntityId id, std::string type)
     {
-        pendingEdits.push_back([this, id, type = std::move(type)] {
-            history.removeComponent(world->scene.document, id, type);
+        m_pendingEdits.push_back([this, id, type = std::move(type)] {
+            m_history.removeComponent(m_world->scene.document, id, type);
         });
     }
 
     void EditorDocument::setComponent(engine::EntityId id, engine::ComponentDescription component)
     {
-        pendingEdits.push_back([this, id, component = std::move(component)] {
-            history.setComponent(world->scene.document, id, component);
+        m_pendingEdits.push_back([this, id, component = std::move(component)] {
+            m_history.setComponent(m_world->scene.document, id, component);
         });
     }
 
     void EditorDocument::reparent(engine::EntityId id, engine::EntityId parent)
     {
-        pendingEdits.push_back([this, id, parent] {
-            history.reparent(world->scene.document, id, parent);
+        m_pendingEdits.push_back([this, id, parent] {
+            m_history.reparent(m_world->scene.document, id, parent);
         });
     }
 
@@ -171,22 +171,22 @@ namespace editor::detail
     {
         try
         {
-            if (editBegin) { history.begin(world->scene.document); }
-            for (auto &edit : pendingEdits)
+            if (m_editBegin) { m_history.begin(m_world->scene.document); }
+            for (auto &edit : m_pendingEdits)
             {
                 try
                 {
                     edit();
-                    if (onChanged) { onChanged(); }
+                    if (m_onChanged) { m_onChanged(); }
                 }
                 catch (const std::exception &error) { message(error.what()); }
             }
-            if (editEnd || !interacting) { history.commit(world->scene.document); }
+            if (m_editEnd || !interacting) { m_history.commit(m_world->scene.document); }
         }
         catch (const std::exception &error) { message(error.what()); }
-        pendingEdits.clear();
-        dirty = !savedRevision || history.revision() != *savedRevision;
-        editBegin = editEnd = false;
+        m_pendingEdits.clear();
+        m_dirty = !m_savedRevision || m_history.revision() != *m_savedRevision;
+        m_editBegin = m_editEnd = false;
     }
 
     void EditorDocument::create(Selection &selection, const std::string &shape)
@@ -199,47 +199,47 @@ namespace editor::detail
             engine::setProperty(primitive, "shape", shape);
             object.components.emplace("Primitive", std::move(primitive));
         }
-        pendingEdits.push_back([this, &selection, object = std::move(object)] {
-            history.createEntities(world->scene.document, {object});
+        m_pendingEdits.push_back([this, &selection, object = std::move(object)] {
+            m_history.createEntities(m_world->scene.document, {object});
             selection.single(object.id);
         });
     }
 
     void EditorDocument::saveAs(const std::filesystem::path &file)
     {
-        history.commit(world->scene.document);
-        world->scene.document.save(file, &world->registry);
-        sceneFile = file;
-        savedRevision = history.revision();
-        dirty = false;
+        m_history.commit(m_world->scene.document);
+        m_world->scene.document.save(file, &m_world->registry);
+        m_sceneFile = file;
+        m_savedRevision = m_history.revision();
+        m_dirty = false;
     }
 
     void EditorDocument::newScene()
     {
         engine::SceneInstance candidate;
         candidate.document.name = "Untitled";
-        candidate.runtime = engine::instantiate(candidate.document.entities, &world->assets);
-        world->scene = std::move(candidate);
-        sceneFile.clear();
+        candidate.runtime = engine::instantiate(candidate.document.entities, &m_world->assets);
+        m_world->scene = std::move(candidate);
+        m_sceneFile.clear();
         resetHistory();
-        savedRevision.reset();
-        dirty = true;
+        m_savedRevision.reset();
+        m_dirty = true;
     }
 
     void EditorDocument::openScene(const std::filesystem::path &file)
     {
-        world->scene.open(file, world->registry, &world->assets);
-        sceneFile = file;
-        dirty = false;
+        m_world->scene.open(file, m_world->registry, &m_world->assets);
+        m_sceneFile = file;
+        m_dirty = false;
         resetHistory();
     }
 
     void EditorDocument::openProject(const std::filesystem::path &file)
     {
-        auto candidate = std::make_unique<ProjectWorld>(engine::ProjectContext::load(file), renderer);
-        world = std::move(candidate);
-        sceneFile = world->project.startupScene;
-        dirty = false;
+        auto candidate = std::make_unique<ProjectWorld>(engine::ProjectContext::load(file), m_renderer);
+        m_world = std::move(candidate);
+        m_sceneFile = m_world->project.startupScene;
+        m_dirty = false;
         resetHistory();
     }
 }

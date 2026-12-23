@@ -29,30 +29,30 @@ namespace editor::detail
             std::vector<Operation> operations;
             size_t before = 0, after = 0;
         };
-        engine::SceneDocument *owner = nullptr;
-        engine::Scene *runtime = nullptr;
-        engine::AssetStore *assets = nullptr;
-        std::map<engine::EntityId, size_t> index;
-        std::vector<Entry> past, future;
-        std::optional<Entry> start;
-        bool grouping = false;
-        size_t current = 0, serial = 0;
+        engine::SceneDocument *m_owner = nullptr;
+        engine::Scene *m_runtime = nullptr;
+        engine::AssetStore *m_assets = nullptr;
+        std::map<engine::EntityId, size_t> m_index;
+        std::vector<Entry> m_past, m_future;
+        std::optional<Entry> m_start;
+        bool m_grouping = false;
+        size_t m_current = 0, m_serial = 0;
 
         void bind(engine::SceneDocument &doc)
         {
-            if (owner && owner != &doc) { throw std::runtime_error("History belongs to another scene"); }
-            if (!owner)
+            if (m_owner && m_owner != &doc) { throw std::runtime_error("History belongs to another scene"); }
+            if (!m_owner)
             {
                 std::map<engine::EntityId, size_t> next;
                 for (size_t i = 0; i < doc.entities.size(); ++i) { next.emplace(doc.entities[i].id, i); }
-                index.swap(next);
-                owner = &doc;
+                m_index.swap(next);
+                m_owner = &doc;
             }
         }
         engine::EntityDescription &object(engine::SceneDocument &doc, engine::EntityId id)
         {
             bind(doc);
-            return doc.entities.at(index.at(id));
+            return doc.entities.at(m_index.at(id));
         }
         static const std::string &componentType(const ComponentEdit &edit)
         { return edit.after ? edit.after->type : edit.before->type; }
@@ -71,30 +71,30 @@ namespace editor::detail
         }
         void executeRuntime(const Operation &operation, bool forward)
         {
-            if (!runtime) { return; }
+            if (!m_runtime) { return; }
             std::visit([&](const auto &edit) {
                 using T = std::decay_t<decltype(edit)>;
                 if constexpr (std::is_same_v<T, ComponentEdit>)
                 {
                     const auto &from = forward ? edit.before : edit.after;
                     const auto &to = forward ? edit.after : edit.before;
-                    if (!to) { runtime->removeComponent(edit.id, from->type, assets); }
-                    else if (!from) { runtime->addComponent(edit.id, *to, assets); }
+                    if (!to) { m_runtime->removeComponent(edit.id, from->type, m_assets); }
+                    else if (!from) { m_runtime->addComponent(edit.id, *to, m_assets); }
                     else {
                         auto component = *to;
                         if (edit.patch) {
-                            component = object(*owner, edit.id).components.at(to->type);
+                            component = object(*m_owner, edit.id).components.at(to->type);
                             for (const auto &[name, value] : to->properties) { component.properties[name] = value; }
                         }
-                        runtime->setComponent(edit.id, component, assets);
+                        m_runtime->setComponent(edit.id, component, m_assets);
                     }
                 }
                 else if constexpr (std::is_same_v<T, ParentEdit>)
-                { runtime->setParent(edit.id, forward ? edit.after : edit.before); }
+                { m_runtime->setParent(edit.id, forward ? edit.after : edit.before); }
                 else
                 {
-                    if (edit.created == forward) { runtime->createEntity(edit.object, assets); }
-                    else { runtime->removeEntity(edit.object.id); }
+                    if (edit.created == forward) { m_runtime->createEntity(edit.object, m_assets); }
+                    else { m_runtime->removeEntity(edit.object.id); }
                 }
             }, operation);
         }
@@ -177,11 +177,11 @@ namespace editor::detail
                 }
                 for (auto &item : inserted) { storage[next.at(item.id)] = std::move(item); }
                 doc.entities.swap(storage);
-                index.swap(next);
+                m_index.swap(next);
             }
             for (auto &value : components)
             {
-                auto &target = doc.entities[index.at(value.id)].components;
+                auto &target = doc.entities[m_index.at(value.id)].components;
                 if (value.value.empty()) { target.erase(value.type); }
                 else if (const auto found = target.find(value.type); found != target.end())
                 { std::swap(found->second, value.value.begin()->second); }
@@ -190,7 +190,7 @@ namespace editor::detail
             for (const auto &operation : entry.operations)
             {
                 if (const auto *edit = std::get_if<ParentEdit>(&operation))
-                { doc.entities[index.at(edit->id)].parent = forward ? edit->after : edit->before; }
+                { doc.entities[m_index.at(edit->id)].parent = forward ? edit->after : edit->before; }
             }
         }
         void record(engine::SceneDocument &doc, Entry entry, bool structural = false)
@@ -199,12 +199,12 @@ namespace editor::detail
             std::erase_if(entry.operations, empty);
             if (entry.operations.empty()) { return; }
             if (structural) { commit(doc); }
-            entry.before = current;
-            entry.after = serial + 1;
+            entry.before = m_current;
+            entry.after = m_serial + 1;
             std::optional<Entry> combined;
-            if (grouping)
+            if (m_grouping)
             {
-                combined = start ? *start : Entry{{}, current, serial + 1};
+                combined = m_start ? *m_start : Entry{{}, m_current, m_serial + 1};
                 for (const auto &operation : entry.operations)
                 {
                     const auto found = std::ranges::find_if(combined->operations, [&](const Operation &old) {
@@ -235,13 +235,13 @@ namespace editor::detail
                     }
                     else { std::get<ParentEdit>(*found).after = std::get<ParentEdit>(operation).after; }
                 }
-                combined->after = serial + 1;
+                combined->after = m_serial + 1;
             }
-            reserve(past);
+            reserve(m_past);
             execute(doc, entry, true);
-            if (grouping) { start.swap(combined); }
-            else { past.push_back(std::move(entry)); future.clear(); }
-            current = ++serial;
+            if (m_grouping) { m_start.swap(combined); }
+            else { m_past.push_back(std::move(entry)); m_future.clear(); }
+            m_current = ++m_serial;
         }
 
     public:
@@ -249,28 +249,28 @@ namespace editor::detail
         SceneHistory(const SceneHistory &) = delete;
         SceneHistory &operator=(const SceneHistory &) = delete;
         void attach(engine::Scene *scene, engine::AssetStore *store = nullptr)
-        { clear(); runtime = scene; assets = store; }
-        size_t revision() const { return current; }
-        bool canUndo() const { return !past.empty() || bool(start); }
-        bool canRedo() const { return !future.empty(); }
+        { clear(); m_runtime = scene; m_assets = store; }
+        size_t revision() const { return m_current; }
+        bool canUndo() const { return !m_past.empty() || bool(m_start); }
+        bool canRedo() const { return !m_future.empty(); }
         const engine::EntityDescription *lookup(engine::SceneDocument &doc, engine::EntityId id)
         {
             bind(doc);
-            const auto found = index.find(id);
-            return found == index.end() ? nullptr : &doc.entities[found->second];
+            const auto found = m_index.find(id);
+            return found == m_index.end() ? nullptr : &doc.entities[found->second];
         }
         void clear()
         {
-            past.clear(); future.clear(); start.reset(); index.clear(); owner = nullptr;
-            grouping = false; current = serial = 0;
+            m_past.clear(); m_future.clear(); m_start.reset(); m_index.clear(); m_owner = nullptr;
+            m_grouping = false; m_current = m_serial = 0;
         }
-        void begin(engine::SceneDocument &doc) { bind(doc); grouping = true; }
+        void begin(engine::SceneDocument &doc) { bind(doc); m_grouping = true; }
         void commit(const engine::SceneDocument &doc)
         {
-            if (owner && owner != &doc) { throw std::runtime_error("History belongs to another scene"); }
-            if (start)
+            if (m_owner && m_owner != &doc) { throw std::runtime_error("History belongs to another scene"); }
+            if (m_start)
             {
-                for (auto &operation : start->operations) {
+                for (auto &operation : m_start->operations) {
                     auto *edit = std::get_if<ComponentEdit>(&operation);
                     if (!edit || !edit->patch) { continue; }
                     auto &before = edit->before->properties;
@@ -282,12 +282,12 @@ namespace editor::detail
                         } else { ++it; }
                     }
                 }
-                std::erase_if(start->operations, empty);
-                if (!start->operations.empty())
-                { past.push_back(std::move(*start)); future.clear(); }
-                else { current = start->before; }
+                std::erase_if(m_start->operations, empty);
+                if (!m_start->operations.empty())
+                { m_past.push_back(std::move(*m_start)); m_future.clear(); }
+                else { m_current = m_start->before; }
             }
-            start.reset(); grouping = false;
+            m_start.reset(); m_grouping = false;
         }
         void addComponent(engine::SceneDocument &doc, engine::EntityId id, const engine::ComponentDescription &component)
         {
@@ -300,7 +300,7 @@ namespace editor::detail
         void setComponent(engine::SceneDocument &doc, engine::EntityId id, const engine::ComponentDescription &component)
         {
             edit(doc, [&](auto &snapshot) {
-                snapshot.entities.at(index.at(id)).components.at(component.type) = component;
+                snapshot.entities.at(m_index.at(id)).components.at(component.type) = component;
             });
         }
         void reparent(engine::SceneDocument &doc, engine::EntityId id, engine::EntityId parent)
@@ -353,7 +353,7 @@ namespace editor::detail
             std::map<engine::EntityId, size_t> pending;
             for (size_t i = 0; i < objects.size(); ++i)
             {
-                if (!objects[i].id || index.contains(objects[i].id) || !pending.emplace(objects[i].id, i).second)
+                if (!objects[i].id || m_index.contains(objects[i].id) || !pending.emplace(objects[i].id, i).second)
                 { throw std::runtime_error("Duplicate entity ID"); }
             }
             std::set<engine::EntityId> created;
@@ -361,7 +361,7 @@ namespace editor::detail
             {
                 const auto ready = std::ranges::find_if(pending, [&](const auto &item) {
                     const auto parent = objects[item.second].parent;
-                    return !parent || index.contains(parent) || created.contains(parent);
+                    return !parent || m_index.contains(parent) || created.contains(parent);
                 });
                 if (ready == pending.end()) { throw std::runtime_error("Missing parent or hierarchy cycle"); }
                 entry.operations.emplace_back(EntityEdit{objects[ready->second], doc.entities.size() + ready->second, true});
@@ -383,7 +383,7 @@ namespace editor::detail
                 size_t level = 0;
                 for (auto parent = item.parent; parent; parent = object(doc, parent).parent) { ++level; }
                 depth.emplace(id, level);
-                entry.operations.emplace_back(EntityEdit{item, index.at(id), false});
+                entry.operations.emplace_back(EntityEdit{item, m_index.at(id), false});
             }
             for (const auto &item : doc.entities)
             {
@@ -398,12 +398,12 @@ namespace editor::detail
         void travel(engine::SceneDocument &doc, bool redo)
         {
             bind(doc); commit(doc);
-            auto &source = redo ? future : past;
-            auto &destination = redo ? past : future;
+            auto &source = redo ? m_future : m_past;
+            auto &destination = redo ? m_past : m_future;
             if (source.empty()) { return; }
             reserve(destination);
             execute(doc, source.back(), redo);
-            current = redo ? source.back().after : source.back().before;
+            m_current = redo ? source.back().after : source.back().before;
             destination.push_back(std::move(source.back())); source.pop_back();
         }
         void undo(engine::SceneDocument &doc) { travel(doc, false); }

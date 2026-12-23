@@ -133,7 +133,7 @@ PlayerController::PlayerController(PhysicsWorld& world, glm::vec3 spawnPosition,
     JPH::CharacterVirtualSettings settings;
     settings.mShape = new JPH::CapsuleShape(0.5F * fit.height, fit.radius);
     settings.mMaxSlopeAngle = glm::radians(45.0F);
-    settings.mMaxStrength = pushForce;
+    settings.mMaxStrength = m_pushForce;
     // Preserve the former kinematic capsule: pushing is force-limited, but
     // standing on a prop does not add character weight to that prop.
     settings.mMass = 0.0F;
@@ -159,12 +159,12 @@ void PlayerController::update(const Input& input, float deltaSeconds, glm::vec3 
     if (input.isDown(GLFW_KEY_D)) move += right;
     move.y = 0.0F;
     if (glm::dot(move, move) > 0.0F) move = glm::normalize(move);
-    m_walkVelocity = move * walkSpeed;
+    m_walkVelocity = move * m_walkSpeed;
     if (m_enabled && input.pressed(GLFW_KEY_SPACE)
         && m_controller->GetGroundState() == JPH::CharacterBase::EGroundState::OnGround
         && m_controller->GetLinearVelocity().GetY() <= m_controller->GetGroundVelocity().GetY() + 0.1F) {
         auto velocity = m_controller->GetLinearVelocity();
-        velocity.SetY(m_controller->GetGroundVelocity().GetY() + jumpSpeed);
+        velocity.SetY(m_controller->GetGroundVelocity().GetY() + m_jumpSpeed);
         m_controller->SetLinearVelocity(velocity);
         m_velocity.y = velocity.GetY();
     }
@@ -184,7 +184,7 @@ void PlayerController::step(float deltaSeconds)
     }
     vertical = glm::max(-55.0F, vertical - 30.0F * deltaSeconds);
     m_controller->SetLinearVelocity(JPH::Vec3(m_walkVelocity.x, vertical, m_walkVelocity.z));
-    m_controller->SetMaxStrength(glm::max(0.0F, pushForce));
+    m_controller->SetMaxStrength(glm::max(0.0F, m_pushForce));
     JPH::CharacterVirtual::ExtendedUpdateSettings settings;
     settings.mWalkStairsStepUp = JPH::Vec3(0.0F, 0.35F, 0.0F);
     m_controller->ExtendedUpdate(deltaSeconds, JPH::Vec3(0.0F, -30.0F, 0.0F), settings,
