@@ -8,6 +8,10 @@ namespace engine {
 
 struct Hierarchy;
 
+// Composes local matrices from this entity through all ancestors to the root.
+// Nodes without Transform contribute identity. Simulation-driven roots use WorldTransform.
+[[nodiscard]] glm::mat4 worldMatrix(const entt::registry& registry, entt::entity entity);
+
 // Reparents `child` under `parent` (entt::null detaches it to a root). Both
 // sides of the link live in the Hierarchy component: an intrusive sibling list
 // on the parent plus parent/prev/next on the child, so no allocation happens
@@ -19,10 +23,10 @@ void attachToParent(entt::registry& registry, entt::entity child, entt::entity p
 // to the surviving entities that point at it.
 void detachFromParent(entt::registry& registry, entt::entity child, const Hierarchy& hierarchy);
 
-// Recomputes WorldTransform for every hierarchy root and its subtree,
-// parents first. Entities that carry WorldTransform but live outside the
-// hierarchy (physics-driven props) are left untouched — their matrix comes
-// straight from the simulation.
+// Explicitly refreshes world snapshots for consumers that need stored matrices.
+// Does not change local Transform components. Normal scene queries use worldMatrix.
 void updateWorldTransforms(entt::registry& registry);
+// Explicitly refreshes snapshots only for this entity and descendants.
+void updateWorldTransformSubtree(entt::registry& registry, entt::entity entity);
 
 } // namespace engine

@@ -140,7 +140,6 @@ namespace engine
         for (const auto &entity : entities)
         {
             check(bool(entity.id) && index.emplace(entity.id, &entity).second, "zero or duplicate EntityId");
-            check(entity.components.contains("Transform"), "Transform required");
             for (const auto &[type, c] : entity.components)
             {
                 check(type == c.type, "component key mismatch");
@@ -162,6 +161,7 @@ namespace engine
             check(!c.contains("Rigidbody") || c.contains("Collider"), "Rigidbody requires Collider");
             if (c.contains("Terrain"))
             {
+                check(c.contains("Transform"), "Terrain requires Transform");
                 check(bool(get<AssetId>(c.at("Terrain"), "asset")), "Terrain asset required");
                 check(!c.contains("Mesh") && !c.contains("Material") && !c.contains("Collider") && !c.contains("Rigidbody"), "Terrain owns its visual and static collider");
                 const auto &t = c.at("Transform");
@@ -170,6 +170,7 @@ namespace engine
             }
             if (c.contains("Collider"))
             {
+                check(c.contains("Transform"), "Collider requires Transform");
                 check(!entity.parent, "physics must be a root");
                 const auto &t = c.at("Transform");
                 check(get<glm::vec3>(t, "scale") == glm::vec3{1} && get<glm::vec3>(t, "rotation") == glm::vec3{0}, "physics requires unit scale and zero rotation in this version");
@@ -199,12 +200,14 @@ namespace engine
                 const auto entity = scene.createEntity(c.contains("Name") ? get<std::string>(c.at("Name"), "value") : "");
                 created = entity;
                 registry.emplace<EntityId>(entity, description.id);
-                auto &transform = registry.emplace<Transform>(entity);
-                const auto &t = c.at("Transform");
-                transform.setPosition(get<glm::vec3>(t, "position"));
-                transform.setEulerRotation(get<glm::vec3>(t, "rotation"));
-                transform.setScale(get<glm::vec3>(t, "scale"));
-                transform.computeModelMatrix();
+                Transform transform;
+                if (c.contains("Transform")) {
+                    const auto &t = c.at("Transform");
+                    transform.setPosition(get<glm::vec3>(t, "position"));
+                    transform.setEulerRotation(get<glm::vec3>(t, "rotation"));
+                    transform.setScale(get<glm::vec3>(t, "scale"));
+                    registry.emplace<Transform>(entity, transform);
+                }
                 registry.emplace<WorldTransform>(entity, WorldTransform{transform.modelMatrix()});
                 // Keep supported authoring settings in a runtime copy, never aliases.
                 registry.emplace<EntityDescription>(entity, description);
@@ -278,13 +281,56 @@ namespace engine
             }
         }
     }
+    bool updateSceneTransforms(Scene &scene, const std::vector<EntityDescription> &entities)
+    {
+        auto &registry = scene.registry();
+        std::map<EntityId, entt::entity> index;
+        for (const auto &description : entities)
+        {
+            const auto entity = scene.findEntity(description.id);
+            if (entity == entt::null || !registry.all_of<EntityDescription, Transform>(entity)
+                || !description.components.contains("Transform")) { return false; }
+            check(index.emplace(description.id, entity).second, "duplicate transform edit");
+        }
+        // Allocate all authoring copies before touching the live scene.
+        auto copies = entities;
+        for (const auto &description : copies)
+        {
+            const auto found = index.find(description.id);
+            if (found == index.end()) { return false; }
+            auto previous = registry.get<EntityDescription>(found->second);
+            previous.components.at("Transform") = description.components.at("Transform");
+            if (previous != description) { return false; }
+            // Parent links are unchanged. Validate local constraints without requiring
+            // unchanged ancestors to be included in the change set.
+            auto local = description;
+            if (!local.components.contains("Collider") && !local.components.contains("Terrain")) { local.parent = {}; }
+            validate(std::vector{local});
+        }
+        for (auto &description : copies)
+        {
+            const auto entity = index.at(description.id);
+            auto &previous = registry.get<EntityDescription>(entity);
+            if (previous.components.at("Transform") == description.components.at("Transform")) { continue; }
+            const auto &t = description.components.at("Transform");
+            auto &transform = registry.get<Transform>(entity);
+            transform.setPosition(get<glm::vec3>(t, "position"));
+            transform.setEulerRotation(get<glm::vec3>(t, "rotation"));
+            transform.setScale(get<glm::vec3>(t, "scale"));
+            if (const auto *body = registry.try_get<RigidBody>(entity))
+            {
+                scene.physics()->world()->GetBodyInterface().SetPositionAndRotation(
+                    body->body, toPhysics(transform.position()), JPH::Quat::sIdentity(), JPH::EActivation::Activate);
+                registry.get<WorldTransform>(entity).matrix = transform.modelMatrix();
+            }
+            std::swap(previous, description);
+        }
+        return true;
+    }
     entt::entity instantiateRoot(Scene &scene, const EntityDescription &description, AssetStore *assets)
     {
         validate(std::vector{description});
-        for (const auto entity : scene.registry().view<const EntityId>())
-        {
-            check(scene.registry().get<EntityId>(entity) != description.id, "duplicate runtime EntityId");
-        }
+        check(scene.findEntity(description.id) == entt::null, "duplicate runtime EntityId");
         return createRuntimeEntity(scene, description, assets);
     }
     std::unique_ptr<Scene> instantiate(const std::vector<EntityDescription> &entities, AssetStore *assets)

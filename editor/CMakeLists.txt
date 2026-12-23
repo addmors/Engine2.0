@@ -15,7 +15,6 @@ add_executable(candy_editor
     src/EditorInspector.cpp
     src/EditorViewport.cpp
     src/EditorStyle.cpp
-    src/EditorVerification.cpp
 )
 target_link_libraries(candy_editor PRIVATE candy_editor_settings)
 candy_configure_application(candy_editor)

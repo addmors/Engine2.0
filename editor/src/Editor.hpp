@@ -5,7 +5,6 @@
 #include "EditorDocument.hpp"
 #include "EditorHierarchy.hpp"
 #include "EditorInspector.hpp"
-#include "EditorVerification.hpp"
 #include "EditorViewport.hpp"
 #include "EditorWorkspace.hpp"
 #include <engine/application/ApplicationHost.hpp>
@@ -19,7 +18,7 @@ namespace editor
                const engine::ProjectContext &project);
         Editor(const Editor &) = delete;
         Editor &operator=(const Editor &) = delete;
-        int run(unsigned frameLimit, bool verify);
+        int run(unsigned frameLimit);
 
     private:
         detail::EditorEdits editCallbacks();
@@ -43,10 +42,8 @@ namespace editor
         detail::EditorInspector m_inspector;
         detail::EditorAssets m_assets;
         detail::EditorConsole m_console;
-        detail::EditorVerification m_verification;
         bool m_quitting = false;
     };
 
-    int run(engine::ApplicationHost &, const engine::ProjectContext &, unsigned frameLimit,
-            bool verify = false);
+    int run(engine::ApplicationHost &, const engine::ProjectContext &, unsigned frameLimit);
 }

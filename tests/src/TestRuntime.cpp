@@ -43,7 +43,7 @@ std::optional<int> selftest::runCommand(int argc, char *argv[])
 int selftest::runApplication(const engine::application::LaunchOptions &options)
 {
     const auto &[exitCode, selftest, smoke, staticScene, skinnedScene, uiScene, passesScene,
-                 renderer, frameLimit, project, editor, editorVerify] = options;
+                 renderer, frameLimit, project, editor] = options;
     engine::Log::info("starting (selftest: {}, renderer: {})", selftest, renderer);
 
     if (smoke && renderer != "vulkan")

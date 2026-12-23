@@ -18,7 +18,7 @@ namespace editor::detail
         struct Callbacks
         {
             std::function<void(Command)> command;
-            std::function<void(bool)> travel;
+            std::function<void()> undo, redo;
             std::function<void(const std::string &)> create;
             std::function<void()> duplicate, erase;
         };

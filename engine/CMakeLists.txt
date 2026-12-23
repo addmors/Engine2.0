@@ -24,6 +24,7 @@ add_library(engine SHARED
     src/geometry/Primitives.cpp
     src/scene/SceneDocument.cpp
     src/scene/Descriptions.cpp
+    src/scene/SceneUpdates.cpp
     src/scene/Scene.cpp
     src/scene/TransformSystem.cpp
     src/physics/PhysicsWorld.cpp

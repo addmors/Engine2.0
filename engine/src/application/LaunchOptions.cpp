@@ -32,6 +32,9 @@ engine::application::LaunchOptions engine::application::parseLaunchOptions(
     for (size_t index = 0; index < args.size(); ++index) {
         const std::string_view argument{args[index]};
         if (argument == "--check-project") { checkProject = true; }
+        else if (argument == "--editor-verify") {
+            throw std::runtime_error("--editor-verify has been removed; run tests with candy_tests.exe");
+        }
         else if (argument == "--project") {
             if (++index >= args.size()) { throw std::runtime_error("--project requires a file"); }
             project = engine::ProjectContext::load(std::filesystem::path{args[index]});
@@ -97,8 +100,7 @@ engine::application::LaunchOptions engine::application::parseLaunchOptions(
     }
     return {.selftest = selftest, .smoke = smoke, .staticScene = staticScene,
         .skinnedScene = skinnedScene, .uiScene = uiScene, .passesScene = passesScene,
-        .renderer = renderer, .frameLimit = frameLimit, .project = std::move(project), .editor = mode == "editor",
-        .editorVerify = std::ranges::find(args, std::string_view{"--editor-verify"}) != args.end()};
+        .renderer = renderer, .frameLimit = frameLimit, .project = std::move(project), .editor = mode == "editor"};
 }
 
 engine::WindowDesc engine::application::windowDescription(const LaunchOptions& options)

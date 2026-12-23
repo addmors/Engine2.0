@@ -22,27 +22,28 @@ namespace editor::detail
     void EditorInspector::contents(const engine::SceneDocument &document, const engine::AssetRegistry &assets,
                                    const Selection &selection)
     {
-        const auto selected = selection.active;
         if (selection.ids.size() > 1)
         {
             ImGui::Text("%zu objects selected", selection.ids.size());
-            ImGui::TextWrapped("Group gizmo edits all selected objects. Inspector edits the active object.");
+            ImGui::TextWrapped("Select a single object to edit its properties. Use the gizmo to transform the selection.");
+            return;
         }
-        const auto snapshot = document;
-        const auto it = std::ranges::find(snapshot.entities, selected, &engine::EntityDescription::id);
-        if (it == snapshot.entities.end())
+        const auto selected = selection.active;
+        const auto &snapshot = document;
+        const auto *it = findEntity(document, selected);
+        if (!it)
         {
             ImGui::TextUnformatted("Select an object in Hierarchy or viewport.");
             return;
         }
         const auto &object = *it;
         ImGui::TextUnformatted(entityName(object).c_str());
-        if (ImGui::BeginCombo("Parent", object.parent ? entityName(detail::entity(snapshot, object.parent)).c_str()
+        if (ImGui::BeginCombo("Parent", object.parent ? entityName(*findEntity(document, object.parent)).c_str()
                                                       : "Scene root"))
         {
             if (ImGui::Selectable("Scene root", !object.parent))
             {
-                m_edits.change([&](auto &doc) { detail::reparent(doc, selected, {}); });
+                m_edits.reparent(selected, {});
             }
             for (const auto &parent : snapshot.entities)
             {
@@ -53,7 +54,7 @@ namespace editor::detail
                 ImGui::PushID(parent.id.value.string().c_str());
                 if (ImGui::Selectable(entityName(parent).c_str(), parent.id == object.parent))
                 {
-                    m_edits.change([&](auto &doc) { detail::reparent(doc, selected, parent.id); });
+                    m_edits.reparent(selected, parent.id);
                 }
                 ImGui::PopID();
             }
@@ -63,9 +64,9 @@ namespace editor::detail
         {
             ImGui::PushID(name.c_str());
             const bool open = ImGui::CollapsingHeader(name.c_str(), ImGuiTreeNodeFlags_DefaultOpen);
-            if (name != "Transform" && ImGui::SmallButton("Remove component"))
+            if (ImGui::SmallButton("Remove component"))
             {
-                m_edits.change([&](auto &doc) { detail::entity(doc, selected).components.erase(name); });
+                m_edits.removeComponent(selected, name);
             }
             if (open)
             {
@@ -138,10 +139,13 @@ namespace editor::detail
                         }
                         if (changed)
                         {
-                            m_edits.change([&](auto &doc) {
-                                engine::setProperty(detail::entity(doc, selected).components.at(name), field.name,
-                                                    value);
-                            });
+                            auto edited = component;
+                            try
+                            {
+                                engine::setProperty(edited, field.name, value);
+                                m_edits.setComponent(selected, std::move(edited));
+                            }
+                            catch (const std::exception &error) { m_edits.message(error.what()); }
                         }
                         if (ImGui::IsItemDeactivated())
                         {
@@ -162,9 +166,7 @@ namespace editor::detail
                 }
                 if (ImGui::Selectable(spec.name.c_str()))
                 {
-                    m_edits.change([&](auto &doc) {
-                        detail::entity(doc, selected).components.emplace(spec.name, engine::describe(spec.name));
-                    });
+                    m_edits.addComponent(selected, engine::describe(spec.name));
                 }
             }
             ImGui::EndCombo();

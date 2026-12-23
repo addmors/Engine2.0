@@ -1,5 +1,6 @@
 #pragma once
 #include "EditorEvents.hpp"
+#include "Selection.hpp"
 #include "ViewportTools.hpp"
 #include <engine/platform/Window.hpp>
 #include <engine/renderers/Renderer.hpp>
@@ -34,10 +35,6 @@ namespace editor::detail
         int height() const
         {
             return viewportHeight;
-        }
-        void setToolMode(int mode)
-        {
-            tools.mode = mode;
         }
 
     private:

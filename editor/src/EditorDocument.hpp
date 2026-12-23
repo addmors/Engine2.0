@@ -1,6 +1,7 @@
 #pragma once
 #include "EditorEvents.hpp"
 #include "Selection.hpp"
+#include "SceneHistory.hpp"
 #include <engine/assets/AssetStore.hpp>
 #include <engine/project/ProjectContext.hpp>
 #include <optional>
@@ -22,7 +23,7 @@ namespace editor::detail
         EditorDocument(const engine::ProjectContext &project, engine::Renderer &renderer);
         std::function<void(const std::string &)> onMessage;
         std::function<void()> onReset;
-        std::function<void(const engine::SceneDocument &)> onPublished;
+        std::function<void()> onChanged;
         const engine::SceneDocument &data() const
         {
             return world->scene.document;
@@ -55,12 +56,11 @@ namespace editor::detail
         {
             return history.canRedo();
         }
-        void publish(engine::SceneDocument candidate, bool record = true);
-        void change(DocumentEdit operation);
-        void replace(engine::SceneDocument candidate)
-        {
-            editCandidate = std::move(candidate);
-        }
+        void addComponent(engine::EntityId id, engine::ComponentDescription component);
+        void removeComponent(engine::EntityId id, std::string type);
+        void setComponent(engine::EntityId id, engine::ComponentDescription component);
+        void reparent(engine::EntityId id, engine::EntityId parent);
+        const engine::EntityDescription *lookup(engine::EntityId id) const;
         void beginEdit()
         {
             editBegin = true;
@@ -70,7 +70,8 @@ namespace editor::detail
             editEnd = true;
         }
         void flushEdits(bool interacting);
-        void travel(bool redo);
+        void undo();
+        void redo();
         void deleteSelection(const Selection &selection);
         void duplicateSelection(Selection &selection);
         void create(Selection &selection, const std::string &shape);
@@ -81,6 +82,7 @@ namespace editor::detail
         void openProject(const std::filesystem::path &file);
 
     private:
+        void applyHistory(bool redo);
         void resetHistory();
         void message(const std::string &text) const
         {
@@ -92,9 +94,9 @@ namespace editor::detail
         engine::Renderer &renderer;
         std::unique_ptr<ProjectWorld> world;
         std::filesystem::path sceneFile;
-        SceneHistory history;
-        engine::SceneDocument savedDocument;
-        std::optional<engine::SceneDocument> editCandidate;
+        mutable SceneHistory history;
+        std::optional<size_t> savedRevision = 0;
+        std::vector<std::function<void()>> pendingEdits;
         bool dirty = false;
         bool editBegin = false, editEnd = false;
     };

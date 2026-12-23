@@ -77,11 +77,11 @@ namespace editor::detail
             {
                 if (ImGui::MenuItem("Undo", "Ctrl+Z", false, state.canUndo))
                 {
-                    m_callbacks.travel(false);
+                    m_callbacks.undo();
                 }
                 if (ImGui::MenuItem("Redo", "Ctrl+Y", false, state.canRedo))
                 {
-                    m_callbacks.travel(true);
+                    m_callbacks.redo();
                 }
                 ImGui::EndMenu();
             }
@@ -145,11 +145,12 @@ namespace editor::detail
         {
             if (ImGui::IsKeyPressed(ImGuiKey_Z, false))
             {
-                m_callbacks.travel(io.KeyShift);
+                if (io.KeyShift) { m_callbacks.redo(); }
+                else { m_callbacks.undo(); }
             }
             if (ImGui::IsKeyPressed(ImGuiKey_Y, false))
             {
-                m_callbacks.travel(true);
+                m_callbacks.redo();
             }
             if (ImGui::IsKeyPressed(ImGuiKey_D, false) && state.hasSelection)
             {

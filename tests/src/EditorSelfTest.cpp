@@ -1,7 +1,9 @@
 #include "EditorSelfTest.hpp"
 #include "WorkspaceSettings.hpp"
-#include "SceneCommands.hpp"
+#include "EditorSceneFixtures.hpp"
+#include <engine/scene/systems/TransformSystem.hpp>
 #include "ViewportTools.hpp"
+#include "GizmoEdits.hpp"
 #include "Selection.hpp"
 #include <engine/assets/AssetRegistry.hpp>
 #include <engine/core/Log.hpp>
@@ -59,11 +61,23 @@ void checkGroupTransform() {
         if (entity(candidate, child).components != entity(doc, child).components) { throw std::runtime_error("Group transformed inherited child locally"); }
         auto current = doc;
         SceneHistory history;
-        history.begin(current); history.apply(current, candidate); history.commit(current);
+        history.begin(current); history.edit(current, [&](auto &snapshot) { snapshot = candidate; }); history.commit(current);
         history.undo(current);
         if (current != doc || history.canUndo()) { throw std::runtime_error("Group drag was not one Undo"); }
         history.redo(current);
         if (current != candidate) { throw std::runtime_error("Group Redo lost transform"); }
+    }
+    auto nested = doc;
+    engine::setProperty(entity(nested, parent).components.at("Transform"), "position", glm::vec3{4, 2, -1});
+    engine::setProperty(entity(nested, parent).components.at("Transform"), "rotation", glm::vec3{0, 45, 0});
+    const auto target = deltas[0] * worldMatrix(nested, entity(nested, child));
+    const auto changes = gizmoTransformChanges(nested, entity(nested, child), {}, 0, target);
+    if (changes.size() != 1 || changes.front().id != child) {
+        throw std::runtime_error("Single gizmo changed the wrong object");
+    }
+    entity(nested, child) = changes.front();
+    if (!close(worldMatrix(nested, entity(nested, child)), target)) {
+        throw std::runtime_error("Single gizmo lost the parent transform");
     }
     const auto original = doc;
     glm::mat4 shear{1}; shear[1][0] = 0.4F;
@@ -72,6 +86,237 @@ void checkGroupTransform() {
     if (!rejected || doc != original) { throw std::runtime_error("Group shear rejection was not atomic"); }
     engine::Log::info("Group selection and transforms passed: Shift, prune, world delta, hierarchy, shear, Undo/Redo");
 }
+void checkDeltaHistory() {
+    using namespace editor::detail;
+    engine::SceneDocument doc;
+    const auto id = createEntity(doc);
+    const auto original = doc;
+    SceneHistory history;
+    history.begin(doc);
+    for (int step = 1; step <= 3; ++step) {
+        auto component = entity(doc, id).components.at("Transform");
+        engine::setProperty(component, "position", glm::vec3{float(step), 0, 0});
+        history.setComponent(doc, id, component);
+    }
+    history.commit(doc);
+    const auto moved = doc;
+    const auto revision = history.revision();
+    history.undo(doc);
+    if (doc != original || history.canUndo() || history.revision() != 0) { throw std::runtime_error("Gesture Undo failed"); }
+    history.redo(doc);
+    if (doc != moved || history.revision() != revision) { throw std::runtime_error("Gesture Redo failed"); }
+    history.undo(doc);
+    history.begin(doc);
+    history.setComponent(doc, id, moved.entities[0].components.at("Transform"));
+    history.setComponent(doc, id, original.entities[0].components.at("Transform"));
+    history.commit(doc);
+    if (doc != original || !history.canRedo() || history.revision() != 0) { throw std::runtime_error("No-op gesture lost Redo"); }
+    history.setComponent(doc, id, moved.entities[0].components.at("Transform"));
+    if (history.canRedo()) { throw std::runtime_error("New edit retained Redo"); }
+}
+void checkPropertySnapshots() {
+    using namespace editor::detail;
+    engine::SceneDocument doc;
+    const auto id = createEntity(doc);
+    auto scene = engine::instantiate(doc.entities);
+    SceneHistory history;
+    history.attach(scene.get());
+    const auto original = doc;
+    history.begin(doc);
+    history.edit(doc, [&](auto &snapshot) {
+        auto &components = entity(snapshot, id).components;
+        engine::setProperty(components.at("Transform"), "position", glm::vec3{3, 2, 1});
+        engine::setProperty(components.at("Transform"), "scale", glm::vec3{2});
+        engine::setProperty(components.at("Name"), "value", std::string{"Changed"});
+    });
+    history.edit(doc, [&](auto &snapshot) {
+        engine::setProperty(entity(snapshot, id).components.at("Transform"), "scale", glm::vec3{1});
+    });
+    history.commit(doc);
+    // An unrelated property changed outside this transaction must survive Undo/Redo.
+    auto &transform = entity(doc, id).components.at("Transform");
+    engine::setProperty(transform, "scale", glm::vec3{4});
+    scene->setComponent(id, transform);
+    history.undo(doc);
+    auto expected = original;
+    engine::setProperty(entity(expected, id).components.at("Transform"), "scale", glm::vec3{4});
+    if (doc != expected || history.canUndo()) { throw std::runtime_error("Snapshot Undo overwrote an unchanged property"); }
+    history.redo(doc);
+    const auto &result = entity(doc, id).components;
+    if (engine::property(result.at("Transform"), "scale") != engine::PropertyValue{glm::vec3{4}} ||
+        engine::property(result.at("Transform"), "position") != engine::PropertyValue{glm::vec3{3, 2, 1}} ||
+        engine::property(result.at("Name"), "value") != engine::PropertyValue{std::string{"Changed"}}) {
+        throw std::runtime_error("Snapshot Redo lost mixed property changes");
+    }
+    const auto beforeFailure = doc;
+    const auto revision = history.revision();
+    bool rejected = false;
+    try {
+        history.edit(doc, [&](auto &snapshot) {
+            entity(snapshot, id).components.at("Name").properties.at("value") = std::string{"Discarded"};
+            throw std::runtime_error("Aborted edit");
+        });
+    } catch (const std::exception &) { rejected = true; }
+    if (!rejected || doc != beforeFailure || history.revision() != revision) {
+        throw std::runtime_error("Aborted snapshot edit changed document or history");
+    }
+    engine::Log::info("Property snapshots passed: mixed components, sparse diff, grouping and aborted edit");
+}
+void checkHierarchyProperties() {
+    using namespace editor::detail;
+    engine::SceneDocument doc;
+    const auto a = createEntity(doc), b = createEntity(doc);
+    const auto group = createEntity(doc), nested = createEntity(doc), leaf = createEntity(doc);
+    entity(doc, group).components.erase("Transform");
+    entity(doc, nested).components.erase("Transform");
+    entity(doc, group).parent = a;
+    entity(doc, nested).parent = group;
+    entity(doc, leaf).parent = nested;
+    engine::setProperty(entity(doc, leaf).components.at("Transform"), "position", glm::vec3{2, 3, 4});
+    engine::setProperty(entity(doc, b).components.at("Transform"), "rotation", glm::vec3{20, 35, 10});
+    engine::setProperty(entity(doc, b).components.at("Transform"), "scale", glm::vec3{2, 1, 3});
+    auto scene = engine::instantiate(doc.entities);
+    auto &registry = scene->registry();
+    const auto root = scene->findEntity(b), child = scene->findEntity(leaf);
+    auto &rootTransform = registry.get<engine::Transform>(root);
+    auto &childTransform = registry.get<engine::Transform>(child);
+    const auto local = childTransform.modelMatrix();
+    const auto snapshot = registry.get<engine::WorldTransform>(child).matrix;
+    SceneHistory history;
+    history.attach(scene.get());
+    auto transform = entity(doc, b).components.at("Transform");
+    engine::setProperty(transform, "position", glm::vec3{7, 8, 9});
+    history.setComponent(doc, b, transform);
+    if (!rootTransform.isDirty()) { throw std::runtime_error("Property edit rebuilt the local matrix eagerly"); }
+    const auto before = doc;
+    history.reparent(doc, group, b);
+    auto expected = before;
+    entity(expected, group).parent = b;
+    if (doc != expected || !rootTransform.isDirty() || childTransform.isDirty()
+        || childTransform.modelMatrix() != local || registry.get<engine::WorldTransform>(child).matrix != snapshot) {
+        throw std::runtime_error("Reparent changed properties or rebuilt matrices");
+    }
+    const auto checkWorld = [&] {
+        const auto runtimeWorld = engine::worldMatrix(registry, child);
+        const auto authoringWorld = editor::detail::worldMatrix(doc, leaf);
+        for (int column = 0; column < 4; ++column) {
+            if (glm::length(runtimeWorld[column] - authoringWorld[column]) > 0.0001F) {
+                throw std::runtime_error("World matrix skipped a parent or a node without Transform");
+            }
+        }
+    };
+    checkWorld();
+    history.undo(doc);
+    if (doc != before) { throw std::runtime_error("Parent-only Undo changed properties"); }
+    checkWorld();
+    history.redo(doc);
+    if (doc != expected) { throw std::runtime_error("Parent-only Redo changed properties"); }
+    checkWorld();
+    const auto revision = history.revision();
+    history.reparent(doc, group, b);
+    if (history.revision() != revision) { throw std::runtime_error("Unchanged parent entered history"); }
+    bool rejected = false;
+    try { history.reparent(doc, b, leaf); } catch (const std::exception &) { rejected = true; }
+    if (!rejected || doc != expected || history.revision() != revision) {
+        throw std::runtime_error("Cycle rejection changed properties or history");
+    }
+    auto name = entity(doc, group).components.at("Name");
+    engine::setProperty(name, "value", std::string{"Group without Transform"});
+    history.setComponent(doc, group, name);
+    if (registry.all_of<engine::Transform>(scene->findEntity(group))) {
+        throw std::runtime_error("Unrelated property edit added Transform");
+    }
+    history.removeComponent(doc, b, "Transform");
+    if (registry.all_of<engine::Transform>(root)) { throw std::runtime_error("Transform removal failed"); }
+    checkWorld();
+    history.undo(doc);
+    if (!registry.all_of<engine::Transform>(root)) { throw std::runtime_error("Transform removal Undo failed"); }
+    checkWorld();
+    history.addComponent(doc, group, transform);
+    checkWorld();
+    history.undo(doc);
+    if (registry.all_of<engine::Transform>(scene->findEntity(group))) {
+        throw std::runtime_error("Transform addition Undo failed");
+    }
+    history.reparent(doc, group, {});
+    checkWorld();
+    engine::Log::info("Parent-only edits passed: optional Transform, lazy world composition, local caches and Undo/Redo");
+}
+
+void checkSceneCommands() {
+    using namespace editor::detail;
+    engine::SceneDocument doc;
+    const auto parent = createEntity(doc), child = createEntity(doc), untouched = createEntity(doc);
+    entity(doc, child).parent = parent;
+    auto scene = engine::instantiate(doc.entities);
+    const auto survivor = scene->findEntity(untouched);
+    const auto original = doc;
+    SceneHistory history;
+    history.attach(scene.get());
+    history.removeEntities(doc, {parent, child});
+    history.undo(doc);
+    if (doc != original || scene->findEntity(untouched) != survivor) { throw std::runtime_error("Subtree Undo lost order or identity"); }
+    history.redo(doc);
+    history.undo(doc);
+    auto camera = engine::describe("Camera");
+    history.addComponent(doc, untouched, camera);
+    if (!entity(doc, untouched).components.contains("Camera")) { throw std::runtime_error("Add component failed"); }
+    history.undo(doc);
+    if (entity(doc, untouched).components.contains("Camera")) { throw std::runtime_error("Add component Undo failed"); }
+    history.redo(doc);
+    const auto beforeRemove = doc;
+    history.removeComponent(doc, untouched, "Camera");
+    history.undo(doc);
+    if (doc != beforeRemove) { throw std::runtime_error("Remove component Undo failed"); }
+    history.redo(doc);
+    const auto beforeFailure = doc;
+    const auto revision = history.revision();
+    bool rejected = false;
+    try { history.reparent(doc, parent, child); } catch (const std::exception &) { rejected = true; }
+    if (!rejected || doc != beforeFailure || history.revision() != revision) { throw std::runtime_error("Invalid parent changed history"); }
+    rejected = false;
+    try { history.addComponent(doc, untouched, engine::describe("Primitive")); } catch (const std::exception &) { rejected = true; }
+    if (!rejected || doc != beforeFailure || history.revision() != revision) { throw std::runtime_error("Failed resource load changed history"); }
+    const auto *storage = doc.entities.data();
+    const auto *untouchedComponent = &entity(doc, parent).components.at("Name");
+    history.begin(doc);
+    auto name = entity(doc, untouched).components.at("Name");
+    engine::setProperty(name, "value", std::string{"Renamed"});
+    history.setComponent(doc, untouched, name);
+    auto transform = entity(doc, untouched).components.at("Transform");
+    engine::setProperty(transform, "position", glm::vec3{2, 3, 4});
+    history.setComponent(doc, untouched, transform);
+    history.commit(doc);
+    if (doc.entities.data() != storage || &entity(doc, parent).components.at("Name") != untouchedComponent) { throw std::runtime_error("Property edit moved unrelated data"); }
+    history.undo(doc);
+    if (doc != beforeFailure || scene->findEntity(untouched) != survivor) { throw std::runtime_error("Mixed property Undo failed"); }
+    auto parentTransform = entity(doc, parent).components.at("Transform");
+    engine::setProperty(parentTransform, "position", glm::vec3{4, 0, 0});
+    history.setComponent(doc, parent, parentTransform);
+    const auto beforeParent = doc;
+    history.reparent(doc, untouched, parent);
+    if (glm::vec3(engine::worldMatrix(scene->registry(), survivor)[3]) != glm::vec3{4, 0, 0}
+        || entity(doc, untouched).components != entity(beforeParent, untouched).components) {
+        throw std::runtime_error("Reparent changed local properties or ignored the new parent");
+    }
+    const auto reparented = doc;
+    history.undo(doc);
+    if (doc != beforeParent || scene->registry().get<engine::Hierarchy>(survivor).parent != entt::null) {
+        throw std::runtime_error("Reparent Undo did not restore parent");
+    }
+    history.redo(doc);
+    if (doc != reparented || scene->registry().get<engine::Hierarchy>(survivor).parent != scene->findEntity(parent)) {
+        throw std::runtime_error("Reparent Redo failed");
+    }
+    auto other = doc;
+    rejected = false;
+    try { history.undo(other); } catch (const std::exception &) { rejected = true; }
+    if (!rejected || other != doc) { throw std::runtime_error("History crossed scene ownership"); }
+    history.clear();
+    if (!history.lookup(other, untouched) || history.canUndo() || history.canRedo()) { throw std::runtime_error("History reset failed"); }
+    engine::Log::info("Explicit component history passed: live scene, Undo/Redo, failures, grouping and ownership");
+}
+
 void checkGizmoInteraction() {
     auto* previous = ImGui::GetCurrentContext();
     auto* context = ImGui::CreateContext();
@@ -110,9 +355,15 @@ void checkGizmoInteraction() {
         ImGui::SetNextWindowSize({1000, 800});
         ImGui::Begin("Gizmo test", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
         ImGui::Dummy({900, 650});
-        auto candidate = tools.draw(document, camera, selected, {10, 10}, {900, 650}, inputEnabled, {}, group);
+        const auto manipulated = tools.draw(camera, {selected, {10, 10}, {900, 650}, inputEnabled, {}},
+            editor::detail::worldMatrix(document, editor::detail::entity(document, selected)));
+        const auto candidate = manipulated ? editor::detail::gizmoTransformChanges(document, editor::detail::entity(document, selected),
+            group ? std::span<const engine::EntityId>{*group} : std::span<const engine::EntityId>{},
+            tools.mode, *manipulated) : std::vector<engine::EntityDescription>{};
         if (tools.started) { history.begin(document); }
-        if (candidate) { history.apply(document, std::move(*candidate)); }
+        for (const auto &item : candidate) {
+            history.setComponent(document, item.id, item.components.at("Transform"));
+        }
         if (tools.finished) { history.commit(document); }
         ImGui::End();
         ImGui::Render();
@@ -201,6 +452,10 @@ bool selftest::runEditorSettings() {
         checkGizmoInteraction();
         checkSelection();
         checkGroupTransform();
+        checkDeltaHistory();
+        checkPropertySnapshots();
+        checkHierarchyProperties();
+        checkSceneCommands();
         engine::SceneDocument document;
         const auto parent = editor::detail::createEntity(document);
         const auto child = editor::detail::createEntity(document);
@@ -209,16 +464,16 @@ bool selftest::runEditorSettings() {
         editor::detail::SceneHistory history;
         auto candidate = document;
         const auto copy = editor::detail::duplicateSubtree(candidate, parent);
-        history.apply(document, candidate);
+        history.createEntities(document, {candidate.entities[2], candidate.entities[3]});
         if (document.entities.size() != 4 || !copy) { throw std::runtime_error("Subtree duplicate failed"); }
         history.undo(document);
         if (document != original) { throw std::runtime_error("Undo lost IDs or hierarchy"); }
         history.redo(document);
         if (document != candidate) { throw std::runtime_error("Redo lost IDs or hierarchy"); }
         history.begin(document);
-        candidate = document; editor::detail::eraseSubtree(candidate, copy); history.apply(document, candidate);
-        candidate = document; editor::detail::createEntity(candidate); history.apply(document, candidate);
-        history.commit(document); history.undo(document);
+        history.removeEntities(document, {copy, document.entities[3].id});
+        candidate = document; editor::detail::createEntity(candidate); history.createEntities(document, {candidate.entities.back()});
+        history.commit(document); history.undo(document); history.undo(document);
         if (document.entities.size() != 4) { throw std::runtime_error("Drag command was not coalesced"); }
         bool rejected = false;
         try { editor::detail::reparent(document, parent, child); } catch (const std::exception&) { rejected = true; }
@@ -228,18 +483,17 @@ bool selftest::runEditorSettings() {
         const auto object = editor::detail::createEntity(transforms);
         engine::setProperty(editor::detail::entity(transforms, rotatedParent).components.at("Transform"), "rotation", glm::vec3{20, 35, 10});
         engine::setProperty(editor::detail::entity(transforms, object).components.at("Transform"), "position", glm::vec3{3, 4, 5});
-        const auto before = editor::detail::worldMatrix(transforms, object);
+        const auto before = editor::detail::entity(transforms, object).components;
         editor::detail::reparent(transforms, object, rotatedParent);
-        const auto after = editor::detail::worldMatrix(transforms, object);
-        for (int column = 0; column < 4; ++column) {
-            if (glm::length(before[column] - after[column]) > 0.0001F) { throw std::runtime_error("Reparent changed world transform"); }
+        if (editor::detail::entity(transforms, object).components != before) {
+            throw std::runtime_error("Reparent changed local properties");
         }
         editor::detail::reparent(transforms, object, {});
         engine::setProperty(editor::detail::entity(transforms, rotatedParent).components.at("Transform"), "scale", glm::vec3{2, 1, 3});
-        const auto beforeInvalid = transforms;
-        rejected = false;
-        try { editor::detail::reparent(transforms, object, rotatedParent); } catch (const std::exception&) { rejected = true; }
-        if (!rejected || transforms != beforeInvalid) { throw std::runtime_error("Shear rejection modified document"); }
+        editor::detail::reparent(transforms, object, rotatedParent);
+        if (editor::detail::entity(transforms, object).components != before) {
+            throw std::runtime_error("Nonuniform parent scale changed local properties");
+        }
         editor::detail::entity(document, child).components.emplace("Mesh", engine::describe("Mesh"));
         auto& material = editor::detail::entity(document, child).components["Material"];
         material = engine::describe("Material");
@@ -247,7 +501,7 @@ bool selftest::runEditorSettings() {
         engine::setProperty(material, "texture", texture);
         const auto withReference = document;
         candidate = document; editor::detail::eraseSubtree(candidate, parent);
-        history.apply(document, candidate); history.undo(document);
+        history.removeEntities(document, {parent, child}); history.undo(document);
         if (document != withReference || std::get<engine::AssetId>(engine::property(editor::detail::entity(document, child).components.at("Material"), "texture")) != texture) {
             throw std::runtime_error("Delete undo lost asset reference");
         }

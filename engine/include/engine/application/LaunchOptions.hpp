@@ -20,7 +20,6 @@ struct LaunchOptions {
     unsigned frameLimit = 0;
     std::optional<engine::ProjectContext> project;
     bool editor = false;
-    bool editorVerify = false;
 };
 LaunchOptions parseLaunchOptions(int argc, char* argv[], ApplicationKind kind,
     const std::filesystem::path& defaultProject);

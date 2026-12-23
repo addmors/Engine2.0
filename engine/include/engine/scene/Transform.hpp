@@ -6,7 +6,7 @@
 
 namespace engine {
 
-// Scene transform with dirty-flag matrix caching (clean port of the 2017 Transform).
+// Local properties and their matrix cache. Parent links never modify this component.
 class Transform {
 public:
     // C++23 deducing this: one accessor serves const/non-const, lvalue/rvalue.
@@ -52,18 +52,18 @@ public:
         m_dirty = false;
     }
 
-    void computeModelMatrix(const glm::mat4& parent)
+    [[nodiscard]] const glm::mat4& modelMatrix() const
     {
-        m_modelMatrix = parent * computeLocalMatrix();
-        m_dirty = false;
+        if (m_dirty) {
+            m_modelMatrix = computeLocalMatrix();
+            m_dirty = false;
+        }
+        return m_modelMatrix;
     }
-
-    [[nodiscard]] const glm::mat4& modelMatrix() const { return m_modelMatrix; }
     [[nodiscard]] bool isDirty() const { return m_dirty; }
-    [[nodiscard]] glm::vec3 globalPosition() const { return glm::vec3{m_modelMatrix[3]}; }
-    [[nodiscard]] glm::vec3 right() const { return glm::vec3{m_modelMatrix[0]}; }
-    [[nodiscard]] glm::vec3 up() const { return glm::vec3{m_modelMatrix[1]}; }
-    [[nodiscard]] glm::vec3 forward() const { return -glm::vec3{m_modelMatrix[2]}; }
+    [[nodiscard]] glm::vec3 right() const { return glm::vec3{modelMatrix()[0]}; }
+    [[nodiscard]] glm::vec3 up() const { return glm::vec3{modelMatrix()[1]}; }
+    [[nodiscard]] glm::vec3 forward() const { return -glm::vec3{modelMatrix()[2]}; }
 
 private:
     [[nodiscard]] glm::mat4 computeLocalMatrix() const
@@ -78,8 +78,8 @@ private:
     glm::vec3 m_position{0.0F};
     glm::vec3 m_eulerRotation{0.0F}; // degrees
     glm::vec3 m_scale{1.0F};
-    glm::mat4 m_modelMatrix{1.0F};
-    bool m_dirty = true;
+    mutable glm::mat4 m_modelMatrix{1.0F};
+    mutable bool m_dirty = true;
 };
 
 } // namespace engine

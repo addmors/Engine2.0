@@ -12,7 +12,8 @@ namespace editor
           m_document(project, host.renderer()),
           m_viewport(host.window(), host.renderer(),
                      {editCallbacks(), [this](auto id, bool additive) { m_selection.click(id, additive); }}),
-          m_workspace({[this](Command command) { request(command); }, [this](bool redo) { m_document.travel(redo); },
+          m_workspace({[this](Command command) { request(command); },
+                       [this] { m_document.undo(); }, [this] { m_document.redo(); },
                        [this](const std::string &shape) { m_document.create(m_selection, shape); },
                        [this] { m_document.duplicateSelection(m_selection); },
                        [this] { m_document.deleteSelection(m_selection); }}),
@@ -29,15 +30,13 @@ namespace editor
                      [this](const auto &text) { message(text); }}),
           m_hierarchy({[this](auto id, bool additive) { m_selection.click(id, additive); },
                        [this](auto child, auto parent) {
-                           m_document.change([=](auto &doc) { detail::reparent(doc, child, parent); });
+                           m_document.reparent(child, parent);
                        },
                        [this](const std::string &shape) { m_document.create(m_selection, shape); }}),
-          m_inspector(editCallbacks()),
-          m_verification({[this](Command command) { request(command); }, [this] { execute(); },
-                          [this] { return m_quitting; }, editCallbacks()})
+          m_inspector(editCallbacks())
     {
         m_document.onMessage = [this](const auto &text) { message(text); };
-        m_document.onPublished = [this](const auto &document) { m_selection.prune(document); };
+        m_document.onChanged = [this] { m_selection.prune(m_document.data()); };
         m_document.onReset = [this] {
             m_selection.clear();
             m_viewport.stop();
@@ -51,8 +50,10 @@ namespace editor
 
     detail::EditorEdits Editor::editCallbacks()
     {
-        return {[this](detail::DocumentEdit edit) { m_document.change(std::move(edit)); },
-                [this](engine::SceneDocument candidate) { m_document.replace(std::move(candidate)); },
+        return {[this](auto id, auto component) { m_document.addComponent(id, std::move(component)); },
+                [this](auto id, auto type) { m_document.removeComponent(id, std::move(type)); },
+                [this](auto id, auto component) { m_document.setComponent(id, std::move(component)); },
+                [this](auto id, auto parent) { m_document.reparent(id, parent); },
                 [this] { m_document.beginEdit(); }, [this] { m_document.endEdit(); },
                 [this](const auto &text) { message(text); }};
     }
@@ -96,8 +97,7 @@ namespace editor
         m_selection.prune(m_document.data());
         m_ui.beginFrame();
         m_viewport.beginFrame();
-        const auto dock = m_workspace.draw(workspaceState());
-        m_verification.beforeFrame(dock, m_window, m_document, m_selection, m_viewport, m_workspace, m_dialogs);
+        m_workspace.draw(workspaceState());
         auto &visible = m_workspace.settings().visible;
         m_hierarchy.draw(visible[1], m_document.data(), m_selection);
         m_inspector.draw(visible[2], m_document.data(), m_document.assets(), m_selection);
@@ -108,23 +108,15 @@ namespace editor
         m_document.flushEdits(ImGui::IsAnyItemActive() || m_viewport.manipulating());
         m_viewport.render(m_document.scene(), m_selection);
         m_renderer.renderUi(m_ui);
-        m_verification.afterRender(m_renderer);
     }
 
-    int Editor::run(unsigned frameLimit, bool verify)
+    int Editor::run(unsigned frameLimit)
     {
-        if (verify)
-        {
-            m_verification.start(m_renderer.viewportFlipped(), m_workspace);
-            frameLimit = 36;
-        }
         const auto frames = m_host.run({
             .closeRequested = [this] { request(Command::Exit); },
             .update = [this] { execute(); return !m_quitting; },
-            .beforeFrame = [this] { return m_verification.beforeTick(m_window); },
             .suspended = [this] { m_viewport.cancelCameraDrag(); },
-            .frame = [this] { frame(); },
-            .afterPresent = [this] { m_verification.afterPresent(m_document, m_viewport); }
+            .frame = [this] { frame(); }
         }, frameLimit);
         try
         {
@@ -135,18 +127,13 @@ namespace editor
             engine::Log::error("{}", error.what());
         }
         engine::Log::info("Editor closed after {} frames", frames);
-        if (m_verification.enabled())
-        {
-            engine::Log::info(
-                "Editor UI verification passed: docking, hide/restore, resize, persistence, reset, document unchanged");
-        }
         return 0;
     }
 
     int run(engine::ApplicationHost &host, const engine::ProjectContext &project,
-            unsigned frameLimit, bool verify)
+            unsigned frameLimit)
     {
         Editor editor{host, project};
-        return editor.run(frameLimit, verify);
+        return editor.run(frameLimit);
     }
 }

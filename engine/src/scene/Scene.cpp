@@ -1,5 +1,7 @@
 #include "engine/physics/Components.hpp"
 #include "engine/scene/Scene.hpp"
+#include "engine/scene/Descriptions.hpp"
+#include <stdexcept>
 
 #include <utility>
 
@@ -17,6 +19,28 @@ Scene::Scene()
     m_registry.on_destroy<RigidBody>().connect<&Scene::releaseBody>(*this);
     m_registry.on_destroy<TerrainCollider>().connect<&Scene::releaseTerrain>(*this);
     m_registry.on_destroy<Hierarchy>().connect<&Scene::unlinkFromParent>(*this);
+    m_registry.on_construct<EntityId>().connect<&Scene::indexEntity>(*this);
+    m_registry.on_destroy<EntityId>().connect<&Scene::unindexEntity>(*this);
+}
+
+void Scene::indexEntity(entt::registry& registry, const entt::entity entity)
+{
+    const auto& id = registry.get<EntityId>(entity);
+    if (!id || !m_entities.emplace(id.value.string(), entity).second) {
+        throw std::runtime_error("Zero or duplicate runtime EntityId");
+    }
+}
+
+void Scene::unindexEntity(entt::registry& registry, const entt::entity entity)
+{
+    const auto found = m_entities.find(registry.get<EntityId>(entity).value.string());
+    if (found != m_entities.end() && found->second == entity) { m_entities.erase(found); }
+}
+
+entt::entity Scene::findEntity(const EntityId& id) const
+{
+    const auto found = m_entities.find(id.value.string());
+    return found == m_entities.end() ? entt::null : found->second;
 }
 
 Scene::~Scene()

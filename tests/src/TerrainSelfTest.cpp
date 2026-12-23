@@ -81,6 +81,41 @@ bool runTerrainAssets(engine::Renderer* renderer, engine::Window* window) try
     const auto other = *it;
     require(runtime->registry().get<AssetRef<TerrainAsset>>(first).get()
         == runtime->registry().get<AssetRef<TerrainAsset>>(other).get(), "Instances must share terrain data");
+    auto* physics = runtime->physics();
+    const auto firstBody = runtime->registry().get<TerrainCollider>(first).body;
+    const auto otherBody = runtime->registry().get<TerrainCollider>(other).body;
+    auto firstDescription = runtime->registry().get<EntityDescription>(first);
+    firstDescription.components.emplace("Name", describe("Name"));
+    runtime->addComponent(firstDescription.id, firstDescription.components.at("Name"), &store);
+    EntityDescription added;
+    added.components.emplace("Transform", describe("Transform"));
+    runtime->createEntity(added, &store);
+    require(runtime->physics() == physics && physics->bodyCount() == 2
+        && runtime->registry().get<TerrainCollider>(first).body == firstBody
+        && runtime->registry().get<TerrainCollider>(other).body == otherBody,
+        "Unrelated edits must preserve terrain bodies and physics world");
+    write(directory / "other.terrain.yaml", yaml);
+    const auto otherTerrain = registry.import("other.terrain.yaml", AssetType::Terrain);
+    setProperty(firstDescription.components.at("Terrain"), "asset", otherTerrain);
+    runtime->setComponent(firstDescription.id, firstDescription.components.at("Terrain"), &store);
+    require(runtime->findEntity(firstDescription.id) == first && physics->bodyCount() == 2
+        && runtime->registry().get<TerrainCollider>(first).body != firstBody
+        && runtime->registry().get<TerrainCollider>(other).body == otherBody,
+        "Terrain asset edit must replace only its collider");
+    auto invalidUpdate = firstDescription;
+    setProperty(invalidUpdate.components.at("Terrain"), "asset", texture);
+    rejects([&] { runtime->setComponent(firstDescription.id, invalidUpdate.components.at("Terrain"), &store); });
+    require(runtime->registry().get<EntityDescription>(first) == firstDescription && physics->bodyCount() == 2,
+        "Failed terrain edit must preserve authoring data and colliders");
+    const auto withTerrain = firstDescription;
+    firstDescription.components.erase("Terrain");
+    runtime->removeComponent(firstDescription.id, "Terrain", &store);
+    require(!runtime->registry().any_of<TerrainCollider, AssetRef<TerrainAsset>>(first) && physics->bodyCount() == 1,
+        "Removing Terrain must release its component and body");
+    runtime->addComponent(firstDescription.id, withTerrain.components.at("Terrain"), &store);
+    require(physics->bodyCount() == 2 && runtime->registry().get<TerrainCollider>(other).body == otherBody,
+        "Adding Terrain must preserve the other instance");
+    runtime->removeEntity(added.id);
     runtime->destroyEntity(first);
     require(runtime->physics()->bodyCount() == 1, "Entity removal must release terrain collider");
 

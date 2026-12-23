@@ -5,14 +5,14 @@
 
 namespace editor::detail
 {
-    using DocumentEdit = std::function<void(engine::SceneDocument &)>;
-
     // Installed by Editor. Components emit edits without knowing their consumers.
-    // The change callback consumes its operation synchronously; replace owns its candidate.
+    // Explicit component operations are applied after UI traversal.
     struct EditorEdits
     {
-        std::function<void(DocumentEdit)> change;
-        std::function<void(engine::SceneDocument)> replace;
+        std::function<void(engine::EntityId, engine::ComponentDescription)> addComponent;
+        std::function<void(engine::EntityId, std::string)> removeComponent;
+        std::function<void(engine::EntityId, engine::ComponentDescription)> setComponent;
+        std::function<void(engine::EntityId, engine::EntityId)> reparent;
         std::function<void()> begin;
         std::function<void()> end;
         std::function<void(const std::string &)> message;

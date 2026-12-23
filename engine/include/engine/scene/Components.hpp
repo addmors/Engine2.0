@@ -10,8 +10,8 @@ struct Name {
     std::string value;
 };
 
-// Resolved world matrix. Physics-driven entities get it straight from Jolt;
-// hierarchy nodes get it from TransformSystem.
+// Simulation-owned world matrix, or an explicitly refreshed hierarchy snapshot.
+// Authored scene queries compose local matrices via worldMatrix instead.
 struct WorldTransform {
     glm::mat4 matrix{1.0F};
 };

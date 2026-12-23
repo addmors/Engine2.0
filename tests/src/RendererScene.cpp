@@ -18,7 +18,7 @@
 
 int selftest::runRendererScene(const engine::application::LaunchOptions& options)
 {
-    const auto& [exitCode, selftest, smoke, staticScene, skinnedScene, uiScene, passesScene, renderer, frameLimit, project, editor, editorVerify] = options;
+    const auto& [exitCode, selftest, smoke, staticScene, skinnedScene, uiScene, passesScene, renderer, frameLimit, project, editor] = options;
     engine::WindowDesc desc;
     desc.width = 960;
     desc.height = 540;

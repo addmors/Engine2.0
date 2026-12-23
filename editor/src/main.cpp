@@ -8,7 +8,7 @@ int run(const engine::application::LaunchOptions& options)
 {
     if (!options.project) { throw std::runtime_error("A project is required"); }
     engine::ApplicationHost host{engine::application::windowDescription(options)};
-    const int result = editor::run(host, *options.project, options.frameLimit, options.editorVerify);
+    const int result = editor::run(host, *options.project, options.frameLimit);
     return host.finish() ? result : 1;
 }
 } // namespace

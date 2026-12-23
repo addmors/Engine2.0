@@ -4,11 +4,16 @@
 
 #include <optional>
 #include <string>
+#include <map>
 
 #include "engine/physics/PhysicsWorld.hpp"
 #include "engine/scene/Components.hpp"
 
 namespace engine {
+struct EntityId;
+struct EntityDescription;
+struct ComponentDescription;
+class AssetStore;
 
 // The world: one entt::registry plus the subsystems that outlive individual
 // frames. Systems take a Scene& and never own state of their own beyond what
@@ -42,14 +47,24 @@ public:
     // Canonical removal path: unlinks the hierarchy, destroys the physics body
     // (ownership stays with PhysicsWorld), then destroys the entity.
     void destroyEntity(entt::entity entity);
+    entt::entity createEntity(const EntityDescription& description, AssetStore* assets = nullptr);
+    void removeEntity(EntityId id);
+    void addComponent(EntityId id, const ComponentDescription& component, AssetStore* assets = nullptr);
+    void setComponent(EntityId id, const ComponentDescription& component, AssetStore* assets = nullptr);
+    void removeComponent(EntityId id, const std::string& type, AssetStore* assets = nullptr);
+    void setParent(EntityId id, EntityId parent);
+    [[nodiscard]] entt::entity findEntity(const EntityId& id) const;
 
 private:
     // on_destroy hooks. Signatures are fixed by EnTT's sink (registry, entity).
     void releaseBody(entt::registry& registry, entt::entity entity);
     void releaseTerrain(entt::registry& registry, entt::entity entity);
     void unlinkFromParent(entt::registry& registry, entt::entity entity);
+    void indexEntity(entt::registry& registry, entt::entity entity);
+    void unindexEntity(entt::registry& registry, entt::entity entity);
 
     std::optional<PhysicsWorld> m_physics;
+    std::map<std::string, entt::entity> m_entities;
     entt::registry m_registry;
 };
 

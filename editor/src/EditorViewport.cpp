@@ -1,4 +1,5 @@
 #include "EditorViewport.hpp"
+#include "GizmoEdits.hpp"
 #include <engine/renderers/SceneRenderer.hpp>
 #include "EditorStyle.hpp"
 
@@ -92,8 +93,7 @@ namespace editor::detail
                     if (id < pickingIds.size())
                     {
                         const auto candidate = pickingIds[id];
-                        if (std::ranges::find(document.entities, candidate, &engine::EntityDescription::id) !=
-                            document.entities.end())
+                        if (findEntity(document, candidate))
                         {
                             hoveredObject = candidate;
                         }
@@ -101,14 +101,26 @@ namespace editor::detail
                 }
                 try
                 {
-                    if (auto candidate = tools.draw(document, camera, selected, ImGui::GetItemRectMin(), size,
-                                                    windowFocused, hoveredObject, &selection.ids))
+                    std::optional<glm::mat4> matrix;
+                    const auto *object = findEntity(document, selected);
+                    if (object && object->components.contains("Transform"))
                     {
-                        m_callbacks.edits.replace(std::move(*candidate));
+                        matrix = worldMatrix(document, *object);
                     }
-                    if (tools.pickClicked)
+                    const auto manipulated = tools.draw(camera,
+                        {selected, ImGui::GetItemRectMin(), size, windowFocused, hoveredObject}, matrix);
+                    if (manipulated && object)
                     {
-                        m_callbacks.select(tools.clicked, ImGui::GetIO().KeyShift);
+                        auto changes = gizmoTransformChanges(document, *object,
+                            selection.ids, tools.mode, *manipulated);
+                        for (auto &item : changes)
+                        {
+                            m_callbacks.edits.setComponent(item.id, std::move(item.components.at("Transform")));
+                        }
+                    }
+                    if (tools.clicked)
+                    {
+                        m_callbacks.select(*tools.clicked, ImGui::GetIO().KeyShift);
                     }
                 }
                 catch (const std::exception &error)

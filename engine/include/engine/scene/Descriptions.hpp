@@ -47,4 +47,9 @@ void validate(const std::vector<EntityDescription>& entities, const AssetRegistr
 entt::entity instantiateRoot(Scene& scene, const EntityDescription& description, AssetStore* assets = nullptr);
 // Creates an independent snapshot. Authoring descriptions and store are not owned.
 std::unique_ptr<Scene> instantiate(const std::vector<EntityDescription>& entities, AssetStore* assets = nullptr);
+// Accepts only local Transform edits, not a scene snapshot. Does not visit descendants.
+// World matrices are composed on request. Returns false without changes
+// for missing entities/structural edits.
+// EntityId is immutable while attached to a registry; remove/re-add to change it.
+bool updateSceneTransforms(Scene& scene, const std::vector<EntityDescription>& entities);
 } // namespace engine

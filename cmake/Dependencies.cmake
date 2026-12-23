@@ -4,6 +4,11 @@
 
 include(FetchContent)
 
+# CMake 4.x removed compatibility with cmake_minimum_required(VERSION <3.5);
+# legacy third-party projects still declare those. This opt-in
+# keeps them configurable.
+set(CMAKE_POLICY_VERSION_MINIMUM 3.5 CACHE STRING "Minimum policy version for legacy subprojects" FORCE)
+
 # YAML is the persistent data format for projects and subsequent engine data.
 set(YAML_CPP_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(YAML_CPP_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
@@ -35,11 +40,6 @@ FetchContent_Declare(vma
 )
 FetchContent_MakeAvailable(vma)
 
-# CMake 4.x removed compatibility with cmake_minimum_required(VERSION <3.5);
-# legacy third-party projects still declare those. This opt-in
-# keeps them configurable.
-set(CMAKE_POLICY_VERSION_MINIMUM 3.5 CACHE STRING "Minimum policy version for legacy subprojects" FORCE)
-
 # --- GLFW: window + input ---------------------------------------------------
 set(BUILD_SHARED_LIBS ON CACHE BOOL "" FORCE)
 set(GLFW_LIBRARY_TYPE SHARED CACHE STRING "" FORCE)
@@ -54,6 +54,8 @@ FetchContent_Declare(glfw
 FetchContent_MakeAvailable(glfw)
 
 # --- GLM: math ---------------------------------------------------------------
+# GLM is header-only here; do not inherit GLFW's shared-library setting.
+set(GLM_BUILD_LIBRARY OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(glm
     GIT_REPOSITORY https://github.com/g-truc/glm.git
     GIT_TAG        1.0.3
