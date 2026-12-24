@@ -54,12 +54,17 @@ private:
     std::weak_ptr<AssetSlot<T>> m_slot;
 };
 
+struct TerrainChunk {
+    MeshAabb m_bounds;
+    std::array<MeshHandle, 3> m_lods{};
+};
+
 struct TerrainAsset {
     TerrainDefinition definition;
     Terrain cpu;
-    Mesh mesh;
-    MeshHandle gpu;
+    std::vector<TerrainChunk> m_chunks;
     std::array<AssetRef<TextureAsset>, 5> textures;
+    float m_lodDistance = 0;
 };
 
 // Project resource owner. Registry and renderer/context must outlive this object.

@@ -139,8 +139,7 @@ namespace engine
             }
             auto definition = TerrainDefinition::load(m_registry.source(id));
             auto heights = definition.build(m_registry);
-            auto mesh = generateTerrainMesh(heights);
-            slot->data.emplace(TerrainAsset{std::move(definition), std::move(heights), std::move(mesh), {}, {}});
+            slot->data.emplace(TerrainAsset{std::move(definition), std::move(heights), {}, {}});
             auto &data = *slot->data;
             for (size_t i = 0; i < data.textures.size(); ++i)
             {
@@ -152,21 +151,34 @@ namespace engine
             }
             if (m_renderer)
             {
-                data.gpu = m_renderer->uploadMesh(data.mesh);
-                if (!data.gpu)
+                const auto cells = static_cast<unsigned>(data.cpu.resolution() - 1);
+                const unsigned chunkSize = std::min(cells, std::max(32u, (cells + 7) / 8));
+                data.m_lodDistance = data.cpu.worldSize() * (static_cast<float>(chunkSize) / cells) * 1.5F;
+                for (unsigned x = 0; x < cells; x += chunkSize)
                 {
-                    throw std::runtime_error("Terrain upload returned an invalid handle");
+                    for (unsigned z = 0; z < cells; z += chunkSize)
+                    {
+                        auto &chunk = data.m_chunks.emplace_back();
+                        const glm::uvec2 first{x, z};
+                        const auto last = glm::min(first + chunkSize, glm::uvec2{cells});
+                        for (unsigned lod = 0; lod < chunk.m_lods.size(); ++lod)
+                        {
+                            const auto mesh = generateTerrainMesh(data.cpu, first, last, 1u << lod);
+                            if (lod == 0) { chunk.m_bounds = mesh.aabb; }
+                            chunk.m_lods[lod] = m_renderer->uploadTerrainMesh(mesh);
+                            if (!chunk.m_lods[lod])
+                            {
+                                throw std::runtime_error("Terrain upload returned an invalid handle");
+                            }
+                        }
+                    }
                 }
             }
             slot->state = AssetState::Ready;
         }
         catch (const std::exception &error)
         {
-            if (m_renderer && slot->data && slot->data->gpu)
-            {
-                m_renderer->releaseMesh(slot->data->gpu);
-            }
-            slot->data.reset();
+            releaseTerrain(*slot);
             slot->error = "Asset " + id.string() + ": " + error.what();
             slot->state = AssetState::Failed;
         }
@@ -174,9 +186,15 @@ namespace engine
     }
     void AssetStore::releaseTerrain(AssetSlot<TerrainAsset> &slot)
     {
-        if (slot.data && m_renderer && slot.data->gpu)
+        if (slot.data && m_renderer)
         {
-            m_renderer->releaseMesh(slot.data->gpu);
+            for (const auto &chunk : slot.data->m_chunks)
+            {
+                for (const auto mesh : chunk.m_lods)
+                {
+                    if (mesh) { m_renderer->releaseMesh(mesh); }
+                }
+            }
         }
         slot = {};
     }

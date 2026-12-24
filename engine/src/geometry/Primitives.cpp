@@ -167,6 +167,11 @@ namespace engine {
 
 Mesh generateTerrainMesh(const Terrain& terrain)
 {
+    return generateTerrainMesh(terrain, {}, glm::uvec2{static_cast<unsigned>(terrain.resolution() - 1)}, 1);
+}
+
+Mesh generateTerrainMesh(const Terrain& terrain, glm::uvec2 first, glm::uvec2 last, unsigned stride)
+{
     Mesh mesh;
     mesh.name = "terrain";
 
@@ -175,27 +180,72 @@ Mesh generateTerrainMesh(const Terrain& terrain)
     const float step = terrain.worldSize() / static_cast<float>(resolution - 1);
     const auto heights = terrain.heights2d();
 
-    mesh.vertices.resize(resolution * resolution);
-    for (size_t ix = 0; ix < resolution; ++ix) {
-        for (size_t iz = 0; iz < resolution; ++iz) {
-            const float x = static_cast<float>(ix) * step - half;
-            const float z = static_cast<float>(iz) * step - half;
+    const unsigned columns = (last.y - first.y + stride - 1) / stride + 1;
+    const unsigned rows = (last.x - first.x + stride - 1) / stride + 1;
+    const auto addVertex = [&](unsigned ix, unsigned iz) {
+        const float x = static_cast<float>(ix) * step - half;
+        const float z = static_cast<float>(iz) * step - half;
 
-            Vertex& v = mesh.vertices[ix * resolution + iz];
-            v.position = {x, heights[ix, iz], z};
-            v.normal = terrain.normalAt(x, z);
-            v.uv = {static_cast<float>(ix) / static_cast<float>(resolution - 1),
-                static_cast<float>(iz) / static_cast<float>(resolution - 1)};
+        Vertex& v = mesh.vertices.emplace_back();
+        v.position = {x, heights[ix, iz], z};
+        v.normal = terrain.normalAt(x, z);
+        v.uv = {static_cast<float>(ix) / static_cast<float>(resolution - 1),
+            static_cast<float>(iz) / static_cast<float>(resolution - 1)};
+        return static_cast<unsigned>(mesh.vertices.size() - 1);
+    };
+    mesh.vertices.reserve(rows * columns);
+    for (unsigned x = 0; x < rows; ++x) {
+        for (unsigned z = 0; z < columns; ++z) {
+            addVertex(std::min(first.x + x * stride, last.x), std::min(first.y + z * stride, last.y));
         }
     }
 
-    mesh.indices.reserve((resolution - 1) * (resolution - 1) * 6);
-    for (size_t ix = 0; ix + 1 < resolution; ++ix) {
-        for (size_t iz = 0; iz + 1 < resolution; ++iz) {
-            const unsigned a = static_cast<unsigned>(ix * resolution + iz);
-            const unsigned b = static_cast<unsigned>((ix + 1) * resolution + iz);
+    mesh.indices.reserve((rows - 1) * (columns - 1) * 6);
+    for (unsigned x = 0; x + 1 < rows; ++x) {
+        for (unsigned z = 0; z + 1 < columns; ++z) {
+            const unsigned a = x * columns + z;
+            const unsigned b = a + columns;
             const unsigned c = a + 1;
             const unsigned d = b + 1;
+            const unsigned x0 = first.x + x * stride;
+            const unsigned z0 = first.y + z * stride;
+            const unsigned x1 = std::min(x0 + stride, last.x);
+            const unsigned z1 = std::min(z0 + stride, last.y);
+            const bool left = x0 == first.x && z1 - z0 > 1;
+            const bool bottom = z1 == last.y && x1 - x0 > 1;
+            const bool right = x1 == last.x && z1 - z0 > 1;
+            const bool top = z0 == first.y && x1 - x0 > 1;
+            if (left || bottom || right || top) {
+                // Use the full-resolution perimeter so independent LODs join at identical vertices.
+                Vertex center;
+                center.position = (mesh.vertices[b].position + mesh.vertices[c].position) * 0.5F;
+                center.uv = (mesh.vertices[b].uv + mesh.vertices[c].uv) * 0.5F;
+                center.normal = terrain.normalAt(center.position.x, center.position.z);
+                const auto centerIndex = static_cast<unsigned>(mesh.vertices.size());
+                mesh.vertices.push_back(center);
+                unsigned previous = a;
+                const auto connect = [&](unsigned next) {
+                    mesh.indices.insert(mesh.indices.end(), {centerIndex, previous, next});
+                    previous = next;
+                };
+                if (left) {
+                    for (unsigned iz = z0 + 1; iz < z1; ++iz) { connect(addVertex(x0, iz)); }
+                }
+                connect(c);
+                if (bottom) {
+                    for (unsigned ix = x0 + 1; ix < x1; ++ix) { connect(addVertex(ix, z1)); }
+                }
+                connect(d);
+                if (right) {
+                    for (unsigned iz = z1 - 1; iz > z0; --iz) { connect(addVertex(x1, iz)); }
+                }
+                connect(b);
+                if (top) {
+                    for (unsigned ix = x1 - 1; ix > x0; --ix) { connect(addVertex(ix, z0)); }
+                }
+                connect(a);
+                continue;
+            }
             // Preserve the b-c anti-diagonal. PhysicsWorld rotates Jolt's
             // heightfield and reorders its samples to match this surface.
             // Winding stays CCW from above (Y-up) for GL_CCW front faces.

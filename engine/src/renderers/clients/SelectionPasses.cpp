@@ -23,12 +23,13 @@ void SceneRenderClient::addSelectionPasses(rhi::RenderGraph &graph, const rhi::R
         }
         DrawConstants draw;
         draw.m_model = item.model;
-        draw.m_terrain = item.objectId;
+        draw.m_objectId = item.objectId;
         draw.m_instanced = item.selected ? 1U : 0U;
-        draw.m_skinned = item.hovered ? 1U : 0U;
+        draw.m_hovered = item.hovered ? 1U : 0U;
         constants.push_back(draw);
-        const auto *geometry = m_meshes[item.mesh.value - 1].m_geometry.get();
-        picking.m_draws.push_back({&pickingPipeline(),
+        const auto &mesh = m_meshes[item.mesh.value - 1];
+        const auto *geometry = mesh.m_geometry.get();
+        picking.m_draws.push_back({mesh.m_terrain ? &terrainPickingPipeline() : &pickingPipeline(),
                                    geometry,
                                    &sceneBindings,
                                    std::as_bytes(std::span{&constants.back(), 1}),

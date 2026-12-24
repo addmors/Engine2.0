@@ -1,0 +1,68 @@
+#version 460
+
+layout(local_size_x = 64) in;
+
+// Scalar arrays match the packed C++ Vertex and DeformedVertex layouts.
+struct SourceVertex {
+    float position[3];
+    float normal[3];
+    float uv[2];
+    float tangent[3];
+    int boneIds[4];
+    float weights[4];
+};
+
+struct DeformedVertex {
+    float position[4];
+    float normal[3];
+    float uv[2];
+    float tangent[3];
+};
+
+layout(set = 0, binding = 0, std430) readonly buffer Source {
+    SourceVertex vertices[];
+} sourceMesh;
+
+layout(set = 0, binding = 1, std430) readonly buffer Matrices {
+    mat4 bones[];
+} palette;
+
+layout(set = 0, binding = 2, std430) writeonly buffer Output {
+    DeformedVertex vertices[];
+} deformedMesh;
+
+layout(push_constant) uniform Skinning {
+    uint vertexCount;
+    uint boneOffset;
+} skinning;
+
+void main()
+{
+    uint index = gl_GlobalInvocationID.y * (gl_NumWorkGroups.x * gl_WorkGroupSize.x) + gl_GlobalInvocationID.x;
+    if (index >= skinning.vertexCount) {
+        return;
+    }
+
+    SourceVertex source = sourceMesh.vertices[index];
+    mat4 skin = mat4(0.0);
+    bool weighted = false;
+    for (int i = 0; i < 4; ++i) {
+        if (source.weights[i] > 0.0) {
+            skin += source.weights[i] * palette.bones[skinning.boneOffset + uint(source.boneIds[i])];
+            weighted = true;
+        }
+    }
+    if (!weighted) {
+        skin = mat4(1.0);
+    }
+
+    vec4 position = skin * vec4(source.position[0], source.position[1], source.position[2], 1.0);
+    vec3 normal = mat3(skin) * vec3(source.normal[0], source.normal[1], source.normal[2]);
+    vec3 tangent = mat3(skin) * vec3(source.tangent[0], source.tangent[1], source.tangent[2]);
+    DeformedVertex result;
+    result.position = float[4](position.x, position.y, position.z, position.w);
+    result.normal = float[3](normal.x, normal.y, normal.z);
+    result.uv = source.uv;
+    result.tangent = float[3](tangent.x, tangent.y, tangent.z);
+    deformedMesh.vertices[index] = result;
+}

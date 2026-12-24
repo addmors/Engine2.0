@@ -20,6 +20,7 @@ class SceneRenderClient final : public SceneRenderer {
     }
     uint32_t readPickingId(int x, int y) override;
     MeshHandle uploadMesh(const Mesh &mesh) override;
+    MeshHandle uploadTerrainMesh(const Mesh &mesh) override;
     TextureHandle createTextureFromFile(const std::string &path, bool srgb) override;
     TextureHandle createTexture(const ImageData &image, bool srgb) override;
     void releaseMesh(MeshHandle mesh) override;
@@ -66,44 +67,59 @@ class SceneRenderClient final : public SceneRenderer {
     }
 
   private:
-    enum class Technique { Opaque, Shadow, Sky, Collider, Wire };
+    enum class Technique { Opaque, Terrain, Skinned, Shadow, TerrainShadow, Sky, Collider, Wire };
     struct Packet {
         MeshHandle m_mesh;
         DrawConstants m_constants;
         std::array<TextureHandle, 5> m_textures{};
         std::vector<glm::mat4> m_instances, m_bones;
         Technique m_technique = Technique::Opaque;
+        size_t m_requiredTextures = 0;
         uint32_t m_firstInstance = 0;
         rhi::Bindings m_bindings;
+        const rhi::Buffer *m_deformedVertices = nullptr;
     };
     struct GpuMesh {
         std::unique_ptr<rhi::Geometry> m_geometry, m_lines;
+        uint32_t m_vertexCount = 0;
         int m_maxBone = -1;
+        bool m_terrain = false;
     };
     struct FrameStorage {
         std::unique_ptr<rhi::Buffer> m_uniform, m_matrices;
+        std::vector<std::unique_ptr<rhi::Buffer>> m_deformedVertices;
         std::unique_ptr<rhi::Texture> m_shadow;
         std::unique_ptr<rhi::RenderTarget> m_shadowTarget;
     };
     rhi::Format colorFormat() const {
         return m_viewportSize ? rhi::Format::Rgba8 : m_device->surfaceFormat();
     }
+    template<class T>
+    MeshHandle uploadGeometry(std::span<const T> vertices, std::span<const unsigned> indices,
+                              int maxBone = -1);
     const rhi::Pipeline &opaquePipeline();
+    const rhi::Pipeline &terrainPipeline();
+    const rhi::Pipeline &skinnedPipeline();
     const rhi::Pipeline &shadowPipeline();
+    const rhi::Pipeline &terrainShadowPipeline();
+    const rhi::Pipeline &skinnedShadowPipeline();
     const rhi::Pipeline &skyPipeline();
     const rhi::Pipeline &colliderPipeline();
     const rhi::Pipeline &wirePipeline();
+    const rhi::Pipeline &terrainWirePipeline();
     const rhi::Pipeline &pickingPipeline();
+    const rhi::Pipeline &terrainPickingPipeline();
     const rhi::Pipeline &highlightPipeline();
     bool recordScene();
     void prepareFrame(FrameStorage &storage);
+    void deformMeshes(FrameStorage &storage);
     void addScenePasses(rhi::RenderGraph &graph, const rhi::RenderTarget &target, FrameStorage &storage);
     void addSelectionPasses(rhi::RenderGraph &graph, const rhi::RenderTarget &target,
                             const rhi::Bindings &sceneBindings, std::vector<DrawConstants> &constants,
                             const std::array<int32_t, 2> &channels, const rhi::Bindings &maskBindings);
     bool capture(const std::string &path);
-    Technique sceneTechnique() const {
-        return m_inShadow ? Technique::Shadow : Technique::Opaque;
+    Technique sceneTechnique(Technique technique = Technique::Opaque) const {
+        return m_inShadow ? Technique::Shadow : technique;
     }
 
     std::unique_ptr<rhi::Device> m_device;
@@ -115,8 +131,10 @@ class SceneRenderClient final : public SceneRenderer {
     std::unique_ptr<rhi::RenderTarget> m_defaultDepthTarget;
     bool m_defaultDepthInitialized = false;
     std::unique_ptr<rhi::Sampler> m_sampler, m_shadowSampler;
-    std::unique_ptr<rhi::Pipeline> m_opaquePipeline, m_shadowPipeline, m_skyPipeline, m_colliderPipeline,
-        m_wirePipeline, m_pickPipeline, m_highlightPipeline;
+    std::unique_ptr<rhi::Pipeline> m_opaquePipeline, m_terrainPipeline, m_skinnedPipeline, m_shadowPipeline,
+        m_terrainShadowPipeline, m_skinnedShadowPipeline, m_colliderPipeline, m_wirePipeline, m_terrainWirePipeline,
+        m_pickPipeline, m_terrainPickPipeline, m_skyPipeline, m_highlightPipeline;
+    std::unique_ptr<rhi::Pipeline> m_skinningPipeline;
     std::array<FrameStorage, 2> m_storage;
     std::vector<Packet> m_packets;
     std::vector<SelectionDraw> m_selection;

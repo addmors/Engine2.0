@@ -243,23 +243,21 @@ version warnings remain; synchronization validation reports zero errors.
 
 ## Stage 6 skinning
 
-SkinnedDraw uses the shared graphics pipeline with a skinning branch and three
-material maps (sRGB albedo, linear normal and specular). Integer bone IDs and
-weights use the shared Vertex layout. Normals and tangents follow the GL skinning
-math, including the model inverse-transpose and tangent-space normal mapping.
-Lighting matches GL with shadows disabled, as shadows belong to stage 7.
+In Vulkan, a compute dispatch reads the source mesh and bone palette and writes
+deformed positions, normals, tangents and UVs into a frame-local vertex buffer.
+The client reuses that buffer for shadow and color draws with the same mesh and
+palette. A compute-to-vertex barrier makes the result visible to vertex fetch,
+and the draws retain the original index buffer. Vulkan graphics shaders receive
+the deformed vertex layout with no bone weights or IDs. OpenGL selects the
+static or skinned graphics pipeline per draw, with skinning in the vertex
+shader of the skinned pipeline.
 
-Each queued draw owns its palette. Its matrices occupy a separate range of the
-current frame's std430 matrix storage; push constants at offsets 88 and 92 carry
-the skinning flag and palette matrix offset. Copies and descriptor updates happen
-only after the frame fence. Different objects and frames cannot overwrite each
-other's palettes. The 128-bone limit matches GL; active IDs, palette ranges,
-nonfinite/negative weights, nonfinite matrices and maxStorageBufferRange are
-checked before GPU access. Zero-weight IDs may retain the -1 sentinel and are
-never indexed by the Vulkan shader. Unweighted vertices use identity skinning.
-Animator, IK and ragdoll continue to produce the common CPU palette without
-changes to their algorithms.
-
+Each queued skinned draw owns its palette. The matrices occupy a range of the
+current frame's std430 matrix storage. Frame-local buffers are reused after
+their frame fence. The client validates active IDs, weights and matrix values
+and limits each palette to 128 bones. Zero-weight IDs may retain the -1 sentinel.
+Unweighted vertices use identity skinning. Animator, IK and ragdoll produce
+the common CPU palette.
 
 Run the same animated fixture on both backends:
 

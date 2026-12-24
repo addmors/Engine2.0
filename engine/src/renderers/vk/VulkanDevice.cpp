@@ -90,7 +90,7 @@ void VulkanDevice::initialize(Window &window, Validation &validationState, bool 
     {
         throw std::runtime_error("GLFW Vulkan surface: " + vk::to_string(vk::Result{surfaceResult}));
     }
-    const auto features = vk::PhysicalDeviceVulkan13Features{}.setDynamicRendering(true).setSynchronization2(true);
+    const auto features = vk::PhysicalDeviceVulkan13Features{}.setDynamicRendering(true).setSynchronization2(true).setMaintenance4(true);
     const auto maintenance = vk::PhysicalDeviceSwapchainMaintenance1FeaturesEXT{}.setSwapchainMaintenance1(true);
     const auto physical = checked(vkb::PhysicalDeviceSelector{m_instance}
                                       .set_surface(m_surface)
@@ -119,6 +119,10 @@ void VulkanDevice::initialize(Window &window, Validation &validationState, bool 
     m_graphics = vk::Queue{checked(m_device.get_queue(vkb::QueueType::graphics), "graphics queue")};
     m_present = vk::Queue{checked(m_device.get_queue(vkb::QueueType::present), "present queue")};
     m_graphicsFamily = checked(m_device.get_queue_index(vkb::QueueType::graphics), "graphics queue family");
+    const auto families = vk::PhysicalDevice{physical.physical_device}.getQueueFamilyProperties();
+    if (!(families[m_graphicsFamily].queueFlags & vk::QueueFlagBits::eCompute)) {
+        throw std::runtime_error("Vulkan graphics queue must support compute");
+    }
     Log::info("Vulkan GPU: {}; validation={}, synchronization validation={}", physical.name, validation, validation);
     failVulkanAfter("device");
 }

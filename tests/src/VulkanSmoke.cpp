@@ -80,7 +80,7 @@ namespace engine {
                     requestVulkanStorageRetirement(smoke);
                     ++retirementRequests;
                 }
-                const bool drew = drawVulkanValidationFrame(smoke);
+                const bool drew = drawVulkanValidationFrame(smoke, window);
                 if (!drew)
                 {
                     glfwWaitEventsTimeout(0.02);

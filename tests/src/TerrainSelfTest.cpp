@@ -1,6 +1,7 @@
 #include "TerrainSelfTest.hpp"
 #include <engine/assets/AssetStore.hpp>
 #include <engine/core/Log.hpp>
+#include <engine/geometry/Primitives.hpp>
 #include <engine/physics/Components.hpp>
 #include <engine/platform/Window.hpp>
 #include <engine/renderers/SceneRenderer.hpp>
@@ -10,6 +11,7 @@
 #include <cmath>
 #include <algorithm>
 #include <stdexcept>
+#include <utility>
 
 namespace selftest {
 namespace {
@@ -30,11 +32,42 @@ void write(const std::filesystem::path& file, const std::string& text)
     output.close();
     require(bool(output), "Cannot write terrain fixture");
 }
+
+void checkLodSeams()
+{
+    const auto terrain = engine::Terrain::makeHills(34, 33);
+    const auto fine = engine::generateTerrainMesh(terrain, {0, 0}, {16, 33}, 1);
+    const auto seamX = fine.aabb.max.x;
+    const auto seam = [seamX](const engine::Mesh& mesh) {
+        std::vector<std::pair<float, float>> edges;
+        for (size_t i = 0; i < mesh.indices.size(); i += 3) {
+            for (size_t edge = 0; edge < 3; ++edge) {
+                const auto& a = mesh.vertices[mesh.indices[i + edge]].position;
+                const auto& b = mesh.vertices[mesh.indices[i + (edge + 1) % 3]].position;
+                if (a.x == seamX && b.x == seamX) {
+                    edges.emplace_back(std::min(a.z, b.z), std::max(a.z, b.z));
+                }
+            }
+        }
+        std::ranges::sort(edges);
+        return edges;
+    };
+    const auto fineEdges = seam(fine);
+    require(fineEdges.size() == 33, "Terrain seam should contain one edge per height interval");
+    auto previousCount = engine::generateTerrainMesh(terrain, {16, 0}, {33, 33}, 1).indices.size();
+    for (const unsigned stride : {2u, 4u}) {
+        const auto coarse = engine::generateTerrainMesh(terrain, {16, 0}, {33, 33}, stride);
+        require(seam(coarse) == fineEdges, "Mixed terrain LODs must share identical boundary edges");
+        require(coarse.indices.size() < previousCount, "Coarser terrain LOD must use fewer triangles");
+        previousCount = coarse.indices.size();
+    }
+}
 }
 
 bool runTerrainAssets(engine::SceneRenderer* renderer, engine::Window* window) try
 {
     using namespace engine;
+    checkLodSeams();
     namespace fs = std::filesystem;
     const auto directory = fs::temp_directory_path() / ("candy-terrain-" + AssetId::generate().string());
     fs::create_directories(directory);
@@ -54,8 +87,9 @@ bool runTerrainAssets(engine::SceneRenderer* renderer, engine::Window* window) t
     AssetStore store{registry, renderer};
     const auto ref = store.terrain(id);
     require(ref.get() && ref.get() == store.terrain(id).get(), "Terrain resource must be shared");
-    require(ref.get()->mesh.vertices.size() == 64 && ref.get()->mesh.indices.size() == 294, "Terrain grid geometry");
-    for (const auto& vertex : ref.get()->mesh.vertices) {
+    const auto grid = generateTerrainMesh(ref.get()->cpu);
+    require(grid.vertices.size() == 64 && grid.indices.size() == 294, "Terrain grid geometry");
+    for (const auto& vertex : grid.vertices) {
         require(std::abs(vertex.position.y - ref.get()->cpu.heightAt(vertex.position.x, vertex.position.z)) < 0.001F,
             "Terrain mesh must follow resource heights");
     }
@@ -126,7 +160,7 @@ bool runTerrainAssets(engine::SceneRenderer* renderer, engine::Window* window) t
         renderer->resize(width, height);
         renderer->beginFrame({});
         renderer->beginMainPass();
-        drawSceneResources(*renderer, runtime->registry());
+        drawSceneResources(*renderer, runtime->registry(), {});
         renderer->endMainPass();
         renderer->beginOverlayPass();
         renderer->endOverlayPass();
@@ -137,7 +171,9 @@ bool runTerrainAssets(engine::SceneRenderer* renderer, engine::Window* window) t
     require(!ref.get(), "Texture release must invalidate dependent terrain");
     draw(); // Unloaded resource references must never submit stale GPU handles.
     const auto reloaded = store.terrain(id);
-    require(reloaded.get() && (!renderer || bool(reloaded.get()->gpu)), "Terrain reload failed");
+    require(reloaded.get() && (!renderer || (reloaded.get()->m_chunks.size() == 1 &&
+        std::ranges::all_of(reloaded.get()->m_chunks.front().m_lods, [](MeshHandle mesh) { return bool(mesh); }))),
+        "Terrain reload failed");
     draw();
     runtime->registry().destroy(other);
     require(runtime->physics()->bodyCount() == 0, "Raw registry removal must release terrain collider");

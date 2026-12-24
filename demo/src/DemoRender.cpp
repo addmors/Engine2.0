@@ -95,12 +95,12 @@ void DemoSession::render()
             assets.sphereMesh, buildInstances(engine::PhysicsBodyDesc::Shape::Sphere), {0.3F, 0.5F, 0.7F});
         drawInstanced(
             assets.cylinderMesh, buildInstances(engine::PhysicsBodyDesc::Shape::Cylinder), {0.4F, 0.6F, 0.4F});
-        engine::drawSceneResources(m_renderer, m_registry);
+        engine::drawSceneResources(m_renderer, m_registry, environment.cameraPosition);
         m_renderer.endShadowPass();
 
         m_renderer.beginMainPass();
         m_renderer.drawSky();
-        engine::drawSceneResources(m_renderer, m_registry);
+        engine::drawSceneResources(m_renderer, m_registry, environment.cameraPosition);
         if (avatarDraw.mesh) {
             m_renderer.draw(avatarDraw);
         }
@@ -183,8 +183,10 @@ void DemoSession::render()
         for (const auto& overlay : overlays) {
             m_renderer.draw(overlay);
         }
-        if (settings.showTerrainCollider && terrainAsset != nullptr && terrainAsset->gpu) {
-            m_renderer.draw(engine::WireframeDraw{terrainAsset->gpu, {0.1F, 1.0F, 0.2F}, 0.35F});
+        if (settings.showTerrainCollider && terrainAsset != nullptr) {
+            for (const auto& chunk : terrainAsset->m_chunks) {
+                m_renderer.draw(engine::WireframeDraw{chunk.m_lods.front(), {0.1F, 1.0F, 0.2F}, 0.35F});
+            }
         }
         m_renderer.endOverlayPass();
     }

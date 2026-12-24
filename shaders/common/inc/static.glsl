@@ -13,9 +13,9 @@ layout(CANDY_SET(0) binding = 0, std140) uniform Environment {
 CANDY_PUSH uniform Draw {
     mat4 model;
     vec4 color;
-    uint terrain;
+    uint objectId;
     uint instanced;
-    uint skinned;
+    uint hovered;
     uint boneOffset;
     vec4 material;
 } draw;

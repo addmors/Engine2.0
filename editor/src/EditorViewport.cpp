@@ -40,14 +40,15 @@ namespace editor::detail
                                glm::lookAt(m_camera.m_target - glm::normalize(environment.sunDirection) * 100.0F,
                                            m_camera.m_target, glm::vec3{0, 1, 0});
             m_renderer.beginShadowPass(light);
-            engine::drawSceneResources(m_renderer, scene.runtime->registry());
+            engine::drawSceneResources(m_renderer, scene.runtime->registry(), environment.cameraPosition);
             m_renderer.endShadowPass();
             m_renderer.beginMainPass();
             m_renderer.drawSky();
-            engine::drawSceneResources(m_renderer, scene.runtime->registry());
+            engine::drawSceneResources(m_renderer, scene.runtime->registry(), environment.cameraPosition);
             m_renderer.endMainPass();
             m_pickingIds = engine::drawSceneSelection(m_renderer, scene.runtime->registry(),
-                                                    std::span<const engine::EntityId>{selection.ids}, m_hoveredObject);
+                                                    std::span<const engine::EntityId>{selection.ids}, m_hoveredObject,
+                                                    environment.cameraPosition);
         }
         m_renderer.beginOverlayPass();
         m_renderer.endOverlayPass();

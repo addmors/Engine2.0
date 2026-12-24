@@ -289,6 +289,10 @@ namespace engine::rhi
             }
             std::unique_ptr<Pipeline> createPipeline(const PipelineDesc &desc) override
             {
+                if (!desc.m_computeShader.empty())
+                {
+                    throw std::invalid_argument("OpenGL RHI does not support compute pipelines");
+                }
                 const std::string root = CANDY_COMMON_SHADERS_DIR;
                 auto program = GlProgram::createFromFile(
                     root + "/" + desc.m_vertexShader, desc.m_fragmentShader.empty() ? "" : root + "/" + desc.m_fragmentShader,

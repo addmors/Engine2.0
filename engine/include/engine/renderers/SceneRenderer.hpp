@@ -44,6 +44,7 @@ class SceneRenderer {
     virtual void drawSelection(const SelectionDraw &draw) = 0;
     virtual void finishSelection() = 0;
     [[nodiscard]] virtual MeshHandle uploadMesh(const Mesh &mesh) = 0;
+    [[nodiscard]] virtual MeshHandle uploadTerrainMesh(const Mesh &mesh) { return uploadMesh(mesh); }
     [[nodiscard]] virtual TextureHandle createTextureFromFile(const std::string &path, bool srgb = false) = 0;
 
     // RGBA8 pixels may be decoded on workers; upload on the render thread.
@@ -86,9 +87,10 @@ class SceneRenderer {
 
 // Resolves resource references for the current pass. Unloaded assets are skipped.
 // Resource ownership stays in AssetStore; scene entities own instance state.
-void drawSceneResources(SceneRenderer &renderer, const entt::registry &registry);
+void drawSceneResources(SceneRenderer &renderer, const entt::registry &registry, glm::vec3 cameraPosition);
 // Returns the ID table matching this viewport image (entry zero is background).
 std::vector<EntityId> drawSceneSelection(SceneRenderer &renderer, const entt::registry &registry, EntityId selected);
 std::vector<EntityId> drawSceneSelection(SceneRenderer &renderer, const entt::registry &registry,
-                                         std::span<const EntityId> selected, EntityId hovered = {});
+                                         std::span<const EntityId> selected, EntityId hovered = {},
+                                         glm::vec3 cameraPosition = {});
 } // namespace engine

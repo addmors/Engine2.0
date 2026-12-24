@@ -3,6 +3,9 @@
 
 namespace engine::rhi {
 std::unique_ptr<Device> createDevice(Api api, Window &window) {
-    return api == Api::OpenGL ? createGlDevice() : createVulkanDevice(window);
+    if (api == Api::OpenGL) {
+        return createGlDevice();
+    }
+    return std::make_unique<VulkanRhi>(window);
 }
 } // namespace engine::rhi

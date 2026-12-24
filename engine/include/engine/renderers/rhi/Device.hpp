@@ -23,7 +23,7 @@ struct BindingLayout {
     uint32_t m_textureUnit = 0;
 };
 struct PipelineDesc {
-    std::string m_vertexShader, m_fragmentShader;
+    std::string m_vertexShader, m_fragmentShader, m_computeShader;
     std::vector<VertexAttribute> m_attributes;
     uint32_t m_vertexStride = 0;
     std::vector<BindingLayout> m_bindings;
@@ -54,6 +54,7 @@ class Device {
     virtual bool flippedViewport() const = 0;
     virtual bool wireframeSupported() const = 0;
     virtual Api api() const = 0;
+    virtual bool supportsCompute() const { return false; }
     virtual Format surfaceFormat() const = 0;
     virtual std::unique_ptr<Buffer> createBuffer(size_t size, BufferUsage usage) = 0;
     virtual void write(Buffer &buffer, std::span<const std::byte> data) = 0;

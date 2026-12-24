@@ -90,14 +90,22 @@ target_link_libraries(engine PRIVATE Vulkan::Vulkan vk-bootstrap::vk-bootstrap
     GPUOpen::VulkanMemoryAllocator)
 
 set(candy_vk_shader_outputs)
-foreach(shader editor_composite.vert editor.vert editor_pick.frag editor_outline.frag static.vert static.frag sky.vert sky.frag overlay.vert overlay.frag shadow.vert test_raster.vert test_raster.frag)
+foreach(shader editor_composite.vert editor.vert editor_pick.frag editor_outline.frag
+        static.vert static.frag terrain.vert terrain.frag skinned.vert skinned.frag skinning.comp
+        sky.vert sky.frag overlay.vert overlay.frag shadow.vert skinned_shadow.vert
+        test_raster.vert test_raster.frag)
     set(shader_source "${CMAKE_SOURCE_DIR}/shaders/common/${shader}")
     set(shader_output "${CMAKE_CURRENT_BINARY_DIR}/shaders/${shader}.spv")
     add_custom_command(OUTPUT "${shader_output}"
         COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/shaders"
         COMMAND Vulkan::glslc --target-env=vulkan1.4 -I "${CMAKE_SOURCE_DIR}/shaders/common"
             "${shader_source}" -o "${shader_output}"
-        DEPENDS "${CMAKE_SOURCE_DIR}/shaders/common/inc/api.glsl" "${CMAKE_SOURCE_DIR}/shaders/common/inc/pbr.glsl" "${shader_source}" "${CMAKE_SOURCE_DIR}/shaders/common/inc/static.glsl"
+        DEPENDS "${shader_source}"
+            "${CMAKE_SOURCE_DIR}/shaders/common/inc/api.glsl"
+            "${CMAKE_SOURCE_DIR}/shaders/common/inc/static.glsl"
+            "${CMAKE_SOURCE_DIR}/shaders/common/inc/pbr.glsl"
+            "${CMAKE_SOURCE_DIR}/shaders/common/inc/surface_lighting.glsl"
+            "${CMAKE_SOURCE_DIR}/shaders/common/inc/skinning.glsl"
         VERBATIM)
     list(APPEND candy_vk_shader_outputs "${shader_output}")
 endforeach()

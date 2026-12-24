@@ -1932,7 +1932,7 @@ bool runRenderer(engine::Window& window, engine::SceneRenderer* graphics, const 
     // screenshot is where mesh-vs-collider agreement (the quad diagonal), the
     // regenerated blend map and the avatar grounding are verified visually.
     const engine::Terrain terrain = engine::Terrain::makeHills();
-    const engine::MeshHandle terrainMesh = renderer.uploadMesh(engine::generateTerrainMesh(terrain));
+    const engine::MeshHandle terrainMesh = renderer.uploadTerrainMesh(engine::generateTerrainMesh(terrain));
     const std::array<engine::TextureHandle, 5> terrainTextures = {
         renderer.createTextureFromFile((assetsDir / "terrain/blendMap.png").string(), true),
         renderer.createTextureFromFile((assetsDir / "terrain/grass.png").string(), true),

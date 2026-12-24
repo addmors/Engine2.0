@@ -2,6 +2,7 @@
 #include "engine/core/Log.hpp"
 #include "../renderers/clients/SceneRenderClient.hpp"
 #include "../renderers/rhi/VulkanRhi.hpp"
+#include "../renderers/vk/VulkanSwapchain.hpp"
 #include "../renderers/vk/VulkanUiRenderer.hpp"
 
 #include <stdexcept>
@@ -12,13 +13,15 @@ namespace {
 class VulkanUiBackend final : public UiBackend {
 public:
     VulkanUiBackend(GLFWwindow* window, SceneRenderer& renderer)
-        : m_renderer(dynamic_cast<SceneRenderClient&>(renderer)), m_device(m_renderer.device())
+        : m_renderer(dynamic_cast<SceneRenderClient&>(renderer)), m_device(dynamic_cast<rhi::VulkanRhi&>(m_renderer.device()))
     {
         if (!ImGui_ImplGlfw_InitForVulkan(window, true)) {
             throw std::runtime_error("ImGui GLFW Vulkan initialization failed");
         }
         try {
-            m_ui.initialize(rhi::vulkanContext(m_device), rhi::vulkanSurfaceFormat(m_device), rhi::vulkanImageCount(m_device));
+            const auto& swapchain = m_device.swapchain();
+            m_ui.initialize(m_device.context(), swapchain.getBootstrap().image_format,
+                            static_cast<uint32_t>(swapchain.getImages().size()));
         } catch (...) {
             ImGui_ImplGlfw_Shutdown();
             throw;
@@ -32,7 +35,7 @@ public:
     }
     void beginFrame() override
     {
-        rhi::vulkanWaitFrame(m_device);
+        m_device.waitFrame();
         m_ui.beginFrame();
         ImGui_ImplGlfw_NewFrame();
     }
@@ -40,11 +43,11 @@ public:
     {
         if (m_ui.needsTextureUpdate()) { m_device.waitIdle(); }
         m_ui.queue();
-        m_ui.record(rhi::vulkanCommandBuffer(m_device));
+        m_ui.record(m_device.current());
     }
 private:
     SceneRenderClient& m_renderer;
-    rhi::Device& m_device;
+    rhi::VulkanRhi& m_device;
     vulkan::VulkanUiRenderer m_ui;
 };
 } // namespace

@@ -1,5 +1,4 @@
 #include "engine/renderers/SceneRenderer.hpp"
-#include "engine/renderers/SceneRenderer.hpp"
 #include "engine/renderers/Components.hpp"
 #include "engine/assets/AssetStore.hpp"
 #include "engine/scene/Components.hpp"
@@ -7,7 +6,18 @@
 #include <algorithm>
 
 namespace engine {
-void drawSceneResources(SceneRenderer& renderer, const entt::registry& registry)
+namespace {
+MeshHandle terrainLod(const TerrainChunk& chunk, float nearDistance, glm::vec3 cameraPosition)
+{
+    const auto delta = cameraPosition - glm::clamp(cameraPosition, chunk.m_bounds.min, chunk.m_bounds.max);
+    const auto distanceSquared = glm::dot(delta, delta);
+    const auto nearSquared = nearDistance * nearDistance;
+    const size_t lod = distanceSquared < nearSquared ? 0 : distanceSquared < 4 * nearSquared ? 1 : 2;
+    return chunk.m_lods[lod];
+}
+}
+
+void drawSceneResources(SceneRenderer& renderer, const entt::registry& registry, glm::vec3 cameraPosition)
 {
     for (const auto [entity, ref] : registry.view<const AssetRef<PrimitiveAsset>>().each()) {
         if (const auto* primitive = ref.get(); primitive && primitive->gpu) {
@@ -23,15 +33,19 @@ void drawSceneResources(SceneRenderer& renderer, const entt::registry& registry)
     }
     for (const auto [entity, ref] : registry.view<const AssetRef<TerrainAsset>>().each()) {
         const auto* terrain = ref.get();
-        if (!terrain || !terrain->gpu) { continue; }
-        TerrainDraw draw{terrain->gpu, {}};
+        if (!terrain || terrain->m_chunks.empty()) { continue; }
+        TerrainDraw draw{};
         bool ready = true;
         for (size_t i = 0; i < terrain->textures.size(); ++i) {
             const auto* texture = terrain->textures[i].get();
             if (!texture || !texture->gpu) { ready = false; break; }
             draw.textures[i] = texture->gpu;
         }
-        if (ready) { renderer.draw(draw); }
+        if (!ready) { continue; }
+        for (const auto& chunk : terrain->m_chunks) {
+            draw.mesh = terrainLod(chunk, terrain->m_lodDistance, cameraPosition);
+            renderer.draw(draw);
+        }
     }
 }
 
@@ -40,7 +54,8 @@ std::vector<EntityId> drawSceneSelection(SceneRenderer& renderer, const entt::re
     return drawSceneSelection(renderer, registry, std::span<const EntityId>{&selected, 1});
 }
 
-std::vector<EntityId> drawSceneSelection(SceneRenderer& renderer, const entt::registry& registry, std::span<const EntityId> selected, EntityId hovered)
+std::vector<EntityId> drawSceneSelection(SceneRenderer& renderer, const entt::registry& registry,
+                                         std::span<const EntityId> selected, EntityId hovered, glm::vec3 cameraPosition)
 {
     std::vector<EntityId> ids(1);
     for (const auto [entity, id] : registry.view<const EntityId>().each()) {
@@ -65,7 +80,11 @@ std::vector<EntityId> drawSceneSelection(SceneRenderer& renderer, const entt::re
                 const bool ready = std::ranges::all_of(asset->textures, [](const auto& texture) {
                     return texture.get() && texture.get()->gpu;
                 });
-                if (ready) { submit(asset->gpu, glm::mat4{1}); }
+                if (ready) {
+                    for (const auto& chunk : asset->m_chunks) {
+                        submit(terrainLod(chunk, asset->m_lodDistance, cameraPosition), glm::mat4{1});
+                    }
+                }
             }
         }
         if (submitted) { ids.push_back(id); }

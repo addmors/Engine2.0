@@ -15,8 +15,10 @@ uintptr_t registerUiTexture(rhi::Device &device, const rhi::Texture &texture, co
     if (device.api() == rhi::Api::OpenGL) {
         return rhi::glTextureName(texture);
     }
+    const auto& vkSampler = dynamic_cast<const rhi::VkSamplerObject&>(sampler);
+    const auto& vkTexture = dynamic_cast<const rhi::VkTextureObject&>(texture);
     return reinterpret_cast<uintptr_t>(ImGui_ImplVulkan_AddTexture(
-        static_cast<VkSampler>(rhi::vulkanSampler(sampler)), static_cast<VkImageView>(rhi::vulkanImageView(texture)),
+        static_cast<VkSampler>(*vkSampler.m_sampler), static_cast<VkImageView>(vkTexture.m_view),
         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL));
 }
 void unregisterUiTexture(rhi::Device &device, uintptr_t texture) {

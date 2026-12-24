@@ -17,7 +17,7 @@ struct StaticSceneFixture {
 inline StaticSceneFixture uploadStaticSceneFixture(SceneRenderer& renderer)
 {
     StaticSceneFixture fixture;
-    fixture.terrain.mesh = renderer.uploadMesh(generateTerrainMesh(Terrain::makeHills()));
+    fixture.terrain.mesh = renderer.uploadTerrainMesh(generateTerrainMesh(Terrain::makeHills()));
     constexpr std::array paths{"blendMap", "grass", "rTexture", "gTexture", "bTexture"};
     for (size_t i = 0; i < paths.size(); ++i) {
         fixture.terrain.textures[i] = renderer.createTextureFromFile(

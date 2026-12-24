@@ -25,6 +25,6 @@ struct VulkanRenderStatistics {
 // Retire storage on the next successful frame while retaining its allocation until the fence.
 void requestVulkanStorageRetirement(SceneRenderer& renderer);
 void requestVulkanValidationCapture(SceneRenderer& renderer, const std::string& path);
-[[nodiscard]] bool drawVulkanValidationFrame(SceneRenderer& renderer);
+[[nodiscard]] bool drawVulkanValidationFrame(SceneRenderer& renderer, Window& window);
 [[nodiscard]] VulkanRenderStatistics vulkanRenderStatistics(SceneRenderer& renderer);
 } // namespace engine

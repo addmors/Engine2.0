@@ -1,6 +1,6 @@
 #define _CRT_SECURE_NO_WARNINGS
 #include "SceneRenderClient.hpp"
-#include "engine/renderers/clients/ScenePresets.hpp"
+#include "engine/renderers/clients/MeshVertexLayout.hpp"
 #include "engine/assets/Image.hpp"
 #include "engine/assets/Mesh.hpp"
 #include "engine/core/Log.hpp"
@@ -67,9 +67,12 @@ void SceneRenderClient::setViewportSize(int width, int height) {
     m_pickingPixels.clear();
     if (first) {
         m_opaquePipeline.reset();
+        m_terrainPipeline.reset();
+        m_skinnedPipeline.reset();
         m_skyPipeline.reset();
         m_colliderPipeline.reset();
         m_wirePipeline.reset();
+        m_terrainWirePipeline.reset();
         m_highlightPipeline.reset();
     }
     if (!width || !height) {
@@ -96,7 +99,7 @@ uint32_t SceneRenderClient::readPickingId(int x, int y) {
     return id;
 }
 MeshHandle SceneRenderClient::uploadMesh(const Mesh &mesh) {
-    GpuMesh gpu;
+    int maxBone = -1;
     for (const auto &vertex : mesh.vertices) {
         for (size_t i = 0; i < 4; ++i) {
             const auto weight = vertex.boneWeights[i];
@@ -105,25 +108,42 @@ MeshHandle SceneRenderClient::uploadMesh(const Mesh &mesh) {
                 throw std::runtime_error("Invalid mesh bone influence");
             }
             if (weight > 0) {
-                gpu.m_maxBone = std::max(gpu.m_maxBone, vertex.boneIds[i]);
+                maxBone = std::max(maxBone, vertex.boneIds[i]);
             }
         }
     }
-    for (const auto index : mesh.indices) {
-        if (index >= mesh.vertices.size()) {
+    return uploadGeometry(std::span{mesh.vertices}, mesh.indices, maxBone);
+}
+MeshHandle SceneRenderClient::uploadTerrainMesh(const Mesh &mesh) {
+    std::vector<TerrainVertex> vertices;
+    vertices.reserve(mesh.vertices.size());
+    for (const auto &vertex : mesh.vertices) {
+        vertices.push_back({vertex.position, vertex.uv, vertex.normal});
+    }
+    return uploadGeometry(std::span<const TerrainVertex>{vertices}, mesh.indices);
+}
+template<class T>
+MeshHandle SceneRenderClient::uploadGeometry(std::span<const T> vertices, std::span<const unsigned> indices,
+                                           int maxBone) {
+    for (const auto index : indices) {
+        if (index >= vertices.size()) {
             throw std::invalid_argument("Mesh index outside vertex buffer");
         }
     }
-    const auto attributes = presets::vertexLayout();
-    const auto vertices = std::as_bytes(std::span{mesh.vertices});
-    gpu.m_geometry = m_device->createGeometry(vertices, sizeof(Vertex), attributes, mesh.indices);
+    const auto &layout = meshVertexLayout<T>();
+    const auto bytes = std::as_bytes(vertices);
+    GpuMesh gpu;
+    gpu.m_vertexCount = static_cast<uint32_t>(vertices.size());
+    gpu.m_maxBone = maxBone;
+    gpu.m_terrain = std::is_same_v<T, TerrainVertex>;
+    gpu.m_geometry = m_device->createGeometry(bytes, layout.m_stride, layout.m_attributes, indices);
     if (!m_device->wireframeSupported()) {
         std::vector<uint32_t> lines;
-        for (size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
-            const auto a = mesh.indices[i], b = mesh.indices[i + 1], c = mesh.indices[i + 2];
+        for (size_t i = 0; i + 2 < indices.size(); i += 3) {
+            const auto a = indices[i], b = indices[i + 1], c = indices[i + 2];
             lines.insert(lines.end(), {a, b, b, c, c, a});
         }
-        gpu.m_lines = m_device->createGeometry(vertices, sizeof(Vertex), attributes, lines);
+        gpu.m_lines = m_device->createGeometry(bytes, layout.m_stride, layout.m_attributes, lines);
     }
     m_meshes.push_back(std::move(gpu));
     return {static_cast<uint32_t>(m_meshes.size())};
@@ -196,14 +216,17 @@ void SceneRenderClient::draw(const TerrainDraw &draw) {
     Packet packet;
     packet.m_mesh = draw.mesh;
     packet.m_textures = draw.textures;
-    packet.m_constants.m_terrain = 1;
+    packet.m_requiredTextures = draw.textures.size();
     packet.m_constants.m_material = {draw.material.metallic, draw.material.roughness, 0, 0};
-    packet.m_technique = sceneTechnique();
+    packet.m_technique = m_inShadow ? Technique::TerrainShadow : Technique::Terrain;
     m_packets.push_back(std::move(packet));
 }
 void SceneRenderClient::draw(const SkinnedDraw &draw) {
-    if (!draw.mesh || draw.mesh.value > m_meshes.size() || draw.bones.empty() || draw.bones.size() > 128 ||
-        m_meshes[draw.mesh.value - 1].m_maxBone >= static_cast<int>(draw.bones.size())) {
+    if (!draw.mesh || draw.mesh.value > m_meshes.size() || draw.bones.empty() || draw.bones.size() > 128) {
+        throw std::runtime_error("Invalid skinned mesh/palette");
+    }
+    const auto &mesh = m_meshes[draw.mesh.value - 1];
+    if (mesh.m_terrain || mesh.m_maxBone >= static_cast<int>(draw.bones.size())) {
         throw std::runtime_error("Invalid skinned mesh/palette");
     }
     for (const auto &bone : draw.bones) {
@@ -218,11 +241,11 @@ void SceneRenderClient::draw(const SkinnedDraw &draw) {
     Packet packet;
     packet.m_mesh = draw.mesh;
     packet.m_constants.m_model = draw.model;
-    packet.m_constants.m_skinned = 1;
+    packet.m_requiredTextures = draw.textures.size();
     packet.m_constants.m_material = {draw.material.metallic, draw.material.roughness, 0, 0};
     packet.m_bones = draw.bones;
     std::copy(draw.textures.begin(), draw.textures.end(), packet.m_textures.begin());
-    packet.m_technique = sceneTechnique();
+    packet.m_technique = sceneTechnique(Technique::Skinned);
     m_packets.push_back(std::move(packet));
 }
 void SceneRenderClient::draw(const ColliderDraw &draw) {

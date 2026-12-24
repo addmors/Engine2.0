@@ -57,13 +57,14 @@ glm::mat4 worldMatrix(const entt::registry& registry, entt::entity entity)
     glm::mat4 result{1.0F};
     while (entity != entt::null) {
         const auto* transform = registry.try_get<Transform>(entity);
-        const auto* world = registry.try_get<WorldTransform>(entity);
         const auto* hierarchy = registry.try_get<Hierarchy>(entity);
         // Physics and gameplay systems own these root matrices independently of authoring.
-        if (world && (!hierarchy || hierarchy->parent == entt::null)
+        if ((!hierarchy || hierarchy->parent == entt::null)
             && (registry.all_of<RigidBody>(entity)
             || (!transform && !registry.all_of<EntityDescription>(entity)))) {
-            return world->matrix * result;
+            if (const auto* world = registry.try_get<WorldTransform>(entity)) {
+                return world->matrix * result;
+            }
         }
         if (transform) { result = transform->modelMatrix() * result; }
         entity = hierarchy ? hierarchy->parent : entt::null;
