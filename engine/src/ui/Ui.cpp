@@ -25,7 +25,7 @@ Ui::Ui(GLFWwindow* window, std::string_view glslVersion)
     }
 }
 
-Ui::Ui(GLFWwindow* window, Renderer& renderer)
+Ui::Ui(GLFWwindow* window, SceneRenderer& renderer)
 {
     createContext();
     try {
@@ -52,5 +52,9 @@ void Ui::renderFrame() const
 {
     ImGui::Render();
     m_backend->renderFrame();
+}
+void Ui::discardFrame() const
+{
+    ImGui::EndFrame();
 }
 } // namespace engine

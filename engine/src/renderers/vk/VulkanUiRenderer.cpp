@@ -86,7 +86,17 @@ void VulkanUiRenderer::clearUiData()
     }
     m_uiData.Clear();
 }
-void VulkanUiRenderer::queue(const std::function<void()> &waitForFrames)
+bool VulkanUiRenderer::needsTextureUpdate() const
+{
+    const auto* source = ImGui::GetDrawData();
+    if (source && source->Textures) {
+        for (const auto* texture : *source->Textures) {
+            if (texture->Status != ImTextureStatus_OK) { return true; }
+        }
+    }
+    return false;
+}
+void VulkanUiRenderer::queue()
 {
     clearUiData();
     auto *source = ImGui::GetDrawData();
@@ -100,7 +110,6 @@ void VulkanUiRenderer::queue(const std::function<void()> &waitForFrames)
         if (update)
         {
             // Font atlas updates may replace resources referenced by either frame.
-            waitForFrames();
             for (auto *texture : *source->Textures)
             {
                 if (texture->Status != ImTextureStatus_OK)

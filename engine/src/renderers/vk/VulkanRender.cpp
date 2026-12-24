@@ -1,46 +1,41 @@
-#include "VulkanRenderer.hpp"
+#include "../clients/SceneRenderClient.hpp"
+#include "../rhi/VulkanRhi.hpp"
+#include "engine/renderers/vk/VulkanRender.hpp"
+#include <stdexcept>
 
-VULKAN_HPP_DEFAULT_DISPATCH_LOADER_DYNAMIC_STORAGE
-
-namespace engine
-{
-    std::unique_ptr<Renderer> createVulkanRenderer(Window &window)
-    {
-        return std::make_unique<VulkanRenderer>(window);
+namespace engine {
+std::unique_ptr<SceneRenderer> createVulkanSceneRenderer(Window &window) {
+    return std::make_unique<SceneRenderClient>(rhi::createVulkanDevice(window));
+}
+bool finishVulkanValidation(SceneRenderer &renderer) {
+    return rhi::vulkanValidationPassed(renderer.device());
+}
+std::unique_ptr<SceneRenderer> createVulkanValidationRenderer(Window &window, VulkanValidationState &validation,
+                                                         bool automated) {
+    auto renderer = std::make_unique<SceneRenderClient>(rhi::createVulkanDevice(window, &validation, automated));
+    const auto initialized = renderer->init();
+    if (!initialized) {
+        throw std::runtime_error(initialized.error().message);
     }
-
-
-    bool finishVulkanValidation(Renderer &renderer)
-    {
-        return dynamic_cast<VulkanRenderer &>(renderer).validationPassed();
+    return renderer;
+}
+bool drawVulkanValidationFrame(SceneRenderer &renderer) {
+    auto &forward = dynamic_cast<SceneRenderClient &>(renderer);
+    if (!forward.finishFrame()) {
+        return false;
     }
-
-    std::unique_ptr<Renderer> createVulkanValidationRenderer(
-        Window &window, VulkanValidationState &validation, bool automated)
-    {
-        auto renderer = std::make_unique<VulkanRenderer>(window, validation);
-        renderer->init(automated);
-        return renderer;
-    }
-
-    bool drawVulkanValidationFrame(Renderer &renderer)
-    {
-        return dynamic_cast<VulkanRenderer &>(renderer).draw();
-    }
-
-    void requestVulkanStorageRetirement(Renderer &renderer)
-    {
-        dynamic_cast<VulkanRenderer &>(renderer).requestStorageRetirement();
-    }
-
-    void requestVulkanValidationCapture(Renderer &renderer, const std::string &path)
-    {
-        dynamic_cast<VulkanRenderer &>(renderer).requestCapture(path);
-    }
-
-    VulkanRenderStatistics vulkanRenderStatistics(Renderer &renderer)
-    {
-        const auto &vk = dynamic_cast<VulkanRenderer &>(renderer);
-        return {vk.m_frameCount, vk.m_recreations, vk.m_suspended, vk.m_retired};
-    }
+    forward.device().present(rhi::vulkanWindow(forward.device()));
+    return true;
+}
+void requestVulkanStorageRetirement(SceneRenderer &renderer) {
+    dynamic_cast<SceneRenderClient &>(renderer).requestStorageRetirement();
+}
+void requestVulkanValidationCapture(SceneRenderer &renderer, const std::string &path) {
+    dynamic_cast<SceneRenderClient &>(renderer).requestCapture(path);
+}
+VulkanRenderStatistics vulkanRenderStatistics(SceneRenderer &renderer) {
+    auto result = rhi::vulkanStatistics(renderer.device());
+    result.retired = dynamic_cast<SceneRenderClient &>(renderer).retiredBuffers();
+    return result;
+}
 } // namespace engine

@@ -3,7 +3,7 @@
 #include <engine/core/Log.hpp>
 #include <engine/physics/Components.hpp>
 #include <engine/platform/Window.hpp>
-#include <engine/renderers/Renderer.hpp>
+#include <engine/renderers/SceneRenderer.hpp>
 #include <engine/renderers/SceneRenderer.hpp>
 #include <engine/scene/SceneDocument.hpp>
 #include <fstream>
@@ -32,7 +32,7 @@ void write(const std::filesystem::path& file, const std::string& text)
 }
 }
 
-bool runTerrainAssets(engine::Renderer* renderer, engine::Window* window) try
+bool runTerrainAssets(engine::SceneRenderer* renderer, engine::Window* window) try
 {
     using namespace engine;
     namespace fs = std::filesystem;

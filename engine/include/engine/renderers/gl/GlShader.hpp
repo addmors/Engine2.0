@@ -24,7 +24,7 @@ public:
     GlProgram& operator=(GlProgram&& other) noexcept;
 
     [[nodiscard]] static std::expected<GlProgram, AssetError> createFromFile(
-        std::string_view vertexPath, std::string_view fragmentPath);
+        std::string_view vertexPath, std::string_view fragmentPath, std::string_view defines = {});
 
     void use() const;
 

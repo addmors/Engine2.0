@@ -9,7 +9,7 @@
 #include <optional>
 
 namespace engine {
-class Renderer;
+class SceneRenderer;
 enum class AssetState { Unloaded, Loading, Ready, Failed };
 struct TextureAsset {
     ImageData cpu;
@@ -66,7 +66,7 @@ struct TerrainAsset {
 // nullptr selects CPU-only loading. No hidden global cache or background work.
 class AssetStore final {
 public:
-    explicit AssetStore(const AssetRegistry& registry, Renderer* renderer = nullptr);
+    explicit AssetStore(const AssetRegistry& registry, SceneRenderer* renderer = nullptr);
     ~AssetStore();
     AssetStore(const AssetStore&) = delete;
     AssetStore& operator=(const AssetStore&) = delete;
@@ -80,7 +80,7 @@ private:
     void releaseTerrain(AssetSlot<TerrainAsset>& slot);
     std::map<std::string, std::shared_ptr<AssetSlot<PrimitiveAsset>>> m_primitives;
     const AssetRegistry& m_registry;
-    Renderer* m_renderer;
+    SceneRenderer* m_renderer;
     std::map<AssetId, std::shared_ptr<AssetSlot<TextureAsset>>> m_textures;
     std::map<AssetId, std::shared_ptr<AssetSlot<ModelAsset>>> m_models;
     std::map<AssetId, std::shared_ptr<AssetSlot<TerrainAsset>>> m_terrains;

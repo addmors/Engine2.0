@@ -1,6 +1,6 @@
 #include "VulkanSmoke.hpp"
 #include <engine/renderers/vk/VulkanValidation.hpp>
-#include <engine/renderers/Renderer.hpp>
+#include <engine/renderers/SceneRenderer.hpp>
 #include <engine/renderers/StaticSceneFixture.hpp>
 #include <engine/platform/Window.hpp>
 #include <engine/core/Log.hpp>

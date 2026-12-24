@@ -1,6 +1,6 @@
 #pragma once
-namespace engine { class Renderer; class Window; }
+namespace engine { class SceneRenderer; class Window; }
 namespace selftest {
 bool runAssetStore();
-bool runAssetGpu(engine::Window& window, engine::Renderer& renderer);
+bool runAssetGpu(engine::Window& window, engine::SceneRenderer& renderer);
 }

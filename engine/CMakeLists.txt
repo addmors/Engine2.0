@@ -13,6 +13,7 @@ add_library(engine SHARED
     src/ui/Ui.cpp
     src/ui/GlUiBackend.cpp
     src/ui/VulkanUiBackend.cpp
+    src/ui/UiTexture.cpp
     src/assets/Image.cpp
     src/assets/AssetRegistry.cpp
     src/assets/AssetStore.cpp
@@ -31,18 +32,22 @@ add_library(engine SHARED
     src/physics/PlayerController.cpp
     src/physics/Ragdoll.cpp
     src/renderers/SceneRenderer.cpp
+    src/renderers/clients/SceneRenderClient.cpp
+    src/renderers/clients/ScenePasses.cpp
+    src/renderers/clients/ScenePresets.cpp
+    src/renderers/clients/ScenePipelines.cpp
+    src/renderers/clients/SelectionPasses.cpp
+    src/renderers/rhi/CommandList.cpp
+    src/renderers/rhi/Device.cpp
+    src/renderers/rhi/RenderGraph.cpp
+    src/renderers/rhi/GlDevice.cpp
+    src/renderers/rhi/VulkanRhi.cpp
     src/renderers/gl/GlShader.cpp
-    src/renderers/gl/GlTexture.cpp
-    src/renderers/gl/GlMesh.cpp
-    src/renderers/gl/GlRenderer.cpp
-    src/renderers/gl/GlFrameDump.cpp
     src/renderers/vk/VulkanResources.cpp
     src/renderers/vk/VulkanRender.cpp
-    src/renderers/vk/VulkanRenderer.cpp
     src/renderers/vk/VulkanDevice.cpp
     src/renderers/vk/VulkanUiRenderer.cpp
     src/renderers/vk/VulkanSwapchain.cpp
-    src/renderers/vk/VulkanPipelines.cpp
 )
 
 target_include_directories(engine PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
@@ -85,14 +90,14 @@ target_link_libraries(engine PRIVATE Vulkan::Vulkan vk-bootstrap::vk-bootstrap
     GPUOpen::VulkanMemoryAllocator)
 
 set(candy_vk_shader_outputs)
-foreach(shader editor_composite.vert editor.vert editor_pick.frag editor_outline.frag static.vert static.frag sky.vert sky.frag overlay.vert overlay.frag shadow.vert)
-    set(shader_source "${CMAKE_SOURCE_DIR}/shaders/vk/${shader}")
+foreach(shader editor_composite.vert editor.vert editor_pick.frag editor_outline.frag static.vert static.frag sky.vert sky.frag overlay.vert overlay.frag shadow.vert test_raster.vert test_raster.frag)
+    set(shader_source "${CMAKE_SOURCE_DIR}/shaders/common/${shader}")
     set(shader_output "${CMAKE_CURRENT_BINARY_DIR}/shaders/${shader}.spv")
     add_custom_command(OUTPUT "${shader_output}"
         COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/shaders"
-        COMMAND Vulkan::glslc --target-env=vulkan1.4 -I "${CMAKE_SOURCE_DIR}/shaders/vk"
+        COMMAND Vulkan::glslc --target-env=vulkan1.4 -I "${CMAKE_SOURCE_DIR}/shaders/common"
             "${shader_source}" -o "${shader_output}"
-        DEPENDS "${CMAKE_SOURCE_DIR}/shaders/vk/inc/pbr.glsl" "${shader_source}" "${CMAKE_SOURCE_DIR}/shaders/vk/inc/static.glsl"
+        DEPENDS "${CMAKE_SOURCE_DIR}/shaders/common/inc/api.glsl" "${CMAKE_SOURCE_DIR}/shaders/common/inc/pbr.glsl" "${shader_source}" "${CMAKE_SOURCE_DIR}/shaders/common/inc/static.glsl"
         VERBATIM)
     list(APPEND candy_vk_shader_outputs "${shader_output}")
 endforeach()
@@ -100,11 +105,7 @@ add_custom_target(candy_vk_shaders DEPENDS ${candy_vk_shader_outputs})
 add_dependencies(engine candy_vk_shaders)
 target_compile_definitions(engine PRIVATE
     CANDY_VK_SHADERS_DIR="${CMAKE_CURRENT_BINARY_DIR}/shaders")
-
-# Baked-in path so the renderer can find its shader sources.
-target_compile_definitions(engine PRIVATE
-    CANDY_SHADERS_DIR="${CMAKE_SOURCE_DIR}/shaders/gl"
-)
+target_compile_definitions(engine PRIVATE CANDY_COMMON_SHADERS_DIR="${CMAKE_SOURCE_DIR}/shaders/common")
 
 target_link_libraries(engine PUBLIC candy_warnings)
 

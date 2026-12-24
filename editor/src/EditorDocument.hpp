@@ -14,13 +14,13 @@ namespace editor::detail
         engine::AssetRegistry registry;
         engine::AssetStore assets;
         engine::SceneInstance scene;
-        ProjectWorld(const engine::ProjectContext &source, engine::Renderer &renderer);
+        ProjectWorld(const engine::ProjectContext &source, engine::SceneRenderer &renderer);
     };
 
     class EditorDocument
     {
     public:
-        EditorDocument(const engine::ProjectContext &project, engine::Renderer &renderer);
+        EditorDocument(const engine::ProjectContext &project, engine::SceneRenderer &renderer);
         std::function<void(const std::string &)> m_onMessage;
         std::function<void()> m_onReset;
         std::function<void()> m_onChanged;
@@ -91,7 +91,7 @@ namespace editor::detail
                 m_onMessage(text);
             }
         }
-        engine::Renderer &m_renderer;
+        engine::SceneRenderer &m_renderer;
         std::unique_ptr<ProjectWorld> m_world;
         std::filesystem::path m_sceneFile;
         mutable SceneHistory m_history;

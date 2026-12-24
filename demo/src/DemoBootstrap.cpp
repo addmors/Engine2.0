@@ -15,7 +15,7 @@
 #include <engine/core/Log.hpp>
 #include <engine/platform/Window.hpp>
 #include <engine/physics/PlayerController.hpp>
-#include <engine/renderers/Renderer.hpp>
+#include <engine/renderers/SceneRenderer.hpp>
 #include <engine/geometry/Aabb.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/geometry/Primitives.hpp>

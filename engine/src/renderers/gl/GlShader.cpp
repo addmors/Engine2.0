@@ -1,4 +1,6 @@
+#ifndef GLEW_STATIC
 #define GLEW_STATIC
+#endif
 
 #include "engine/renderers/gl/GlShader.hpp"
 
@@ -64,6 +66,7 @@ std::expected<std::string, AssetError> readShaderSource(
             out << line << '\n';
         }
     }
+    visited.erase(ec ? path : canonical);
     return out.str();
 }
 
@@ -117,7 +120,7 @@ GlProgram& GlProgram::operator=(GlProgram&& other) noexcept
 }
 
 std::expected<GlProgram, AssetError> GlProgram::createFromFile(
-    std::string_view vertexPath, std::string_view fragmentPath)
+    std::string_view vertexPath, std::string_view fragmentPath, std::string_view defines)
 {
     const std::filesystem::path vertexDir = std::filesystem::path{vertexPath}.parent_path();
     const std::filesystem::path fragmentDir = std::filesystem::path{fragmentPath}.parent_path();
@@ -129,27 +132,35 @@ std::expected<GlProgram, AssetError> GlProgram::createFromFile(
     }
 
     std::set<std::filesystem::path> visitedFragment;
-    auto fragmentSource = readShaderSource(fragmentPath, fragmentDir, visitedFragment);
+    auto fragmentSource = fragmentPath.empty() ? std::expected<std::string, AssetError>{std::string{}}
+        : readShaderSource(fragmentPath, fragmentDir, visitedFragment);
     if (!fragmentSource) {
         return std::unexpected(std::move(fragmentSource).error());
     }
 
+    const auto addDefines = [&](std::string& source) {
+        if (!source.empty() && !defines.empty()) { source.insert(source.find('\n') + 1, defines); }
+    };
+    addDefines(*vertexSource);
+    addDefines(*fragmentSource);
     auto vertexShader = compileStage(GL_VERTEX_SHADER, *vertexSource, std::string{vertexPath});
     if (!vertexShader) {
         return std::unexpected(std::move(vertexShader).error());
     }
-    auto fragmentShader = compileStage(GL_FRAGMENT_SHADER, *fragmentSource, std::string{fragmentPath});
+    auto fragmentShader = fragmentPath.empty() ? std::expected<unsigned int, AssetError>{0}
+        : compileStage(GL_FRAGMENT_SHADER, *fragmentSource, std::string{fragmentPath});
     if (!fragmentShader) {
+        glDeleteShader(*vertexShader);
         return std::unexpected(std::move(fragmentShader).error());
     }
 
     GlProgram program;
     program.m_program = glCreateProgram();
     glAttachShader(program.m_program, *vertexShader);
-    glAttachShader(program.m_program, *fragmentShader);
+    if (*fragmentShader) { glAttachShader(program.m_program, *fragmentShader); }
     glLinkProgram(program.m_program);
     glDeleteShader(*vertexShader);
-    glDeleteShader(*fragmentShader);
+    if (*fragmentShader) { glDeleteShader(*fragmentShader); }
 
     GLint status = 0;
     glGetProgramiv(program.m_program, GL_LINK_STATUS, &status);

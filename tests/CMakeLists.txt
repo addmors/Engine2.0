@@ -6,6 +6,8 @@ add_executable(candy_tests
     src/EditorSelfTest.cpp
     src/RendererScene.cpp
     src/PickingSelfTest.cpp
+    src/RhiSelfTest.cpp
+    src/RhiRequestSelfTest.cpp
     src/ProjectSelfTest.cpp
     src/AssetSelfTest.cpp
     src/DescriptionSelfTest.cpp

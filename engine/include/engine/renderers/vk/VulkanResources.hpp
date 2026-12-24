@@ -1,6 +1,8 @@
 #pragma once
 #define VULKAN_HPP_DISPATCH_LOADER_DYNAMIC 1
-#include "engine/assets/Mesh.hpp"
+#include <cstddef>
+#include <cstdint>
+#include <vector>
 #include <span>
 #include <vk_mem_alloc.h>
 #include <vulkan/vulkan.hpp>
@@ -34,11 +36,6 @@ struct VulkanImage {
     ~VulkanImage();
     void reset() noexcept;
 };
-struct VulkanMesh {
-    VulkanBuffer vertices;
-    VulkanBuffer indices;
-    uint32_t indexCount {};
-};
 class VulkanResources
 {
 public:
@@ -51,7 +48,6 @@ public:
     // Keep returned resources and staging alive through submission completion; discard commands on failure.
     VulkanImage uploadTexture(vk::Device device, vk::CommandBuffer command, uint32_t width, uint32_t height,
         std::span<const uint8_t> rgba, bool srgb, std::vector<VulkanBuffer>& staging);
-    VulkanMesh uploadMesh(const Mesh& mesh, vk::CommandBuffer command, std::vector<VulkanBuffer>& staging);
     VulkanImage image(vk::Device device, vk::Extent2D extent, vk::Format format, vk::ImageUsageFlags usage,
         vk::ImageAspectFlags aspect, uint32_t levels = 1);
     void write(const VulkanBuffer& buffer, std::span<const std::byte> data, vk::DeviceSize offset = 0);

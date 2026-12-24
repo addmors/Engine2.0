@@ -11,11 +11,11 @@
 | `editor/` | Редактор: свой `main.cpp`, Editor, локальные WorkspaceSettings. | `candy_editor` |
 | `tests/` | Свой `main.cpp`, TestRuntime, все CPU/GPU selftest-наборы и renderer fixtures; проверка настроек редактора — EditorSelfTest. | `candy_tests` |
 | `tools/` | Офлайн-инструменты (`blendmap_gen` — пересборка `assets/terrain/blendMap.png`). | `blendmap_gen` |
-| `shaders/gl/` | GLSL-шейдеры (`*.vert`/`*.frag`) + `inc/*.ubo` (общие UBO). Путь зашит в binary (`CANDY_SHADERS_DIR`). | — |
+| `shaders/common/` | Общие GLSL-шейдеры Vulkan/GL + `inc/` с GPU-контрактом и API-макросами. GL читает исходники (`CANDY_COMMON_SHADERS_DIR`), Vulkan — SPIR-V. | — |
 | `assets/` | Ресурсы: `terrain/`, `effects/`, `water/` — текстуры (в git); `objects/` — бинарные модели 47 МБ (ignored, не читать). | — |
 | `cmake/` | `Dependencies.cmake` — ВСЕ версии зависимостей (FetchContent → `build/<preset>/_deps/`); `CompilerWarnings.cmake` — `/W4 /permissive-` (INTERFACE-таргет `candy_warnings`). | — |
 
-Нужен Vulkan SDK 1.4 (VULKAN_SDK, glslc, validation layers) и драйвер Vulkan 1.4 с features/extensions из RENDERER.md. Debug включает synchronization validation. `shaders/vk/` компилируется при сборке в `build/<preset>/engine/shaders/` (CANDY_VK_SHADERS_DIR); includes отслеживает CMake.
+Нужен Vulkan SDK 1.4 (VULKAN_SDK, glslc, validation layers) и драйвер Vulkan 1.4 с features/extensions из RENDERER.md. Debug включает synchronization validation. `shaders/common/` компилируется при сборке в `build/<preset>/engine/shaders/` (CANDY_VK_SHADERS_DIR); includes отслеживает CMake. Общий Renderer/RHI не знает специальных проходов; SceneRenderer и необязательные пресеты находятся на клиентской стороне (RHI.md).
 
 Тестового фреймворка (CTest/GTest) нет. Проверка кода — селфтесты в отдельном `candy_tests` (см. ниже). Демо — `candy`, редактор — `candy_editor`; все exe и DLL лежат в `build/<preset>/bin/<Debug|Release>/`.
 

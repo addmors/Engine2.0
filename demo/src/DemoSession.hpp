@@ -12,7 +12,7 @@ namespace game {
 // Owns the demo world; platform services outlive the session.
 class DemoSession final {
 public:
-    DemoSession(engine::Window& window, engine::Input& input, engine::Ui& ui, engine::Renderer& renderer, const engine::ProjectContext& project);
+    DemoSession(engine::Window& window, engine::Input& input, engine::Ui& ui, engine::SceneRenderer& renderer, const engine::ProjectContext& project);
     ~DemoSession();
     DemoSession(const DemoSession&) = delete;
     DemoSession& operator=(const DemoSession&) = delete;
@@ -29,7 +29,7 @@ private:
     engine::Window& m_window;
     engine::Input& m_input;
     engine::Ui& m_ui;
-    engine::Renderer& m_renderer;
+    engine::SceneRenderer& m_renderer;
     engine::ProjectContext m_project;
     engine::AssetRegistry m_assetRegistry;
     engine::AssetStore m_assetStore;

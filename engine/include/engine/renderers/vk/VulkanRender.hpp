@@ -3,8 +3,8 @@
 
 namespace engine {
 class Window;
-class Renderer;
+class SceneRenderer;
 // Window must outlive the renderer. Call init before uploading resources.
-[[nodiscard]] std::unique_ptr<Renderer> createVulkanRenderer(Window& window);
+[[nodiscard]] std::unique_ptr<SceneRenderer> createVulkanSceneRenderer(Window& window);
 
 } // namespace engine

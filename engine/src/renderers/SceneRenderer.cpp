@@ -1,5 +1,5 @@
 #include "engine/renderers/SceneRenderer.hpp"
-#include "engine/renderers/Renderer.hpp"
+#include "engine/renderers/SceneRenderer.hpp"
 #include "engine/renderers/Components.hpp"
 #include "engine/assets/AssetStore.hpp"
 #include "engine/scene/Components.hpp"
@@ -7,7 +7,7 @@
 #include <algorithm>
 
 namespace engine {
-void drawSceneResources(Renderer& renderer, const entt::registry& registry)
+void drawSceneResources(SceneRenderer& renderer, const entt::registry& registry)
 {
     for (const auto [entity, ref] : registry.view<const AssetRef<PrimitiveAsset>>().each()) {
         if (const auto* primitive = ref.get(); primitive && primitive->gpu) {
@@ -35,12 +35,12 @@ void drawSceneResources(Renderer& renderer, const entt::registry& registry)
     }
 }
 
-std::vector<EntityId> drawSceneSelection(Renderer& renderer, const entt::registry& registry, EntityId selected)
+std::vector<EntityId> drawSceneSelection(SceneRenderer& renderer, const entt::registry& registry, EntityId selected)
 {
     return drawSceneSelection(renderer, registry, std::span<const EntityId>{&selected, 1});
 }
 
-std::vector<EntityId> drawSceneSelection(Renderer& renderer, const entt::registry& registry, std::span<const EntityId> selected, EntityId hovered)
+std::vector<EntityId> drawSceneSelection(SceneRenderer& renderer, const entt::registry& registry, std::span<const EntityId> selected, EntityId hovered)
 {
     std::vector<EntityId> ids(1);
     for (const auto [entity, id] : registry.view<const EntityId>().each()) {

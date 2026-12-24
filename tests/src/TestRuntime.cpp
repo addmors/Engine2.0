@@ -5,6 +5,7 @@
 #include "SelfTest.hpp"
 #include "EditorSelfTest.hpp"
 #include "PickingSelfTest.hpp"
+#include "RhiSelfTest.hpp"
 #include <engine/application/ApplicationHost.hpp>
 #include <engine/core/Log.hpp>
 #include "VulkanSmoke.hpp"
@@ -21,6 +22,8 @@ std::optional<int> selftest::runCommand(int argc, char *argv[])
     {
         return runProject() ? 0 : 1;
     }
+    if (has("--selftest-rhi")) { return runRhi() ? 0 : 1; }
+    if (has("--selftest-rhi-gpu")) { return runRhiGpu(has("--renderer=gl")) ? 0 : 1; }
     if (has("--selftest-editor"))
     {
         return runEditorSettings() ? 0 : 1;
@@ -82,7 +85,8 @@ int selftest::runApplication(const engine::application::LaunchOptions &options)
         engine::ApplicationHost pickingHost{engine::application::windowDescription(options)};
         const auto pickingRoot = std::string{"artifacts/picking/"} + std::string{renderer};
         std::filesystem::create_directories(pickingRoot);
-        selftest::runPicking(pickingHost.renderer(), pickingHost.window(), pickingHost.ui(), pickingRoot);
+        selftest::runPicking(pickingHost.sceneRenderer(), pickingHost.window(), pickingHost.ui(), pickingRoot);
+        if (!selftest::runRhiRequests(pickingHost.renderer(), pickingHost.window())) { return 1; }
         if (!pickingHost.finish())
         {
             return 1;
@@ -91,7 +95,7 @@ int selftest::runApplication(const engine::application::LaunchOptions &options)
 
     engine::ApplicationHost host{engine::application::windowDescription(options)};
     auto &window = host.window();
-    auto *graphics = &host.renderer();
+    auto *graphics = &host.sceneRenderer();
 
     if (selftest)
     {

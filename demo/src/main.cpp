@@ -8,7 +8,7 @@ int run(const engine::application::LaunchOptions& options)
 {
     if (!options.project) { throw std::runtime_error("A project is required"); }
     engine::ApplicationHost host{engine::application::windowDescription(options)};
-    const int result = game::run(host.window(), host.input(), host.ui(), host.renderer(), *options.project, options.frameLimit);
+    const int result = game::run(host.window(), host.input(), host.ui(), host.sceneRenderer(), *options.project, options.frameLimit);
     return host.finish() ? result : 1;
 }
 } // namespace

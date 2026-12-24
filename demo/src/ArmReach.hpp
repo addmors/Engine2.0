@@ -9,7 +9,7 @@
 namespace engine {
 class Animator;
 class Camera;
-class Renderer;
+class SceneRenderer;
 class PhysicsWorld;
 }
 
@@ -66,7 +66,7 @@ public:
 
     // Desired (green) vs clamped (red) target markers; main pass only, no
     // shadows. No-op unless enabled and a target exists.
-    void drawDebug(engine::Renderer& renderer, engine::MeshHandle sphereMesh) const;
+    void drawDebug(engine::SceneRenderer& renderer, engine::MeshHandle sphereMesh) const;
 
     [[nodiscard]] bool attached() const { return m_attached; }
 

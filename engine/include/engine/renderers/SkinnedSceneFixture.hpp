@@ -8,7 +8,7 @@
 #include "engine/physics/PhysicsWorld.hpp"
 #include "engine/physics/Ragdoll.hpp"
 #include "engine/geometry/Aabb.hpp"
-#include "engine/renderers/Renderer.hpp"
+#include "engine/renderers/SceneRenderer.hpp"
 #include <glm/gtc/matrix_transform.hpp>
 
 namespace engine {
@@ -16,7 +16,7 @@ namespace engine {
 // Model and pose drivers outlive every draw; packets copy each palette independently.
 class SkinnedSceneFixture {
 public:
-    explicit SkinnedSceneFixture(Renderer& renderer)
+    explicit SkinnedSceneFixture(SceneRenderer& renderer)
     {
         auto loaded = Model::loadFromFile("assets/objects/dragon/ganfaul_m_aure.dae");
         if (!loaded) { throw std::runtime_error(loaded.error().message); }
@@ -43,7 +43,7 @@ public:
         }
     }
 
-    void validateRejectedDraws(Renderer& renderer)
+    void validateRejectedDraws(SceneRenderer& renderer)
     {
         const auto rejects = [](const auto& operation) {
             bool rejected = false;
@@ -85,7 +85,7 @@ public:
         return result;
     }
 
-    void draw(Renderer& renderer, unsigned frame, bool advance = true)
+    void draw(SceneRenderer& renderer, unsigned frame, bool advance = true)
     {
         const glm::mat4 left = glm::translate(glm::mat4{1}, {-2.2F,0,0}) * m_fit;
         const glm::mat4 right = glm::translate(glm::mat4{1}, {2.2F,0,0}) * m_fit;

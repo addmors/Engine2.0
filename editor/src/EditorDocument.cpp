@@ -43,7 +43,7 @@ namespace editor::detail
         }
     }
 
-    ProjectWorld::ProjectWorld(const engine::ProjectContext &source, engine::Renderer &renderer)
+    ProjectWorld::ProjectWorld(const engine::ProjectContext &source, engine::SceneRenderer &renderer)
         : project(source), registry(source.assetRoot), assets(registry, &renderer)
     {
         registry.scan();
@@ -127,7 +127,7 @@ namespace editor::detail
         message("Saved scene: " + m_sceneFile.string());
     }
 
-    EditorDocument::EditorDocument(const engine::ProjectContext &project, engine::Renderer &sourceRenderer)
+    EditorDocument::EditorDocument(const engine::ProjectContext &project, engine::SceneRenderer &sourceRenderer)
         : m_renderer(sourceRenderer), m_world(std::make_unique<ProjectWorld>(project, sourceRenderer)),
           m_sceneFile(project.startupScene)
     {

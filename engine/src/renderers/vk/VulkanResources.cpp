@@ -157,57 +157,10 @@ namespace engine
             .setNewLayout(vk::ImageLayout::eShaderReadOnlyOptimal)
             .setSrcStageMask(vk::PipelineStageFlagBits2::eTransfer)
             .setSrcAccessMask(vk::AccessFlagBits2::eTransferWrite)
-            .setDstStageMask(vk::PipelineStageFlagBits2::eFragmentShader)
+            .setDstStageMask(vk::PipelineStageFlagBits2::eVertexShader | vk::PipelineStageFlagBits2::eFragmentShader)
             .setDstAccessMask(vk::AccessFlagBits2::eShaderSampledRead);
         command.pipelineBarrier2(vk::DependencyInfo{}.setImageMemoryBarriers(barrier));
         staging.push_back(std::move(source));
-        return result;
-    }
-    VulkanMesh VulkanResources::uploadMesh(
-        const Mesh &mesh, vk::CommandBuffer command, std::vector<VulkanBuffer> &staging)
-    {
-        static_assert(sizeof(unsigned) == sizeof(uint32_t));
-        if (mesh.vertices.empty() || mesh.indices.empty())
-        {
-            throw std::invalid_argument("Empty Vulkan mesh");
-        }
-        for (const auto index : mesh.indices)
-        {
-            if (index >= mesh.vertices.size())
-            {
-                throw std::out_of_range("Vulkan mesh index");
-            }
-        }
-        if (mesh.indices.size() > UINT32_MAX)
-        {
-            throw std::length_error("Vulkan mesh too large");
-        }
-        VulkanMesh result;
-        const auto upload = [&](auto data, vk::BufferUsageFlags usage, vk::AccessFlags2 access)
-        {
-            auto source = buffer(data.size_bytes(), vk::BufferUsageFlagBits::eTransferSrc, true);
-            write(source, data);
-            auto target = buffer(data.size_bytes(), usage | vk::BufferUsageFlagBits::eTransferDst, false);
-            command.copyBuffer(source.buffer, target.buffer, vk::BufferCopy{0, 0, data.size_bytes()});
-            const auto barrier = vk::BufferMemoryBarrier2{}
-                                     .setBuffer(target.buffer)
-                                     .setOffset(0)
-                                     .setSize(VK_WHOLE_SIZE)
-                                     .setSrcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
-                                     .setDstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
-                                     .setSrcStageMask(vk::PipelineStageFlagBits2::eTransfer)
-                                     .setSrcAccessMask(vk::AccessFlagBits2::eTransferWrite)
-                                     .setDstStageMask(vk::PipelineStageFlagBits2::eVertexInput)
-                                     .setDstAccessMask(access);
-            command.pipelineBarrier2(vk::DependencyInfo{}.setBufferMemoryBarriers(barrier));
-            staging.push_back(std::move(source));
-            return target;
-        };
-        result.vertices = upload(std::as_bytes(std::span{mesh.vertices}),
-                                 vk::BufferUsageFlagBits::eVertexBuffer, vk::AccessFlagBits2::eVertexAttributeRead);
-        result.indices = upload(std::as_bytes(std::span{mesh.indices}), vk::BufferUsageFlagBits::eIndexBuffer,
-                                vk::AccessFlagBits2::eIndexRead);
-        result.indexCount = static_cast<uint32_t>(mesh.indices.size());
         return result;
     }
     VulkanImage VulkanResources::image(vk::Device device, vk::Extent2D extent, vk::Format format,

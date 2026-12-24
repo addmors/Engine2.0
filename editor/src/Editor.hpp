@@ -32,7 +32,7 @@ namespace editor
         engine::ApplicationHost &m_host;
         engine::Window &m_window;
         engine::Ui &m_ui;
-        engine::Renderer &m_renderer;
+        engine::SceneRenderer &m_renderer;
         detail::Selection m_selection;
         detail::EditorDocument m_document;
         detail::EditorViewport m_viewport;

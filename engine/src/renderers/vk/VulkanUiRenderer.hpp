@@ -1,6 +1,5 @@
 #pragma once
 #include "VulkanDevice.hpp"
-#include <functional>
 #include <imgui.h>
 
 namespace engine::vulkan
@@ -17,7 +16,8 @@ class VulkanUiRenderer final
     void shutdown();
     void beginFrame();
     void discard() { clearUiData(); }
-    void queue(const std::function<void()> &waitForFrames);
+    bool needsTextureUpdate() const;
+    void queue();
     void record(vk::CommandBuffer command);
     bool initialized() const
     {

@@ -3,7 +3,7 @@
 #include <engine/assets/AssetStore.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/platform/Window.hpp>
-#include <engine/renderers/Renderer.hpp>
+#include <engine/renderers/SceneRenderer.hpp>
 #include <chrono>
 #include <fstream>
 #include <stdexcept>
@@ -126,7 +126,7 @@ bool runAssetStore()
     }
 }
 
-bool runAssetGpu(engine::Window& window, engine::Renderer& renderer)
+bool runAssetGpu(engine::Window& window, engine::SceneRenderer& renderer)
 {
     if (!runTerrainAssets(&renderer, &window)) { return false; }
     try {

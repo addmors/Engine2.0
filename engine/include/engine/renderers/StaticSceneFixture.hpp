@@ -2,7 +2,7 @@
 
 #include <stdexcept>
 #include <glm/gtc/matrix_transform.hpp>
-#include "engine/renderers/Renderer.hpp"
+#include "engine/renderers/SceneRenderer.hpp"
 #include "engine/geometry/Primitives.hpp"
 #include "engine/assets/Terrain.hpp"
 
@@ -14,7 +14,7 @@ struct StaticSceneFixture {
     MeshHandle triangle;
 };
 
-inline StaticSceneFixture uploadStaticSceneFixture(Renderer& renderer)
+inline StaticSceneFixture uploadStaticSceneFixture(SceneRenderer& renderer)
 {
     StaticSceneFixture fixture;
     fixture.terrain.mesh = renderer.uploadMesh(generateTerrainMesh(Terrain::makeHills()));
@@ -46,7 +46,7 @@ inline Environment staticSceneEnvironment(float aspect)
     return environment;
 }
 
-inline void drawStaticSceneFixture(Renderer& renderer, const StaticSceneFixture& fixture)
+inline void drawStaticSceneFixture(SceneRenderer& renderer, const StaticSceneFixture& fixture)
 {
     renderer.draw(fixture.terrain);
     renderer.draw(MeshDraw{fixture.box, glm::translate(glm::mat4{1}, {0, 2, 0}), {0.8F, 0.2F, 0.1F}});

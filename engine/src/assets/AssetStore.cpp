@@ -1,12 +1,12 @@
 #include <engine/geometry/Primitives.hpp>
 #include "engine/assets/AssetStore.hpp"
-#include "engine/renderers/Renderer.hpp"
+#include "engine/renderers/SceneRenderer.hpp"
 #include <stdexcept>
 #include "engine/geometry/Primitives.hpp"
 
 namespace engine
 {
-    AssetStore::AssetStore(const AssetRegistry &registry, Renderer *renderer)
+    AssetStore::AssetStore(const AssetRegistry &registry, SceneRenderer *renderer)
         : m_registry(registry), m_renderer(renderer) {}
     AssetStore::~AssetStore()
     {

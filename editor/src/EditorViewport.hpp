@@ -3,7 +3,7 @@
 #include "Selection.hpp"
 #include "ViewportTools.hpp"
 #include <engine/platform/Window.hpp>
-#include <engine/renderers/Renderer.hpp>
+#include <engine/renderers/SceneRenderer.hpp>
 
 namespace editor::detail
 {
@@ -15,7 +15,7 @@ namespace editor::detail
             EditorEdits edits;
             std::function<void(engine::EntityId, bool)> select;
         };
-        EditorViewport(engine::Window &window, engine::Renderer &renderer, Callbacks callbacks);
+        EditorViewport(engine::Window &window, engine::SceneRenderer &renderer, Callbacks callbacks);
         void beginFrame();
         void draw(bool &visible, const engine::SceneDocument &document, const Selection &selection);
         void render(const engine::SceneInstance &scene, const Selection &selection);
@@ -39,7 +39,7 @@ namespace editor::detail
 
     private:
         engine::Window &m_window;
-        engine::Renderer &m_renderer;
+        engine::SceneRenderer &m_renderer;
         Callbacks m_callbacks;
         engine::Camera m_camera;
         ViewportTools m_tools;

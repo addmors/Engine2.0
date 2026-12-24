@@ -2,7 +2,7 @@
 
 #include <engine/core/Input.hpp>
 #include <engine/platform/Window.hpp>
-#include <engine/renderers/Renderer.hpp>
+#include <engine/renderers/SceneRenderer.hpp>
 #include <engine/ui/Ui.hpp>
 #include <memory>
 #include <functional>
@@ -20,7 +20,8 @@ public:
 
     Window& window() { return m_window; }
     Input& input() { return m_input; }
-    Renderer& renderer() { return *m_renderer; }
+    Renderer& renderer() { return m_renderer->device(); }
+    SceneRenderer& sceneRenderer() { return *m_renderer; }
     Ui& ui() { return *m_ui; }
     struct LoopCallbacks {
         std::function<void()> closeRequested;
@@ -42,7 +43,7 @@ private:
     bool m_vulkan;
     Window m_window;
     Input m_input;
-    std::unique_ptr<Renderer> m_renderer;
+    std::unique_ptr<SceneRenderer> m_renderer;
     std::unique_ptr<Ui> m_ui;
 };
 

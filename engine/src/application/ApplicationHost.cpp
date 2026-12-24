@@ -8,9 +8,9 @@ namespace engine {
 ApplicationHost::ApplicationHost(const WindowDesc& desc) : m_vulkan(desc.api == WindowApi::Vulkan), m_window(desc)
 {
     if (desc.api == WindowApi::Vulkan) {
-        m_renderer = createVulkanRenderer(m_window);
+        m_renderer = createVulkanSceneRenderer(m_window);
     } else {
-        auto result = createRenderer(RenderBackend::OpenGL);
+        auto result = createSceneRenderer(RenderBackend::OpenGL);
         if (!result) { throw std::runtime_error(result.error().message); }
         m_renderer = std::move(*result);
     }

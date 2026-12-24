@@ -12,7 +12,7 @@
 #include <engine/animation/Animator.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
 #include <Jolt/Physics/Body/MotionProperties.h>
-#include <engine/renderers/Renderer.hpp>
+#include <engine/renderers/SceneRenderer.hpp>
 #include <engine/renderers/Camera.hpp>
 
 #include "ArmReach.hpp"
@@ -153,7 +153,7 @@ void ArmReach::drawPanel()
     ImGui::End();
 }
 
-void ArmReach::drawDebug(engine::Renderer& renderer, const engine::MeshHandle sphereMesh) const
+void ArmReach::drawDebug(engine::SceneRenderer& renderer, const engine::MeshHandle sphereMesh) const
 {
     const IkTuning& ik = m_tuning;
     if (!ik.drawDebug || !ik.hasTarget) {

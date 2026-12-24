@@ -4,7 +4,7 @@
 #include <string>
 
 namespace engine {
-class Renderer;
+class SceneRenderer;
 class Window;
 
 // Must outlive the renderer to include destruction diagnostics.
@@ -18,13 +18,13 @@ struct VulkanRenderStatistics {
     unsigned suspended;
     unsigned retired;
 };
-[[nodiscard]] bool finishVulkanValidation(Renderer& renderer);
+[[nodiscard]] bool finishVulkanValidation(SceneRenderer& renderer);
 // Diagnostic renderer with bounded waits and optional resource lifetime exercise.
-[[nodiscard]] std::unique_ptr<Renderer> createVulkanValidationRenderer(
+[[nodiscard]] std::unique_ptr<SceneRenderer> createVulkanValidationRenderer(
     Window& window, VulkanValidationState& validation, bool automated);
 // Retire storage on the next successful frame while retaining its allocation until the fence.
-void requestVulkanStorageRetirement(Renderer& renderer);
-void requestVulkanValidationCapture(Renderer& renderer, const std::string& path);
-[[nodiscard]] bool drawVulkanValidationFrame(Renderer& renderer);
-[[nodiscard]] VulkanRenderStatistics vulkanRenderStatistics(Renderer& renderer);
+void requestVulkanStorageRetirement(SceneRenderer& renderer);
+void requestVulkanValidationCapture(SceneRenderer& renderer, const std::string& path);
+[[nodiscard]] bool drawVulkanValidationFrame(SceneRenderer& renderer);
+[[nodiscard]] VulkanRenderStatistics vulkanRenderStatistics(SceneRenderer& renderer);
 } // namespace engine

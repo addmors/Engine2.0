@@ -2,11 +2,11 @@
 #include <string>
 
 namespace engine {
-class Renderer;
+class SceneRenderer;
 class Window;
 class Ui;
 }
 
 namespace selftest {
-void runPicking(engine::Renderer& renderer, engine::Window& window, engine::Ui& ui, const std::string& root);
+void runPicking(engine::SceneRenderer& renderer, engine::Window& window, engine::Ui& ui, const std::string& root);
 }

@@ -4,12 +4,12 @@
 #include <engine/core/Input.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/platform/Window.hpp>
-#include <engine/renderers/Renderer.hpp>
+#include <engine/renderers/SceneRenderer.hpp>
 #include <engine/ui/Ui.hpp>
 
 namespace game {
 
-DemoSession::DemoSession(engine::Window& sourceWindow, engine::Input& sourceInput, engine::Ui& sourceUi, engine::Renderer& sourceRenderer, const engine::ProjectContext& sourceProject)
+DemoSession::DemoSession(engine::Window& sourceWindow, engine::Input& sourceInput, engine::Ui& sourceUi, engine::SceneRenderer& sourceRenderer, const engine::ProjectContext& sourceProject)
     : m_window(sourceWindow), m_input(sourceInput), m_ui(sourceUi), m_renderer(sourceRenderer), m_project(sourceProject),
       m_assetRegistry([&] {
           engine::AssetRegistry assets{sourceProject.assetRoot};
@@ -48,7 +48,7 @@ int DemoSession::run(unsigned frameLimit)
     return 0;
 }
 
-int run(engine::Window& window, engine::Input& input, engine::Ui& ui, engine::Renderer& renderer, const engine::ProjectContext& project, unsigned frameLimit)
+int run(engine::Window& window, engine::Input& input, engine::Ui& ui, engine::SceneRenderer& renderer, const engine::ProjectContext& project, unsigned frameLimit)
 {
     DemoSession session{window, input, ui, renderer, project};
     return session.run(frameLimit);

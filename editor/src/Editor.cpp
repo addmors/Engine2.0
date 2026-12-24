@@ -8,9 +8,9 @@ namespace editor
 
     Editor::Editor(engine::ApplicationHost &host,
                    const engine::ProjectContext &project)
-        : m_host(host), m_window(host.window()), m_ui(host.ui()), m_renderer(host.renderer()),
-          m_document(project, host.renderer()),
-          m_viewport(host.window(), host.renderer(),
+        : m_host(host), m_window(host.window()), m_ui(host.ui()), m_renderer(host.sceneRenderer()),
+          m_document(project, host.sceneRenderer()),
+          m_viewport(host.window(), host.sceneRenderer(),
                      {editCallbacks(), [this](auto id, bool additive) { m_selection.click(id, additive); }}),
           m_workspace({[this](Command command) { request(command); },
                        [this] { m_document.undo(); }, [this] { m_document.redo(); },

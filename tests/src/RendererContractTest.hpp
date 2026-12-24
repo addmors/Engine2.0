@@ -8,12 +8,12 @@
 
 #include <engine/assets/Image.hpp>
 #include <engine/core/Log.hpp>
-#include <engine/renderers/Renderer.hpp>
+#include <engine/renderers/SceneRenderer.hpp>
 
 namespace selftest {
 
 // Uses the already initialized renderer and shadow state of the baseline scene.
-inline bool runRendererContractTest(engine::Renderer& renderer, engine::Window& window,
+inline bool runRendererContractTest(engine::SceneRenderer& renderer, engine::Window& window,
     engine::MeshHandle skinnedMesh, std::array<engine::TextureHandle, 3> textures,
     const engine::Environment& environment, const glm::mat4& model,
     std::vector<glm::mat4> animatedBones, const std::string& directory = "artifacts/vulkan-baseline")

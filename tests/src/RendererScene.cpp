@@ -26,11 +26,11 @@ int selftest::runRendererScene(const engine::application::LaunchOptions& options
     desc.title = passesScene ? "candy [passes scene]" : skinnedScene ? "candy [skinned scene]" : "candy [static scene]";
     desc.api = renderer == "vulkan" ? engine::WindowApi::Vulkan : engine::WindowApi::OpenGL;
     engine::Window window{desc};
-    std::unique_ptr<engine::Renderer> graphics;
+    std::unique_ptr<engine::SceneRenderer> graphics;
     if (renderer == "vulkan") {
-        graphics = engine::createVulkanRenderer(window);
+        graphics = engine::createVulkanSceneRenderer(window);
     } else {
-        auto result = engine::createRenderer(engine::RenderBackend::OpenGL);
+        auto result = engine::createSceneRenderer(engine::RenderBackend::OpenGL);
         if (!result) { throw std::runtime_error(result.error().message); }
         graphics = std::move(*result);
     }
@@ -88,7 +88,7 @@ int selftest::runRendererScene(const engine::application::LaunchOptions& options
             game::panels::drawDockspace(ImGui::GetIO());
             ImGui::SetNextWindowPos({20, 20}, ImGuiCond_Always);
             ImGui::SetNextWindowSize({320, 150}, ImGuiCond_Always);
-            ImGui::Begin("Renderer parity");
+            ImGui::Begin("SceneRenderer parity");
             if (frame >= 140) { ImGui::PushFont(nullptr, 18.0F); }
             ImGui::TextUnformatted("Candy: fonts / docking / resize");
             if (frame >= 140) { ImGui::PopFont(); }

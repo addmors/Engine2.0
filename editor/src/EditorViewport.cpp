@@ -5,7 +5,7 @@
 
 namespace editor::detail
 {
-    EditorViewport::EditorViewport(engine::Window &sourceWindow, engine::Renderer &sourceRenderer, Callbacks callbacks)
+    EditorViewport::EditorViewport(engine::Window &sourceWindow, engine::SceneRenderer &sourceRenderer, Callbacks callbacks)
         : m_window(sourceWindow), m_renderer(sourceRenderer), m_callbacks(std::move(callbacks))
     {
         m_camera.m_target = {0, 2, 0};

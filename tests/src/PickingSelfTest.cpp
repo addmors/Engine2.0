@@ -1,7 +1,7 @@
 #include "PickingSelfTest.hpp"
 #include <engine/geometry/Primitives.hpp>
 #include <engine/assets/Image.hpp>
-#include <engine/renderers/Renderer.hpp>
+#include <engine/renderers/SceneRenderer.hpp>
 #include <engine/ui/Ui.hpp>
 #include <engine/platform/Window.hpp>
 #include <engine/core/Log.hpp>
@@ -10,7 +10,7 @@
 #include <stdexcept>
 
 namespace selftest {
-void runPicking(engine::Renderer& renderer, engine::Window& window, engine::Ui& ui, const std::string& root) {
+void runPicking(engine::SceneRenderer& renderer, engine::Window& window, engine::Ui& ui, const std::string& root) {
     engine::Window::pollEvents();
     const auto [width, height] = window.framebufferSize();
     renderer.resize(width, height);
@@ -18,7 +18,7 @@ void runPicking(engine::Renderer& renderer, engine::Window& window, engine::Ui& 
     const auto sphere = renderer.uploadMesh(engine::makeSphereMesh(0.75F));
     const auto marker = renderer.uploadMesh(engine::makeBoxMesh({0.3F, 0.3F, 0.3F}));
     struct Release {
-        engine::Renderer& renderer;
+        engine::SceneRenderer& renderer;
         engine::MeshHandle box, sphere, marker;
         ~Release() { renderer.releaseMesh(box); renderer.releaseMesh(sphere); renderer.releaseMesh(marker); }
     } release{renderer, box, sphere, marker};

@@ -8,7 +8,7 @@
 #include <engine/ui/Ui.hpp>
 #include <imgui.h>
 #include <imgui_internal.h>
-#include <engine/renderers/Renderer.hpp>
+#include <engine/renderers/SceneRenderer.hpp>
 #include <engine/platform/Window.hpp>
 #include <algorithm>
 

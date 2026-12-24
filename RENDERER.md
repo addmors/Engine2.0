@@ -1,5 +1,22 @@
 # Renderer contract
 
+The current API is described in [RHI.md](RHI.md). `engine::Renderer` is the generic
+`rhi::Device`: clients create resources and arbitrary pipelines from descriptions,
+then submit raster passes through `RenderGraph` and `CommandList`. Neither backend
+knows scene effects or preset names. Optional presets live in `renderers/clients/`.
+
+`SceneRenderer` is the separate client used by the existing Scene/AssetStore,
+demo and editor. It creates only requested feature pipelines. ApplicationHost
+exposes `renderer()` for the generic API and `sceneRenderer()` for that client.
+Both backends use `shaders/common/`; Vulkan builds SPIR-V and GL compiles the same
+GLSL with API binding macros. The old GlRenderer/VulkanRenderer implementations
+and separate GL shader copies have been removed.
+
+## Historical contract and migration notes
+
+The sections below record the previous renderer contract and Vulkan migration.
+Their old class names and shader paths are historical; use RHI.md for new code.
+
 The application includes engine/renderers/Renderer.hpp and RenderTypes.hpp.
 Concrete GL classes are backend details. createRenderer selects a backend;
 Vulkan is the application default via createVulkanRenderer(window). The windowless

@@ -31,7 +31,7 @@
 #include <Jolt/Physics/Body/BodyLock.h>
 #include <engine/physics/PlayerController.hpp>
 #include <engine/physics/Ragdoll.hpp>
-#include <engine/renderers/Renderer.hpp>
+#include <engine/renderers/SceneRenderer.hpp>
 #include <engine/renderers/Camera.hpp>
 #include <engine/geometry/Aabb.hpp> // generateAabb
 #include <engine/math/Frustum.hpp>
@@ -51,6 +51,8 @@
 #include "systems/AvatarSystem.hpp"
 #include "systems/DebugSettings.hpp"
 
+#include "RhiSelfTest.hpp"
+
 namespace selftest {
 namespace { std::string renderArtifactDirectory = "artifacts/vulkan-baseline"; }
 
@@ -67,7 +69,7 @@ bool testRagdoll();
 // Headless suites: everything but the GL renderer. True = all passed.
 bool runHeadless()
 {
-    return runEditorSettings() && runTerrainAssets() && runScenes() && runDescriptions() && runAssetStore() && testAssets() && testAnimation() && testIk() && testFootIk() && testPhysics()
+    return runRhi() && runEditorSettings() && runTerrainAssets() && runScenes() && runDescriptions() && runAssetStore() && testAssets() && testAnimation() && testIk() && testFootIk() && testPhysics()
         && testPlayer() && testSceneGraph() && testAvatarEcs() && testRagdoll();
 }
 // M1a asset-layer check: parse the models from the 2017 project and log stats.
@@ -1898,27 +1900,27 @@ bool testRagdoll()
 }
 
 // M2 check: full GL pipeline render + screenshot dump for manual verification.
-bool runRenderer(engine::Window& window, engine::Renderer* graphics, const char* artifactDirectory);
-bool continueRendererTest(engine::Window& window, engine::Renderer& renderer,
+bool runRenderer(engine::Window& window, engine::SceneRenderer* graphics, const char* artifactDirectory);
+bool continueRendererTest(engine::Window& window, engine::SceneRenderer& renderer,
     const engine::Terrain& terrain, engine::MeshHandle terrainMesh, const std::array<engine::TextureHandle, 5>& terrainTextures,
     engine::Animator&& animator, const std::vector<engine::MeshHandle>& dragonMeshHandles,
     const std::array<engine::TextureHandle, 3>& dragonTextures, const glm::mat4& dragonFit);
 
-bool runRenderer(engine::Window& window, engine::Renderer* graphics, const char* artifactDirectory)
+bool runRenderer(engine::Window& window, engine::SceneRenderer* graphics, const char* artifactDirectory)
 {
     namespace fs = std::filesystem;
     renderArtifactDirectory = artifactDirectory;
     fs::create_directories(renderArtifactDirectory);
     const fs::path assetsDir{CANDY_ASSETS_DIR};
 
-    std::unique_ptr<engine::Renderer> owner;
+    std::unique_ptr<engine::SceneRenderer> owner;
     if (!graphics) {
-        auto result = engine::createRenderer(engine::RenderBackend::OpenGL);
+        auto result = engine::createSceneRenderer(engine::RenderBackend::OpenGL);
         if (!result) { return false; }
         owner = std::move(*result);
         graphics = owner.get();
     }
-    engine::Renderer& renderer = *graphics;
+    engine::SceneRenderer& renderer = *graphics;
     if (auto initialized = owner ? renderer.init() : std::expected<void, engine::AssetError>{}; !initialized) {
         engine::Log::error("runRenderer: init failed: {}", initialized.error().message);
         return false;
@@ -2001,7 +2003,7 @@ bool runRenderer(engine::Window& window, engine::Renderer* graphics, const char*
 }
 
 // Second half of the renderer selftest: physics bodies, camera, render passes.
-bool continueRendererTest(engine::Window& window, engine::Renderer& renderer,
+bool continueRendererTest(engine::Window& window, engine::SceneRenderer& renderer,
     const engine::Terrain& terrain, engine::MeshHandle terrainMesh, const std::array<engine::TextureHandle, 5>& terrainTextures,
     engine::Animator&& animator, const std::vector<engine::MeshHandle>& dragonMeshHandles,
     const std::array<engine::TextureHandle, 3>& dragonTextures, const glm::mat4& dragonFit)

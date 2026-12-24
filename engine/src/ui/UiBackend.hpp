@@ -6,7 +6,7 @@
 struct GLFWwindow;
 
 namespace engine {
-class Renderer;
+class SceneRenderer;
 
 // Owns platform and graphics backend initialization for an existing ImGui context.
 class UiBackend {
@@ -17,5 +17,5 @@ public:
 };
 
 std::unique_ptr<UiBackend> createGlUiBackend(GLFWwindow* window, std::string_view glslVersion);
-std::unique_ptr<UiBackend> createVulkanUiBackend(GLFWwindow* window, Renderer& renderer);
+std::unique_ptr<UiBackend> createVulkanUiBackend(GLFWwindow* window, SceneRenderer& renderer);
 } // namespace engine
