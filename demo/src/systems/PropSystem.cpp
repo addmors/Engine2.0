@@ -1,4 +1,3 @@
-#include "engine/renderers/Components.hpp"
 #include "engine/physics/Components.hpp"
 #include "components/GameplayTags.hpp"
 #include "systems/PropSystem.hpp"
@@ -15,10 +14,10 @@
 
 namespace game {
 
-entt::entity spawnProp(engine::Scene& scene, const engine::PhysicsBodyDesc& desc)
+entt::entity spawnProp(engine::Scene& scene, engine::AssetStore& assets, const engine::PhysicsBodyDesc& desc)
 {
     engine::EntityDescription description;
-    for (const char* type : {"Name", "Transform", "Collider", "Rigidbody"}) {
+    for (const char* type : {"Name", "Transform", "Collider", "Rigidbody", "Primitive", "Material"}) {
         description.components.emplace(type, engine::describe(type));
     }
     engine::setProperty(description.components.at("Name"), "value", std::string{"prop"});
@@ -29,21 +28,11 @@ entt::entity spawnProp(engine::Scene& scene, const engine::PhysicsBodyDesc& desc
     engine::setProperty(description.components.at("Collider"), "extents", desc.extents);
     engine::setProperty(description.components.at("Rigidbody"), "mass", desc.mass);
     engine::setProperty(description.components.at("Rigidbody"), "velocity", desc.initialVelocity);
-    const entt::entity entity = engine::instantiateRoot(scene, description);
-    entt::registry& registry = scene.registry();
-    const RenderAssets& assets = registry.ctx().get<RenderAssets>();
-    registry.emplace<engine::MeshRenderer>(entity,
-        engine::MeshRenderer{assets.meshFor(desc.shape), RenderAssets::colorFor(desc.shape)});
-
-    // Culling bounds in MODEL space: the template meshes are unit-sized, so a
-    // body of extents E never reaches further than |E| from its center. The
-    // world matrix carries the scale, so the radius itself is unit-free.
-    const glm::vec3 halfExtents = desc.shape == engine::PhysicsBodyDesc::Shape::Cylinder
-        ? glm::vec3{desc.extents.x, desc.extents.y, desc.extents.x}
-        : desc.extents;
-    registry.emplace<engine::BoundingSphere>(
-        entity, engine::BoundingSphere{glm::vec3{0.0F}, glm::length(halfExtents)});
-    registry.emplace<game::PropTag>(entity);
+    engine::setProperty(description.components.at("Primitive"), "shape", std::string{shape});
+    engine::setProperty(description.components.at("Material"), "color", RenderAssets::colorFor(desc.shape));
+    engine::setProperty(description.components.at("Material"), "roughness", 0.6F);
+    const entt::entity entity = engine::instantiateRoot(scene, description, &assets);
+    scene.registry().emplace<PropTag>(entity);
     return entity;
 }
 
@@ -60,8 +49,10 @@ void syncPropTransforms(engine::Scene& scene)
         JPH::Quat rotation;
         interface.GetPositionAndRotation(body.body, position, rotation);
         world.matrix = glm::translate(glm::mat4{1.0F}, engine::physicsToGlm(position))
-            * glm::mat4_cast(engine::physicsToGlm(rotation))
-            * shapeInstanceScale(body.shape, body.extents);
+            * glm::mat4_cast(engine::physicsToGlm(rotation));
+        if (registry.all_of<PropTag>(entity)) {
+            world.matrix *= shapeInstanceScale(body.shape, body.extents);
+        }
     }
 }
 

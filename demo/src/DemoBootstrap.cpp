@@ -18,8 +18,8 @@
 #include <engine/renderers/SceneRenderer.hpp>
 #include <engine/geometry/Aabb.hpp>
 #include <engine/scene/Components.hpp>
-#include <engine/geometry/Primitives.hpp>
 #include <engine/assets/Terrain.hpp>
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <expected>
@@ -47,6 +47,9 @@ void DemoSession::bootstrap()
     // even when the renderer fails to initialize (handles stay 0 = invalid).
     m_registry.ctx().emplace<RenderAssets>();
     game::installAvatarHooks(m_scene);
+    m_hasSceneCamera = std::ranges::any_of(m_document.entities, [](const auto& entity) {
+        return entity.components.contains("Camera");
+    });
 
     {
         const std::filesystem::path assetsDir{CANDY_ASSETS_DIR};
@@ -63,10 +66,6 @@ void DemoSession::bootstrap()
         };
         engine::Log::info("Scene '{}' loaded: {} entities from {}", m_document.name,
             m_document.entities.size(), m_project.startupScene.string());
-        for (const auto& entity : m_document.entities) {
-            const auto position = std::get<glm::vec3>(engine::property(entity.components.at("Transform"), "position"));
-            engine::Log::info("Authored entity {} position [{}, {}, {}]", entity.id.value.string(), position.x, position.y, position.z);
-        }
         // Assimp uses an independent importer per read. Keep all renderer and
         // registry operations on the main thread while the rig loads.
         auto dragonLoad = std::async(std::launch::async, [assetsDir, decodeTexture] {
@@ -251,13 +250,11 @@ void DemoSession::bootstrap()
                 engine::PlayerControllerC{std::make_unique<engine::PlayerController>(
                     *m_physics, spawn, playerCapsule)});
 
-            const engine::MeshHandle boxMesh = m_renderer.uploadMesh(engine::makeBoxMesh({0.5F, 0.5F, 0.5F}));
-            const engine::MeshHandle sphereMesh = m_renderer.uploadMesh(engine::makeSphereMesh(0.5F));
-            const engine::MeshHandle cylinderMesh = m_renderer.uploadMesh(engine::makeCylinderMesh(0.5F, 1.0F));
-
-            // Scene-wide handles the systems read (prop spawn, debug overlays).
-            m_registry.ctx().get<game::RenderAssets>()
-                = game::RenderAssets{boxMesh, sphereMesh, cylinderMesh};
+            // Debug geometry shares the unit templates used by scene primitives.
+            m_registry.ctx().get<RenderAssets>() = {
+                m_assetStore.primitive("box").get()->gpu,
+                m_assetStore.primitive("sphere").get()->gpu,
+                m_assetStore.primitive("cylinder").get()->gpu};
         }
     }
 

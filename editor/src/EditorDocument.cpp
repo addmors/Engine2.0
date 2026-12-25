@@ -46,7 +46,7 @@ namespace editor::detail
     ProjectWorld::ProjectWorld(const engine::ProjectContext &source, engine::SceneRenderer &renderer)
         : project(source), registry(source.assetRoot), assets(registry, &renderer)
     {
-        registry.scan();
+        registry.scan(true);
         scene.open(project.startupScene, registry, &assets);
     }
 
@@ -212,6 +212,52 @@ namespace editor::detail
         m_sceneFile = file;
         m_savedRevision = m_history.revision();
         m_dirty = false;
+    }
+
+    engine::AssetRef<engine::MaterialAsset> EditorDocument::material(const engine::AssetId &id)
+    {
+        return m_world->assets.material(id);
+    }
+
+    engine::AssetId EditorDocument::createMaterial(const std::string &name)
+    {
+        if (name.empty() || name.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_ ") != std::string::npos ||
+            name.front() == ' ' || name.back() == ' ')
+        {
+            throw std::runtime_error("Use letters, digits, spaces, hyphens or underscores for the material name");
+        }
+        const auto filename = name + ".material.yaml";
+        const auto path = project().assetRoot / filename;
+        if (std::filesystem::exists(path) || std::filesystem::exists(engine::AssetRegistry::metadata(path)))
+        {
+            throw std::runtime_error("A material source or metadata file with that name already exists");
+        }
+        engine::MaterialDefinition{}.save(path);
+        try
+        {
+            return m_world->registry.import(filename, engine::AssetType::Material);
+        }
+        catch (...)
+        {
+            std::error_code ignored;
+            std::filesystem::remove(path, ignored);
+            throw;
+        }
+    }
+
+    void EditorDocument::importTexture(const std::string &path, bool srgb)
+    {
+        const std::filesystem::path source{std::u8string{path.begin(), path.end()}};
+        const auto id = m_world->registry.import(source, engine::AssetType::Texture, srgb);
+        const auto resource = m_world->assets.texture(id);
+        if (!resource.get()) { throw std::runtime_error(resource.error()); }
+        message("Imported texture: " + path);
+    }
+
+    void EditorDocument::saveMaterial(const engine::AssetId &id, const engine::MaterialDefinition &definition)
+    {
+        m_world->assets.saveMaterial(id, definition);
+        message("Saved material: " + assets().find(id).path.string());
     }
 
     void EditorDocument::newScene()

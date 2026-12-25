@@ -40,11 +40,4 @@ CMakeUserPresets.json
 *.dmp
 
 # Local Vulkan smoke logs, captures, and verification helpers.
-artifacts/vulkan-stage3/
-
-# Local stage 5 render comparisons and validation helpers.
-artifacts/vulkan-stage5/
-artifacts/vulkan-stage6/
-artifacts/vulkan-stage7/
-artifacts/vulkan-stage8/
-artifacts/vulkan-stage9/
+artifacts/

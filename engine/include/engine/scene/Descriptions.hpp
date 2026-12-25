@@ -6,6 +6,7 @@
 #include <vector>
 
 namespace engine {
+struct SceneSurface;
 // Separate type domain: entity IDs cannot be assigned to asset properties.
 struct EntityId {
     AssetId value;
@@ -37,6 +38,8 @@ struct EntityDescription {
     bool operator==(const EntityDescription&) const = default;
 };
 const std::vector<ComponentSpec>& componentSpecs();
+AssetType assetPropertyType(const std::string& component);
+SceneSurface resolveSceneSurface(const EntityDescription& description, AssetStore* assets);
 ComponentDescription describe(const std::string& type);
 const PropertyValue& property(const ComponentDescription& component, const std::string& field);
 // Strong exception guarantee: validates the whole candidate before replacement.

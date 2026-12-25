@@ -1,6 +1,6 @@
 #include <engine/scene/SceneDocument.hpp>
 #include <yaml-cpp/yaml.h>
-#include <Windows.h>
+#include "../core/AtomicFile.hpp"
 #include <algorithm>
 #include <fstream>
 #include <limits>
@@ -104,8 +104,6 @@ void SceneDocument::replaceFrom(const std::filesystem::path& file, const AssetRe
     *this = std::move(candidate);
 }
 void SceneDocument::save(const std::filesystem::path& file, const AssetRegistry* assets) const {
-    std::filesystem::path temporary;
-    bool ownsTemporary = false;
     try {
         validateDocument(*this, assets);
         YAML::Emitter out;
@@ -132,28 +130,8 @@ void SceneDocument::save(const std::filesystem::path& file, const AssetRegistry*
         }
         out << YAML::EndSeq << YAML::EndMap;
         check(out.good(), out.GetLastError());
-        const auto destination = std::filesystem::absolute(file).lexically_normal();
-        temporary = destination;
-        temporary += ".tmp-" + AssetId::generate().string();
-        const std::string text = std::string{out.c_str()} + "\n";
-        // Unique sibling, exclusively created. Never truncate the destination.
-        const auto handle = CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr,
-            CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
-        check(handle != INVALID_HANDLE_VALUE, "Cannot create temporary scene");
-        ownsTemporary = true;
-        DWORD written = 0;
-        const bool wrote = text.size() <= std::numeric_limits<DWORD>::max()
-            && WriteFile(handle, text.data(), static_cast<DWORD>(text.size()), &written, nullptr)
-            && written == text.size() && FlushFileBuffers(handle);
-        const bool closed = CloseHandle(handle) != 0;
-        check(wrote && closed, "Cannot write/flush temporary scene");
-        // Atomic same-volume replacement. An error leaves the old file intact.
-        if (!MoveFileExW(temporary.c_str(), destination.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-            throw std::system_error(static_cast<int>(GetLastError()), std::system_category(), "Cannot replace scene");
-        }
-        temporary.clear();
+        writeAtomicFile(file, std::string{out.c_str()} + "\n", AssetId::generate().string());
     } catch (const std::exception& error) {
-        if (ownsTemporary && !temporary.empty()) { std::error_code ignored; std::filesystem::remove(temporary, ignored); }
         throw std::runtime_error("Save scene '" + file.string() + "': " + error.what());
     }
 }

@@ -7,7 +7,8 @@ namespace editor::detail
     class EditorInspector
     {
     public:
-        explicit EditorInspector(EditorEdits edits) : m_edits(std::move(edits))
+        EditorInspector(EditorEdits edits, std::function<void(const engine::AssetId &)> openMaterial)
+            : m_edits(std::move(edits)), m_openMaterial(std::move(openMaterial))
         {
         }
         void draw(bool &visible, const engine::SceneDocument &document, const engine::AssetRegistry &assets,
@@ -17,5 +18,6 @@ namespace editor::detail
         void contents(const engine::SceneDocument &document, const engine::AssetRegistry &assets,
                       const Selection &selection);
         EditorEdits m_edits;
+        std::function<void(const engine::AssetId &)> m_openMaterial;
     };
 }

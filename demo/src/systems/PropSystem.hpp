@@ -5,20 +5,16 @@
 #include <engine/physics/PhysicsWorld.hpp>
 
 namespace engine {
+class AssetStore;
 class Scene;
 } // namespace engine
 
 namespace game {
 
-// Spawns a simulated prop as a real entity: a physics body owned by the
-// scene's PhysicsWorld, plus the transform, bounds and instanced visual that
-// make it renderable. The mesh handle comes from the RenderAssets singleton,
-// so callers pass only the physics description.
-entt::entity spawnProp(engine::Scene& scene, const engine::PhysicsBodyDesc& desc);
+// Instantiates a body, a shared primitive and its surface in the current scene.
+entt::entity spawnProp(engine::Scene& scene, engine::AssetStore& assets, const engine::PhysicsBodyDesc& desc);
 
-// Copies every simulated body transform into its entity's WorldTransform
-// (world matrix = body pose * the template scale derived from the collider
-// extents). Bounds follow the body so frustum culling stays honest.
+// Publishes body poses. Spawned props also scale their unit primitives to their collider.
 void syncPropTransforms(engine::Scene& scene);
 
 } // namespace game

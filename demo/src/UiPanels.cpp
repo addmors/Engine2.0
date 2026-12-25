@@ -99,7 +99,7 @@ void initializeWorkspace() {
     }
 }
 
-void drawDockspace(const ImGuiIO& io)
+void drawDockspace(const ImGuiIO& io, bool* sceneCameraPreview)
 {
     bool reset = false;
     if (ImGui::BeginMainMenuBar()) {
@@ -108,6 +108,9 @@ void drawDockspace(const ImGuiIO& io)
         ImGui::TextDisabled("/ DEMO");
         if (ImGui::BeginMenu("View")) {
             reset = ImGui::MenuItem("Reset workspace");
+            if (sceneCameraPreview) {
+                ImGui::MenuItem("Scene camera preview", nullptr, sceneCameraPreview);
+            }
             ImGui::TextDisabled("F1  Hide interface");
             ImGui::EndMenu();
         }
@@ -165,7 +168,7 @@ void drawAnimationPanel(engine::Animator& animator)
 }
 
 
-void drawPhysicsPanel(engine::Scene& scene, const glm::vec3& spawnPoint,
+void drawPhysicsPanel(engine::Scene& scene, engine::AssetStore& assets, const glm::vec3& spawnPoint,
     const glm::vec3& spawnVelocity, bool& ragdollToggleRequested,
     bool& ragdollSelfCollide, bool ragdollActive, bool& showPropColliders, bool& showTerrainCollider)
 {
@@ -174,15 +177,15 @@ void drawPhysicsPanel(engine::Scene& scene, const glm::vec3& spawnPoint,
         ImGui::Text("dynamic bodies: %d", static_cast<int>(physics.bodyCount()));
         ImGui::TextDisabled("keys: B = box, C = cylinder, N = sphere");
         if (ImGui::Button("Spawn box")) {
-            spawnProp(scene, {engine::PhysicsBodyDesc::Shape::Box, spawnPoint,
+            spawnProp(scene, assets, {engine::PhysicsBodyDesc::Shape::Box, spawnPoint,
                 {0.5F, 0.5F, 0.5F}, 1.0F, spawnVelocity});
         }
         if (ImGui::Button("Spawn cylinder")) {
-            spawnProp(scene, {engine::PhysicsBodyDesc::Shape::Cylinder, spawnPoint,
+            spawnProp(scene, assets, {engine::PhysicsBodyDesc::Shape::Cylinder, spawnPoint,
                 {0.5F, 1.0F, 0.0F}, 1.0F, spawnVelocity});
         }
         if (ImGui::Button("Spawn sphere")) {
-            spawnProp(scene, {engine::PhysicsBodyDesc::Shape::Sphere, spawnPoint,
+            spawnProp(scene, assets, {engine::PhysicsBodyDesc::Shape::Sphere, spawnPoint,
                 {0.5F, 0.0F, 0.0F}, 1.0F, spawnVelocity});
         }
 

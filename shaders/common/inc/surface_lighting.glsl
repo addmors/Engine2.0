@@ -2,12 +2,12 @@
 
 layout(CANDY_SET(0) binding = CANDY_SHADOW_BINDING) uniform sampler2DShadow shadowMap;
 
-vec4 shadeSurface(vec3 worldPosition, vec3 albedo, vec3 n)
+vec4 shadeSurface(vec3 worldPosition, vec3 albedo, vec3 n, float metal, float rough, float occlusion)
 {
     vec3 lightDirection = normalize(-environment.sunDirection.xyz);
     vec3 viewDirection = normalize(environment.camera.xyz - worldPosition);
-    float metallic = clamp(draw.material.x, 0.0, 1.0);
-    float roughness = clamp(draw.material.y, 0.045, 1.0);
+    float metallic = clamp(metal, 0.0, 1.0);
+    float roughness = clamp(rough, 0.045, 1.0);
     vec4 lightSpace = environment.lightViewProjection * vec4(worldPosition, 1.0);
     vec3 projected = lightSpace.xyz / lightSpace.w;
     projected.xy = projected.xy * 0.5 + 0.5;
@@ -41,6 +41,11 @@ vec4 shadeSurface(vec3 worldPosition, vec3 albedo, vec3 n)
         }
     }
     vec3 direct = pbrDirect(albedo, n, viewDirection, lightDirection, metallic, roughness);
-    return vec4(albedo * environment.ambient.rgb * (1.0 - metallic)
+    return vec4(albedo * environment.ambient.rgb * occlusion * (1.0 - metallic)
         + environment.sunColor.rgb * direct * visibility, 1.0);
+}
+
+vec4 shadeSurface(vec3 worldPosition, vec3 albedo, vec3 n)
+{
+    return shadeSurface(worldPosition, albedo, n, draw.material.x, draw.material.y, 1.0);
 }

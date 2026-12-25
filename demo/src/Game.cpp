@@ -1,5 +1,6 @@
 #include "DemoSession.hpp"
 #include "UiPanels.hpp"
+#include "systems/PropSystem.hpp"
 #include <imgui.h>
 #include <engine/core/Input.hpp>
 #include <engine/core/Log.hpp>
@@ -13,7 +14,7 @@ DemoSession::DemoSession(engine::Window& sourceWindow, engine::Input& sourceInpu
     : m_window(sourceWindow), m_input(sourceInput), m_ui(sourceUi), m_renderer(sourceRenderer), m_project(sourceProject),
       m_assetRegistry([&] {
           engine::AssetRegistry assets{sourceProject.assetRoot};
-          assets.scan();
+          assets.scan(true);
           return assets;
       }()), m_assetStore(m_assetRegistry, &sourceRenderer),
       m_loaded(sourceProject.startupScene, m_assetRegistry, &m_assetStore)
@@ -34,6 +35,7 @@ int DemoSession::run(unsigned frameLimit)
     while (!m_window.shouldClose()) {
         update();
         drawUi();
+        syncPropTransforms(m_scene);
         render();
         m_renderer.renderUi(m_ui);
         m_renderer.present(m_window);

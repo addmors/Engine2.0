@@ -20,7 +20,7 @@ private:
     std::string m_text = std::string(32, '0');
 };
 
-enum class AssetType { Texture, Model, Terrain };
+enum class AssetType { Texture, Model, Terrain, Material };
 struct AssetRecord {
     AssetId id;
     std::filesystem::path path; // Relative to the asset root.
@@ -32,7 +32,7 @@ struct AssetRecord {
 class AssetRegistry final {
 public:
     explicit AssetRegistry(std::filesystem::path assetRoot);
-    void scan(); // Transactional: malformed/missing sources and duplicate IDs throw.
+    void scan(bool allowMissingSources = false); // Transactional: malformed/missing sources and duplicate IDs throw.
     AssetId import(const std::filesystem::path& relative, AssetType type, bool srgb = false);
     [[nodiscard]] const AssetRecord& find(const AssetId& id) const;
     [[nodiscard]] std::filesystem::path source(const AssetId& id) const;

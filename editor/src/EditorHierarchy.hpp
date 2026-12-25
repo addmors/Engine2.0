@@ -16,7 +16,7 @@ namespace editor::detail
         explicit EditorHierarchy(Callbacks callbacks) : m_callbacks(std::move(callbacks))
         {
         }
-        void draw(bool &visible, const engine::SceneDocument &document, const Selection &selection);
+        void draw(bool &visible, bool locked, const engine::SceneDocument &document, const Selection &selection);
 
     private:
         void createMenu();

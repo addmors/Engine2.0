@@ -1,11 +1,97 @@
 #include <engine/geometry/Primitives.hpp>
 #include "engine/assets/AssetStore.hpp"
 #include "engine/renderers/SceneRenderer.hpp"
+#include "engine/core/Log.hpp"
+#include "../core/AtomicFile.hpp"
+#include <yaml-cpp/yaml.h>
+#include <fstream>
+#include <set>
 #include <stdexcept>
-#include "engine/geometry/Primitives.hpp"
 
 namespace engine
 {
+    namespace
+    {
+        void validateMaterial(const MaterialDefinition &material)
+        {
+            const auto inRange = [](float value)
+            { return value >= 0 && value <= 1; };
+            const auto color = material.m_color;
+            if (!inRange(color.r) || !inRange(color.g) || !inRange(color.b) ||
+                !inRange(material.m_pbr.metallic) || !inRange(material.m_pbr.roughness))
+            {
+                throw std::runtime_error("Material color, metallic and roughness must be in [0, 1]");
+            }
+        }
+    }
+
+    MaterialDefinition MaterialDefinition::load(const std::filesystem::path &file)
+    {
+        std::ifstream input{file, std::ios::binary};
+        if (!input)
+        {
+            throw std::runtime_error("Cannot open material: " + file.string());
+        }
+        const auto documents = YAML::LoadAll(input);
+        if (documents.size() != 1 || !documents.front().IsMap())
+        {
+            throw std::runtime_error("Expected one material mapping");
+        }
+        const auto root = documents.front();
+        auto fields = std::set<std::string>{"version", "color", "metallic", "roughness"};
+        for (const auto key : materialMapKeys)
+        {
+            fields.emplace(key);
+        }
+        for (const auto &entry : root)
+        {
+            if (fields.erase(entry.first.as<std::string>()) != 1)
+            {
+                throw std::runtime_error("Unknown or duplicate material field");
+            }
+        }
+        const auto color = root["color"];
+        if (root["version"].as<unsigned>() != 1 || !color.IsSequence() || color.size() != 3)
+        {
+            throw std::runtime_error("Invalid material version or fields");
+        }
+        MaterialDefinition material{
+            {color[0].as<float>(), color[1].as<float>(), color[2].as<float>()},
+            {root["metallic"].as<float>(), root["roughness"].as<float>()},
+            {}};
+        for (size_t i = 0; i < materialMapCount; ++i)
+        {
+            if (const auto value = root[std::string{materialMapKeys[i]}])
+            {
+                material.m_maps[i] = AssetId::parse(value.as<std::string>());
+            }
+        }
+        validateMaterial(material);
+        return material;
+    }
+
+    void MaterialDefinition::save(const std::filesystem::path &file) const
+    {
+        validateMaterial(*this);
+        YAML::Emitter out;
+        out.SetFloatPrecision(std::numeric_limits<float>::max_digits10);
+        out << YAML::BeginMap << YAML::Key << "version" << YAML::Value << 1
+            << YAML::Key << "color" << YAML::Value << YAML::Flow
+            << YAML::BeginSeq << m_color.r << m_color.g << m_color.b << YAML::EndSeq
+            << YAML::Key << "metallic" << YAML::Value << m_pbr.metallic
+            << YAML::Key << "roughness" << YAML::Value << m_pbr.roughness;
+        for (size_t i = 0; i < materialMapCount; ++i)
+        {
+            out << YAML::Key << std::string{materialMapKeys[i]} << YAML::Value << YAML::DoubleQuoted << m_maps[i].string();
+        }
+        out << YAML::EndMap;
+        if (!out.good())
+        {
+            throw std::runtime_error(out.GetLastError());
+        }
+        writeAtomicFile(file, std::string{out.c_str()} + "\n", AssetId::generate().string());
+    }
+
     AssetStore::AssetStore(const AssetRegistry &registry, SceneRenderer *renderer)
         : m_registry(registry), m_renderer(renderer) {}
     AssetStore::~AssetStore()
@@ -119,6 +205,79 @@ namespace engine
         }
         return {id, slot};
     }
+    MaterialAsset AssetStore::resolveMaterial(const MaterialDefinition &definition)
+    {
+        MaterialAsset asset{definition, {}};
+        for (size_t i = 0; i < materialMapCount; ++i)
+        {
+            const auto &id = definition.m_maps[i];
+            if (!id)
+            {
+                continue;
+            }
+            const auto record = m_registry.records().find(id);
+            if (i != static_cast<size_t>(MaterialMap::Albedo) &&
+                record != m_registry.records().end() && record->second.srgb)
+            {
+                Log::warn("Material {} map requires a linear texture: {}", materialMapKeys[i], id.string());
+                continue;
+            }
+            asset.m_maps[i] = texture(id);
+            if (!asset.m_maps[i].get())
+            {
+                Log::warn("Material {}: {}", materialMapKeys[i], asset.m_maps[i].error());
+            }
+        }
+        return asset;
+    }
+
+    AssetRef<MaterialAsset> AssetStore::material(const AssetId &id)
+    {
+        auto &slot = m_materials[id];
+        if (!slot)
+        {
+            slot = std::make_shared<AssetSlot<MaterialAsset>>();
+        }
+        if (slot->state != AssetState::Unloaded)
+        {
+            return {id, slot};
+        }
+        try
+        {
+            if (m_registry.find(id).type != AssetType::Material)
+            {
+                throw std::runtime_error("Asset type mismatch: expected material");
+            }
+            slot->data.emplace(resolveMaterial(MaterialDefinition::load(m_registry.source(id))));
+            slot->state = AssetState::Ready;
+        }
+        catch (const std::exception &error)
+        {
+            slot->error = "Material " + id.string() + ": " + error.what();
+            slot->state = AssetState::Failed;
+        }
+        return {id, slot};
+    }
+
+    void AssetStore::saveMaterial(const AssetId &id, const MaterialDefinition &definition)
+    {
+        if (m_registry.find(id).type != AssetType::Material)
+        {
+            throw std::runtime_error("Asset type mismatch: expected material");
+        }
+        validateMaterial(definition);
+        auto candidate = resolveMaterial(definition);
+        auto &slot = m_materials[id];
+        if (!slot)
+        {
+            slot = std::make_shared<AssetSlot<MaterialAsset>>();
+        }
+        definition.save(m_registry.source(id));
+        slot->data = std::move(candidate);
+        slot->state = AssetState::Ready;
+        slot->error.clear();
+    }
+
     AssetRef<TerrainAsset> AssetStore::terrain(const AssetId &id)
     {
         auto &slot = m_terrains[id];
@@ -164,7 +323,10 @@ namespace engine
                         for (unsigned lod = 0; lod < chunk.m_lods.size(); ++lod)
                         {
                             const auto mesh = generateTerrainMesh(data.cpu, first, last, 1u << lod);
-                            if (lod == 0) { chunk.m_bounds = mesh.aabb; }
+                            if (lod == 0)
+                            {
+                                chunk.m_bounds = mesh.aabb;
+                            }
                             chunk.m_lods[lod] = m_renderer->uploadTerrainMesh(mesh);
                             if (!chunk.m_lods[lod])
                             {
@@ -192,7 +354,10 @@ namespace engine
             {
                 for (const auto mesh : chunk.m_lods)
                 {
-                    if (mesh) { m_renderer->releaseMesh(mesh); }
+                    if (mesh)
+                    {
+                        m_renderer->releaseMesh(mesh);
+                    }
                 }
             }
         }
@@ -200,10 +365,13 @@ namespace engine
     }
     void AssetStore::release(const AssetId &id)
     {
+        if (const auto it = m_materials.find(id); it != m_materials.end())
+        {
+            *it->second = {};
+        }
         // Heightmaps may only have CPU data, without an entry in m_textures.
         const auto record = m_registry.records().find(id);
-        if (m_textures.contains(id)
-            || (record != m_registry.records().end() && record->second.type == AssetType::Texture))
+        if (m_textures.contains(id) || (record != m_registry.records().end() && record->second.type == AssetType::Texture))
         {
             // Invalidate dependents before releasing their texture handles.
             for (const auto &[terrainId, terrainSlot] : m_terrains)
@@ -291,6 +459,7 @@ namespace engine
             *slot = {};
         }
         m_primitives.clear();
+        m_materials.clear();
         for (const auto &[id, slot] : m_terrains)
         {
             release(id);

@@ -1,4 +1,5 @@
-#include "engine/renderers/Components.hpp"
+#include "engine/assets/Components.hpp"
+#include "engine/core/Log.hpp"
 #include "engine/physics/Components.hpp"
 #include <engine/scene/Descriptions.hpp>
 #include <engine/scene/systems/TransformSystem.hpp>
@@ -44,6 +45,8 @@ namespace engine
             {"Primitive", 1, {{"shape", std::string{"box"}, "box/sphere/cylinder"}}},
             {"Mesh", 1, {{"model", AssetId{}, "AssetId<Model>"}}},
             {"Material", 1, {{"color", glm::vec3{1}, "linear RGB"}, {"texture", AssetId{}, "AssetId<Texture>"}, {"metallic", 0.0F, "ratio"}, {"roughness", 0.5F, "ratio"}}},
+            {"SharedMaterial", 1, {{"asset", AssetId{}, "AssetId<Material>"}}},
+            {"Environment", 1, {{"ambient", glm::vec3{0.40F, 0.42F, 0.48F}, "linear RGB"}}},
             {"Light", 1, {{"color", glm::vec3{1}, "linear RGB"}, {"intensity", 1.0F, "relative"}}},
             {"Rigidbody", 1, {{"mass", 1.0F, "kg (0 = static)"}, {"velocity", glm::vec3{0}, "m/s"}}},
             {"Collider", 1, {{"shape", std::string{"box"}, "box/sphere/cylinder"}, {"extents", glm::vec3{0.5F}, "m: box half extents; sphere x radius; cylinder x radius/y half height"}}},
@@ -106,6 +109,10 @@ namespace engine
                 check(get<float>(c, key) >= 0 && get<float>(c, key) <= 1, "material range");
             }
         }
+        if (c.type == "Environment")
+        {
+            check(glm::all(glm::greaterThanEqual(get<glm::vec3>(c, "ambient"), glm::vec3{0})), "negative ambient radiance");
+        }
         if (c.type == "Light")
         {
             check(get<float>(c, "intensity") >= 0, "negative intensity");
@@ -134,6 +141,41 @@ namespace engine
         validate(candidate);
         c = std::move(candidate);
     }
+    AssetType assetPropertyType(const std::string &component)
+    {
+        if (component == "Mesh") { return AssetType::Model; }
+        if (component == "Terrain") { return AssetType::Terrain; }
+        if (component == "SharedMaterial") { return AssetType::Material; }
+        return AssetType::Texture;
+    }
+
+    SceneSurface resolveSceneSurface(const EntityDescription &description, AssetStore *assets)
+    {
+        SceneSurface surface;
+        const auto &components = description.components;
+        if (const auto it = components.find("Material"); it != components.end())
+        {
+            const auto id = get<AssetId>(it->second, "texture");
+            if (id)
+            {
+                check(assets != nullptr, "AssetStore required for texture");
+                surface.m_albedo = assets->texture(id);
+                if (!surface.m_albedo.get()) { Log::warn("{}", surface.m_albedo.error()); }
+            }
+        }
+        if (const auto it = components.find("SharedMaterial"); it != components.end())
+        {
+            const auto id = get<AssetId>(it->second, "asset");
+            if (id)
+            {
+                check(assets != nullptr, "AssetStore required for material");
+                surface.m_material = assets->material(id);
+                if (!surface.m_material.get()) { Log::warn("{}", surface.m_material.error()); }
+            }
+        }
+        return surface;
+    }
+
     void validate(const std::vector<EntityDescription> &entities, const AssetRegistry *assets)
     {
         std::map<EntityId, const EntityDescription *> index;
@@ -148,16 +190,23 @@ namespace engine
                 {
                     if (const auto *id = std::get_if<AssetId>(&value); id && *id && assets)
                     {
-                        const auto expected = type == "Mesh" ? AssetType::Model : type == "Terrain" ? AssetType::Terrain
-                                                                                                    : AssetType::Texture;
-                        check(assets->find(*id).type == expected, "asset type mismatch: " + field);
-                        check(std::filesystem::is_regular_file(assets->source(*id)), "missing asset source: " + field);
+                        const auto record = assets->records().find(*id);
+                        if (type == "Terrain")
+                        {
+                            check(assets->find(*id).type == AssetType::Terrain, "asset type mismatch: " + field);
+                            check(std::filesystem::is_regular_file(assets->source(*id)), "missing asset source: " + field);
+                        }
+                        else if (record != assets->records().end())
+                        {
+                            check(record->second.type == assetPropertyType(type), "asset type mismatch: " + field);
+                        }
                     }
                 }
             }
             const auto &c = entity.components;
             check(!c.contains("Primitive") || (!c.contains("Mesh") && !c.contains("Terrain")), "Primitive excludes Mesh/Terrain");
-            check(!c.contains("Material") || c.contains("Mesh"), "Material requires Mesh");
+            check((!c.contains("Material") && !c.contains("SharedMaterial")) ||
+                  c.contains("Mesh") || c.contains("Primitive"), "Material requires Mesh or Primitive");
             check(!c.contains("Rigidbody") || c.contains("Collider"), "Rigidbody requires Collider");
             if (c.contains("Terrain"))
             {
@@ -232,24 +281,17 @@ namespace engine
                     {
                         check(assets != nullptr, "AssetStore required");
                         const auto model = assets->model(id);
-                        check(model.get() != nullptr, model.error());
                         registry.emplace<AssetRef<ModelAsset>>(entity, model);
-                        if (!model.get()->gpu.empty())
+                        if (!model.get())
                         {
-                            registry.emplace<MeshRenderer>(entity, MeshRenderer{model.get()->gpu.front(), c.contains("Material") ? get<glm::vec3>(c.at("Material"), "color") : glm::vec3{1}});
+                            Log::warn("{}", model.error());
+                            registry.emplace<ModelPlaceholder>(entity, assets->primitive("box"));
                         }
                     }
                 }
-                if (c.contains("Material"))
+                if (c.contains("Material") || c.contains("SharedMaterial"))
                 {
-                    const auto id = get<AssetId>(c.at("Material"), "texture");
-                    if (id)
-                    {
-                        check(assets != nullptr, "AssetStore required");
-                        const auto texture = assets->texture(id);
-                        check(texture.get() != nullptr, texture.error());
-                        registry.emplace<AssetRef<TextureAsset>>(entity, texture);
-                    }
+                    registry.emplace<SceneSurface>(entity, resolveSceneSurface(description, assets));
                 }
                 if (c.contains("Collider"))
                 {

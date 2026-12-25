@@ -7,6 +7,9 @@
 
 namespace editor::detail
 {
+    class EditorAssets;
+    class EditorDocument;
+
     class EditorViewport
     {
     public:
@@ -17,8 +20,8 @@ namespace editor::detail
         };
         EditorViewport(engine::Window &window, engine::SceneRenderer &renderer, Callbacks callbacks);
         void beginFrame();
-        void draw(bool &visible, const engine::SceneDocument &document, const Selection &selection);
-        void render(const engine::SceneInstance &scene, const Selection &selection);
+        void draw(bool &visible, EditorDocument &document, const Selection &selection, EditorAssets &assets);
+        void render(const engine::SceneInstance &scene, const Selection &selection, const engine::MeshDraw *material);
         void stop();
         void cancelCameraDrag()
         {
@@ -42,8 +45,11 @@ namespace editor::detail
         engine::SceneRenderer &m_renderer;
         Callbacks m_callbacks;
         engine::Camera m_camera;
+        engine::Camera m_materialCamera;
+        float m_lightAngle = -35.0F;
         ViewportTools m_tools;
         engine::EntityId m_hoveredObject;
+        engine::EntityId m_previewCamera;
         std::vector<engine::EntityId> m_pickingIds;
         int m_viewportWidth = 0, m_viewportHeight = 0;
         bool m_dragging = false;

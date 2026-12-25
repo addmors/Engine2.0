@@ -53,11 +53,14 @@ type: texture
 srgb: true
 ```
 
-Все четыре поля обязательны. `type` — `texture` или `model`; `srgb` — bool,
-для модели только `false`. Нулевой ID запрещён. Неизвестные поля игнорируются;
+Все четыре поля обязательны. `type` принимает `texture`, `model`, `terrain`
+и `material`. Флаг `srgb` может быть `true` только для текстур.
+Нулевой ID запрещён. Неизвестные поля игнорируются;
 неподдерживаемая версия, неверный ID/тип, повреждённый YAML, потерянный исходник
-и повтор ID — ошибки с контекстом файла. Дубликат сообщает оба пути. `scan()`
-заменяет реестр только после успешной проверки всего набора. Метаданные
+и повтор ID диагностируются с контекстом файла. Дубликат сообщает оба пути.
+`scan()` заменяет реестр только после успешной проверки всего набора.
+Редактор и демо допускают sidecar без исходника через `scan(true)`, чтобы
+сохранить ссылки и показать заглушки. Метаданные
 не хранят путь, поэтому перемещение исходника вместе с sidecar сохраняет ID.
 
 `import(relativePath, type, srgb)` явно регистрирует исходник в корне ресурсов.
@@ -80,7 +83,8 @@ srgb: true
 
 `AssetStore` — владелец ресурсов проекта, создаваемый после реестра и renderer.
 `texture(id)` возвращает `AssetRef<TextureAsset>`, `model(id)` —
-`AssetRef<ModelAsset>`, `terrain(id)` — `AssetRef<TerrainAsset>`. Ссылки не владеют ресурсом и проверяют срок жизни;
+`AssetRef<ModelAsset>`, `terrain(id)` — `AssetRef<TerrainAsset>`, `material(id)` —
+`AssetRef<MaterialAsset>`. Ссылки не владеют ресурсом и проверяют срок жизни;
 две ссылки одного типа и ID получают один объект. Состояния — `Unloaded`,
 `Loading`, `Ready`, `Failed`; синхронный запрос завершает загрузку до возврата.
 Ошибка доступна через `error()` и кэшируется до явного `release(id)`.
@@ -157,34 +161,38 @@ scene loader must use the same rules.
 | Transform | position = (0,0,0) m; rotation = (0,0,0) XYZ degrees; scale = (1,1,1) | positive scale |
 | Camera | fov = 60 vertical degrees; near = 0.1 m; far = 1000 m | 1 < fov < 179; 0 < near < far |
 | Mesh | model = zero AssetId | Model reference |
-| Terrain | asset = zero AssetId | Required Terrain reference on an identity root; exclusive with Mesh/Material/Collider/Rigidbody |
+| Terrain | asset = zero AssetId | Required Terrain reference on an identity root; exclusive with Mesh/Primitive/Material/SharedMaterial/Collider/Rigidbody |
 | Material | color = (1,1,1) linear RGB; texture = zero AssetId; metallic = 0; roughness = 0.5 | color and coefficients in [0,1]; Texture reference |
+| SharedMaterial | asset = zero AssetId | Material resource; takes precedence over inline Material when loaded |
 | Light | color = (1,1,1) linear RGB; intensity = 1 relative | color in [0,1], intensity >= 0; directional |
+| Environment | ambient = (0.40,0.42,0.48) linear RGB | nonnegative ambient radiance |
 | Rigidbody | mass = 1 kg; velocity = (0,0,0) m/s | mass >= 0; zero means static |
 | Collider | shape = box; extents = (0.5,0.5,0.5) m | box/sphere/cylinder; positive used extents; unused coordinates >= 0 |
 
 All numeric values must be finite. Extents mean box XYZ half extents, sphere
 X radius, or cylinder X radius/Y half height (unused coordinates are retained).
-Material requires Mesh; Rigidbody requires Collider. Collider without Rigidbody
-creates a static body. Zero asset references mean unassigned. Nonzero references
-are checked against the registry by `validate(entities, &registry)` and against
-AssetStore on loading. Authoring data contains no GPU handles.
+Material and SharedMaterial require Mesh or Primitive. Rigidbody requires
+Collider. Collider without Rigidbody creates a static body. Zero asset
+references mean unassigned. Known asset IDs are type-checked against the
+registry. Terrain also requires a present, valid source. Authoring data contains
+no GPU handles.
 
 `EntityId` is a separate 128-bit ID type, not assignable to AssetId. Entity IDs
 must be nonzero and unique. The `parent` EntityId reference may be zero for a
 root; otherwise its target must exist in the supplied set. Self references and
-all hierarchy cycles are rejected. Every entity requires Transform. Physics
+all hierarchy cycles are rejected. Descriptions without Transform use identity.
+Physics entities and Terrain require Transform. Physics
 entities must currently be roots with unit scale and zero rotation: Collider
 provides their dimensions. Stage 8 extends the physical contract; stage 10 adds
 cross-scene dependencies.
 
 `instantiate()` validates the entire set, then creates a separate Scene snapshot.
-Name, Transform, hierarchy and physics use the existing subsystems; Mesh and
-Material hold typed AssetRef values. All remaining settings are available in a
-copied EntityDescription on the runtime entity; applying camera, light and full
-material settings to common rendering belongs to stage 7. Basic MeshRenderer
-currently uses the first submesh and Material color. On failure the temporary
-Scene is destroyed and its physics bodies are released. Loaded assets remain
+Name, Transform, hierarchy and physics use the existing subsystems. Mesh and
+materials hold typed AssetRef values. Camera and Light use the world transform
+with local forward on −Z. The scene renderer draws all static model submeshes.
+The runtime selects the first Camera, Light and Environment of each type by
+ascending EntityId. The editor previews the selected camera. On a fatal load
+failure the temporary Scene and its physics bodies are released. Loaded assets remain
 cached until release/close. Scene does not own AssetStore: destroy consumers
 (Animator/Scene), then AssetStore, registry and renderer. Editing descriptions
 does not update an existing snapshot. Scene serialization is described below.
@@ -199,7 +207,7 @@ checks and rollback on failure. After the final present the
 basic runtime is destroyed and AssetStore closes before renderer; member order
 also guarantees this on exceptions. Stage 4 merges all supported objects into the main demo Scene.
 Terrain now comes from a Terrain resource in the scene document. Remaining special
-adapters: demo floor for terrain-free projects and fixed camera/light (stage 7); direct animated-dragon model, textures and clip import (9/13);
+adapters: demo floor for terrain-free projects and direct animated-dragon model, textures and clip import (9/13);
 AvatarFit, AnimatorC, PlayerControllerC, locomotion, IK and ragdoll (8/13).
 RenderAssets and debug overlays are runtime utilities, not authoring data.
 
@@ -221,13 +229,14 @@ An empty scene is `version: 1`, a nonempty name, and `entities: []`.
 
 Exactly one YAML document is accepted. Unknown/missing/duplicate keys,
 unsupported document/component versions, malformed values, zero/duplicate
-entity IDs, dangling/cyclic parents and missing/wrong-type resource references
-are errors with file context. Full validation precedes publication. Asset
-source existence is rechecked even when metadata was already scanned.
+entity IDs, dangling/cyclic parents, known wrong-type resource references
+and missing Terrain sources are errors with file context. Full validation
+precedes publication. Static models, material resources and albedo textures
+with missing IDs, missing sources or decode failures use render fallbacks and log diagnostics.
 `SceneDocument::replaceFrom()` preserves the authoring document on failure.
 `SceneInstance::open()` additionally builds a candidate runtime and publishes
-both together only after success: a corrupt model/failed upload cannot replace
-an existing document or running Scene. Assets loaded during a failed attempt
+both together after successful instantiation, including any visual fallbacks.
+Assets loaded during a failed attempt
 remain in the shared cache until release/close.
 
 Saving validates first, sorts entities by EntityId and component/property keys
@@ -247,9 +256,9 @@ through SceneInstance from `examples/demo/main.scene.yaml` in the main Scene,
 not generated in C++ bootstrap. Project-relative paths are resolved from the
 absolute project filename. `--project` selects another project; the minimal
 example now includes a valid empty startup scene. Temporary demo adapters remain
-in the app: procedural terrain/mesh and fixed camera/light (stage 7), animated
+in the app: terrain fallback for terrain-free projects, animated
 dragon and clip/texture import (9/13), avatar/controller/IK/ragdoll (8/13), and
-procedural prop/debug templates (7/8). Special terrain textures use AssetStore;
+procedural prop/debug templates. Special terrain textures use AssetStore;
 when a project has its own asset root, a separate built-in adapter store prevents
 these demo-only resources from becoming requirements of that project's data.
 Neither engine loaders nor project data depend on DemoSession. These adapters
@@ -267,7 +276,7 @@ They cover exact roundtrip, hierarchy/resource restoration, duplicate/unknown
 fields, versions, missing sources and broken model decoding, preservation of
 live state after failed loading, successful replacement, invalid saves, a
 Windows file lock preventing replacement, cleanup of temporary files and
-preservation of the old bytes. `artifacts/roadmap-4/saved.scene.yaml` contains a
+preservation of the old bytes. `artifacts/roadmap-4/saved.scene.yaml` records a
 contract-edited demo Transform at (5,3,0). The integration fixture under
 `artifacts/roadmap-4/demo-project` loads that saved scene from another cwd on
 both backends; startup logs report the restored position. The fixture copies
@@ -306,7 +315,7 @@ All floating-point parameters must be finite. `heightmap` requires a nonzero
 
 A scene entity selects the resource through `Terrain`, version 1,
 `properties: {asset: "<terrain AssetId>"}`. It requires a root Transform with
-position/rotation zero and scale one. Mesh/Material/Collider/Rigidbody cannot
+position/rotation zero and scale one. Mesh/Primitive/Material/SharedMaterial/Collider/Rigidbody cannot
 be combined with Terrain: resource data supplies its visual and static shape.
 Runtime creates a shared AssetRef and an independently owned TerrainCollider.
 Deleting an entity releases its collider and IK sensor, preserving other
@@ -318,3 +327,36 @@ submission resolves references on each pass and skips unloaded resources.
 Existing physics keeps its snapshot until the instance is recreated; automatic
 physics refresh and file watching remain future work. `ARCHITECTURE.md`
 describes the module boundaries and the remaining demo adapters.
+
+## Shared surface materials (stage 7)
+
+Material resources use YAML and adjacent metadata with `type: material` and
+`srgb: false`. Example:
+
+```yaml
+version: 1
+color: [0.6, 0.8, 1]
+metallic: 0.05
+roughness: 0.72
+albedo: "10000000000000000000000000000002"
+normal: "00000000000000000000000000000000"
+metallic_map: "00000000000000000000000000000000"
+roughness_map: "00000000000000000000000000000000"
+occlusion: "00000000000000000000000000000000"
+```
+
+`color` is linear RGB. The shader multiplies it by albedo sampled through
+mesh UVs, with sRGB decoding controlled by the texture metadata. Map IDs are
+optional and default to zero. Normal, metallic, roughness and occlusion maps
+require linear textures. Normal uses tangent-space RGB with +Y. Metallic and
+roughness factors multiply the corresponding map's red channel. The occlusion
+map's red channel attenuates the ambient term. Missing scalar maps use white
+and a missing normal map uses the mesh normal. A missing shared
+material uses the inline Material when present and the default surface otherwise.
+A missing assigned static model uses a pickable magenta box. An unassigned
+model has no geometry. The stored IDs are kept in all these cases.
+
+`AssetStore` owns the shared material and its typed texture references. Saving a material
+replaces its YAML atomically, then publishes the new values to all instances using
+that resource. Scene Save persists component values and assignments. Asset Save
+persists the shared material independently of scene Undo.

@@ -8,7 +8,7 @@ namespace editor::detail
     {
     public:
         void push(const std::string &message);
-        void draw(bool &visible);
+        void draw(bool &visible, bool locked);
 
     private:
         std::vector<std::string> m_messages;

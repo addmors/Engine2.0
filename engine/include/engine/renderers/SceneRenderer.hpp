@@ -85,7 +85,13 @@ class SceneRenderer {
 [[nodiscard]] std::expected<std::unique_ptr<SceneRenderer>, AssetError> createSceneRenderer(RenderBackend backend);
 
 
-// Resolves resource references for the current pass. Unloaded assets are skipped.
+// With no explicit ID, the first matching camera in EntityId order is used.
+bool applySceneCamera(Environment &environment, const entt::registry &registry,
+                      float aspect, EntityId camera = {});
+void applySceneLighting(Environment &environment, const entt::registry &registry);
+glm::mat4 sceneLightView(glm::vec3 direction, glm::vec3 target);
+
+// Resolves resource references for the current pass.
 // Resource ownership stays in AssetStore; scene entities own instance state.
 void drawSceneResources(SceneRenderer &renderer, const entt::registry &registry, glm::vec3 cameraPosition);
 // Returns the ID table matching this viewport image (entry zero is background).

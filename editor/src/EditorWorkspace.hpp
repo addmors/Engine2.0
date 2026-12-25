@@ -14,6 +14,7 @@ namespace editor::detail
             bool hasSelection = false, manipulating = false, openGl = false;
             size_t objectCount = 0, assetCount = 0;
             int width = 0, height = 0;
+            bool editingMaterial = false;
         };
         struct Callbacks
         {

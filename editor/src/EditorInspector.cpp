@@ -12,7 +12,7 @@ namespace editor::detail
         {
             return;
         }
-        if (ImGui::Begin(panels[2], &visible))
+        if (ImGui::Begin(panels[Inspector], &visible))
         {
             contents(document, assets, selection);
         }
@@ -103,8 +103,24 @@ namespace editor::detail
                                 }
                                 else
                                 {
-                                    const auto label = item ? item.string() : std::string{"None"};
-                                    if (ImGui::BeginCombo(field.name.c_str(), label.c_str()))
+                                    const auto current = assets.records().find(item);
+                                    const auto label = !item ? std::string{"None"}
+                                        : current != assets.records().end() ? current->second.path.filename().string()
+                                        : "Missing (" + item.string() + ")";
+                                    const bool sharedMaterial = name == "SharedMaterial";
+                                    if (sharedMaterial)
+                                    {
+                                        ImGui::BeginDisabled(current == assets.records().end() ||
+                                            current->second.type != engine::AssetType::Material);
+                                        if (ImGui::SmallButton("Edit")) { m_openMaterial(item); }
+                                        ImGui::EndDisabled();
+                                        ImGui::SameLine();
+                                        ImGui::TextWrapped("%s", label.c_str());
+                                        if (ImGui::SmallButton("Assign...")) { ImGui::OpenPopup("Assign material"); }
+                                    }
+                                    const bool choosing = sharedMaterial ? ImGui::BeginPopup("Assign material")
+                                        : ImGui::BeginCombo(field.name.c_str(), label.c_str());
+                                    if (choosing)
                                     {
                                         if (ImGui::Selectable("None", !item))
                                         {
@@ -113,9 +129,7 @@ namespace editor::detail
                                         }
                                         for (const auto &[id, record] : assets.records())
                                         {
-                                            const auto type = name == "Mesh"      ? engine::AssetType::Model
-                                                              : name == "Terrain" ? engine::AssetType::Terrain
-                                                                                  : engine::AssetType::Texture;
+                                            const auto type = engine::assetPropertyType(name);
                                             if (record.type != type)
                                             {
                                                 continue;
@@ -128,7 +142,8 @@ namespace editor::detail
                                             }
                                             ImGui::PopID();
                                         }
-                                        ImGui::EndCombo();
+                                        if (sharedMaterial) { ImGui::EndPopup(); }
+                                        else { ImGui::EndCombo(); }
                                     }
                                 }
                             },

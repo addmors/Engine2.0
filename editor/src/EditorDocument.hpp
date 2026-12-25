@@ -56,6 +56,18 @@ namespace editor::detail
         {
             return m_history.canRedo();
         }
+        engine::AssetRef<engine::MaterialAsset> material(const engine::AssetId &id);
+        engine::AssetRef<engine::TextureAsset> texture(const engine::AssetId &id)
+        {
+            return m_world->assets.texture(id);
+        }
+        engine::MeshHandle materialPreviewSphere()
+        {
+            return m_world->assets.primitive("sphere").get()->gpu;
+        }
+        engine::AssetId createMaterial(const std::string &name);
+        void importTexture(const std::string &path, bool srgb);
+        void saveMaterial(const engine::AssetId &id, const engine::MaterialDefinition &definition);
         void addComponent(engine::EntityId id, engine::ComponentDescription component);
         void removeComponent(engine::EntityId id, std::string type);
         void setComponent(engine::EntityId id, engine::ComponentDescription component);

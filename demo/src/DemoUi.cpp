@@ -24,10 +24,12 @@ void DemoSession::drawUi()
         if (ImGui::BeginViewportSideBar("##DemoStatus", ImGui::GetMainViewport(), ImGuiDir_Down, 30.0F, barFlags)) {
             ImGui::Text("%.1f FPS   /   %.2f ms", m_clock.fps(), m_clock.smoothedDelta() * 1000.0F);
             ImGui::SameLine();
-            ImGui::TextDisabled("   RMB Orbit   MMB Pan   Wheel Zoom   F Recenter   /   F1 Hide UI");
+            ImGui::TextDisabled("%s", settings.useSceneCamera
+                ? "   Scene camera preview   /   F1 Return to avatar and hide UI"
+                : "   RMB Orbit   MMB Pan   Wheel Zoom   F Recenter   /   F1 Hide UI");
         }
         ImGui::End();
-        panels::drawDockspace(ImGui::GetIO());
+        panels::drawDockspace(ImGui::GetIO(), m_hasSceneCamera ? &settings.useSceneCamera : nullptr);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2{0, 0});
         if (ImGui::Begin("Demo Viewport", nullptr, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
             const auto size = ImGui::GetContentRegionAvail();
@@ -40,7 +42,7 @@ void DemoSession::drawUi()
                 ImGui::Image(static_cast<ImTextureID>(m_renderer.viewportTexture()), size,
                     flipped ? ImVec2{0, 1} : ImVec2{0, 0},
                     flipped ? ImVec2{1, 0} : ImVec2{1, 1});
-                if (ImGui::IsItemHovered() && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId)) {
+                if (!settings.useSceneCamera && ImGui::IsItemHovered() && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId)) {
                     const auto& io = ImGui::GetIO();
                     if (ImGui::IsMouseDown(ImGuiMouseButton_Right)) { m_camera.orbitDrag(io.MouseDelta.x, io.MouseDelta.y); }
                     if (ImGui::IsMouseDown(ImGuiMouseButton_Middle)) { m_camera.panDrag(io.MouseDelta.x, io.MouseDelta.y, m_camera.m_distance * 0.0015F); }
@@ -56,7 +58,7 @@ void DemoSession::drawUi()
             panels::drawAnimationPanel(*animatorComponent->animator);
         }
         if (m_physics != nullptr) {
-            panels::drawPhysicsPanel(m_scene,
+            panels::drawPhysicsPanel(m_scene, m_assetStore,
                 m_camera.m_target + m_camera.forward() * 3.0F + glm::vec3{0.0F, 3.0F, 0.0F},
                 m_camera.forward() * 8.0F + glm::vec3{0.0F, 4.0F, 0.0F},
                 settings.ragdollToggleRequested, settings.ragdollSelfCollide,

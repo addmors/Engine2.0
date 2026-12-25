@@ -51,17 +51,32 @@ namespace engine
                                    glm::inverse(vp)};
         m_device->write(*storage.m_uniform, std::as_bytes(std::span{&uniform, 1}));
         std::vector<glm::mat4> matrices{glm::mat4{1}};
-        for (auto &packet : m_packets)
+        for (const auto &list : m_lists)
         {
-            if (packet.m_technique != Technique::Sky && (!packet.m_mesh || packet.m_mesh.value > m_meshes.size() ||
-                                                         !m_meshes[packet.m_mesh.value - 1].m_geometry))
+            if (list.m_pass == PassKind::Sky)
             {
-                throw std::invalid_argument("Invalid mesh handle");
+                continue;
             }
-            packet.m_firstInstance = static_cast<uint32_t>(matrices.size());
-            matrices.insert(matrices.end(), packet.m_instances.begin(), packet.m_instances.end());
-            packet.m_constants.m_boneOffset = static_cast<uint32_t>(matrices.size());
-            matrices.insert(matrices.end(), packet.m_bones.begin(), packet.m_bones.end());
+            for (auto &packet : std::span{m_packets}.subspan(list.m_first, list.m_count))
+            {
+                if (!packet.m_mesh || packet.m_mesh.value > m_meshes.size() || !m_meshes[packet.m_mesh.value - 1].m_geometry)
+                {
+                    throw std::invalid_argument("Invalid mesh handle");
+                }
+                const auto &mesh = m_meshes[packet.m_mesh.value - 1];
+                if (list.m_pass == PassKind::Wire)
+                {
+                    packet.m_shader = mesh.m_shader;
+                }
+                else if (mesh.m_shader->m_layout != packet.m_shader->m_layout)
+                {
+                    throw std::invalid_argument("Mesh vertex format does not match the draw");
+                }
+                packet.m_firstInstance = static_cast<uint32_t>(matrices.size());
+                matrices.insert(matrices.end(), packet.m_instances.begin(), packet.m_instances.end());
+                packet.m_constants.m_boneOffset = static_cast<uint32_t>(matrices.size());
+                matrices.insert(matrices.end(), packet.m_bones.begin(), packet.m_bones.end());
+            }
         }
         const auto bytes = std::as_bytes(std::span{matrices});
         if (!storage.m_matrices || storage.m_matrices->m_size < bytes.size())
@@ -160,104 +175,68 @@ namespace engine
         graph.import(*target.m_depth, Access::Undefined);
         RasterPass shadows{
             m_hasShadow ? "Shadows" : "Default depth", shadowTarget, {{shadow, Access::DepthAttachment}}, {}};
-        std::vector<RasterPass> passes;
-        Technique previous = Technique::Opaque;
-        for (const auto &packet : m_packets)
+        auto appendDraws = [&](RasterPass &pass, const RenderList &list)
         {
-            const Pipeline *pipeline = nullptr;
-            const char *name = "Opaque";
-            auto passTechnique = packet.m_technique;
-            const auto *mesh = packet.m_technique == Technique::Sky ? nullptr : &m_meshes[packet.m_mesh.value - 1];
-            const bool terrainPass = packet.m_technique == Technique::Terrain || packet.m_technique == Technique::TerrainShadow;
-            if (mesh && packet.m_technique != Technique::Wire && mesh->m_terrain != terrainPass)
+            pass.m_draws.reserve(pass.m_draws.size() + list.m_count);
+            for (const auto &packet : std::span{m_packets}.subspan(list.m_first, list.m_count))
             {
-                throw std::invalid_argument("Mesh vertex format does not match the draw");
+                DrawCommand draw;
+                draw.m_pipeline = &pipeline(list.m_pass, *packet.m_shader);
+                draw.m_bindings = &packet.m_bindings;
+                draw.m_vertices = packet.m_deformedVertices;
+                if (list.m_pass == PassKind::Sky)
+                {
+                    draw.m_draw.m_count = 3;
+                }
+                else
+                {
+                    const auto &mesh = m_meshes[packet.m_mesh.value - 1];
+                    draw.m_geometry = list.m_pass == PassKind::Wire && mesh.m_lines ? mesh.m_lines.get() : mesh.m_geometry.get();
+                    draw.m_constants = std::as_bytes(std::span{&packet.m_constants, 1});
+                    draw.m_draw = {draw.m_geometry->m_indexCount,
+                                   packet.m_constants.m_instanced ? static_cast<uint32_t>(packet.m_instances.size()) : 1, 0, 0,
+                                   packet.m_constants.m_instanced ? packet.m_firstInstance : 0};
+                }
+                pass.m_draws.push_back(draw);
             }
-            switch (packet.m_technique)
-            {
-            case Technique::Shadow:
-                pipeline = packet.m_bones.empty() ? &shadowPipeline() : &skinnedShadowPipeline();
-                break;
-            case Technique::TerrainShadow:
-                pipeline = &terrainShadowPipeline();
-                passTechnique = Technique::Shadow;
-                break;
-            case Technique::Sky:
-                pipeline = &skyPipeline();
-                name = "Sky";
-                break;
-            case Technique::Collider:
-                pipeline = &colliderPipeline();
-                name = "Colliders";
-                break;
-            case Technique::Wire:
-                pipeline = mesh->m_terrain ? &terrainWirePipeline() : &wirePipeline();
-                name = "Wireframe";
-                break;
-            case Technique::Opaque:
-                pipeline = &opaquePipeline();
-                break;
-            case Technique::Terrain:
-                pipeline = &terrainPipeline();
-                passTechnique = Technique::Opaque;
-                break;
-            case Technique::Skinned:
-                pipeline = &skinnedPipeline();
-                passTechnique = Technique::Opaque;
-                break;
-            }
-            DrawCommand draw;
-            draw.m_pipeline = pipeline;
-            draw.m_bindings = &packet.m_bindings;
-            draw.m_vertices = packet.m_deformedVertices;
-            if (!mesh)
-            {
-                draw.m_draw.m_count = 3;
-            }
-            else
-            {
-                draw.m_geometry =
-                    packet.m_technique == Technique::Wire && mesh->m_lines ? mesh->m_lines.get() : mesh->m_geometry.get();
-                draw.m_constants = std::as_bytes(std::span{&packet.m_constants, 1});
-                draw.m_draw = {draw.m_geometry->m_indexCount,
-                               packet.m_constants.m_instanced ? static_cast<uint32_t>(packet.m_instances.size()) : 1, 0, 0,
-                               packet.m_constants.m_instanced ? packet.m_firstInstance : 0};
-            }
-            if (passTechnique == Technique::Shadow)
-            {
-                shadows.m_draws.push_back(draw);
-                continue;
-            }
-            if (passes.empty() || passTechnique != previous)
-            {
-                RasterPass pass{name,
-                                &target,
-                                {{shadow, Access::Sampled},
-                                 {target.m_colors.front(), Access::ColorAttachment},
-                                 {target.m_depth, Access::DepthAttachment}},
-                                {}};
-                pass.m_clear.m_clearColorEnabled = pass.m_clear.m_clearDepthEnabled = passes.empty();
-                passes.push_back(std::move(pass));
-            }
-            passes.back().m_draws.push_back(draw);
-            previous = passTechnique;
-        }
-        if (passes.empty())
-        {
-            passes.push_back({"Clear scene",
-                              &target,
-                              {{shadow, Access::Sampled},
-                               {target.m_colors.front(), Access::ColorAttachment},
-                               {target.m_depth, Access::DepthAttachment}},
-                              {}});
-        }
+        };
         if (initializeDepth)
         {
+            for (const auto &list : m_lists)
+            {
+                if (list.m_pass == PassKind::Shadow)
+                {
+                    appendDraws(shadows, list);
+                }
+            }
             graph.add(std::move(shadows));
         }
-        for (auto &pass : passes)
+
+        bool first = true;
+        auto colorPass = [&](const char *name)
         {
+            RasterPass pass{name, &target,
+                            {{shadow, Access::Sampled},
+                             {target.m_colors.front(), Access::ColorAttachment},
+                             {target.m_depth, Access::DepthAttachment}}, {}};
+            pass.m_clear.m_clearColorEnabled = pass.m_clear.m_clearDepthEnabled = first;
+            return pass;
+        };
+        for (const auto &list : m_lists)
+        {
+            if (list.m_pass == PassKind::Shadow)
+            {
+                continue;
+            }
+            constexpr std::array names{"Shadows", "Opaque", "Sky", "Colliders", "Wireframe"};
+            auto pass = colorPass(names.at(static_cast<size_t>(list.m_pass)));
+            appendDraws(pass, list);
             graph.add(std::move(pass));
+            first = false;
+        }
+        if (first)
+        {
+            graph.add(colorPass("Clear scene"));
         }
     }
 

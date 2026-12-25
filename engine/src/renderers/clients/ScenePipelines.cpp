@@ -2,82 +2,49 @@
 #include "engine/renderers/clients/ScenePresets.hpp"
 
 namespace engine {
-const rhi::Pipeline &SceneRenderClient::opaquePipeline() {
-    if (!m_opaquePipeline) {
-        m_opaquePipeline = m_device->createPipeline(presets::surface(colorFormat()));
+using rhi::Device;
+using rhi::Format;
+
+const SceneRenderClient::Shader SceneRenderClient::m_surfaceShader{Layout::Mesh, {
+    {PassKind::Opaque, [](Format f, const Device &) { return presets::surface(f); }},
+    {PassKind::Shadow, [](Format, const Device &) { return presets::shadows(); }},
+    {PassKind::Wire, [](Format f, const Device &d) { return presets::wireframe(f, d.wireframeSupported()); }},
+    {PassKind::Picking, [](Format, const Device &) { return presets::picking(); }},
+    {PassKind::Collider, [](Format f, const Device &) { return presets::colliders(f); }},
+}};
+
+const SceneRenderClient::Shader SceneRenderClient::m_terrainShader{Layout::Terrain, {
+    {PassKind::Opaque, [](Format f, const Device &) { return presets::terrain(f); }},
+    {PassKind::Shadow, [](Format, const Device &) { return presets::terrainShadows(); }},
+    {PassKind::Wire, [](Format f, const Device &d) { return presets::terrainWireframe(f, d.wireframeSupported()); }},
+    {PassKind::Picking, [](Format, const Device &) { return presets::terrainPicking(); }},
+}};
+
+const SceneRenderClient::Shader SceneRenderClient::m_skinnedShader{Layout::Mesh, {
+    {PassKind::Opaque, [](Format f, const Device &d) { return presets::skinned(f, d.supportsCompute()); }},
+    {PassKind::Shadow, [](Format, const Device &d) { return presets::skinnedShadows(d.supportsCompute()); }},
+}};
+
+const SceneRenderClient::Shader SceneRenderClient::m_skyShader{Layout::Fullscreen, {
+    {PassKind::Sky, [](Format f, const Device &) { return presets::sky(f); }},
+}};
+
+const SceneRenderClient::Shader SceneRenderClient::m_highlightShader{Layout::Fullscreen, {
+    {PassKind::Highlight, [](Format f, const Device &) { return presets::highlight(f); }},
+}};
+
+const rhi::Pipeline &SceneRenderClient::pipeline(PassKind pass, const Shader &shader) {
+    // Every preset fixes its vertex layout and raster state. Device capabilities are
+    // constant for the cache lifetime. Only window/viewport color formats can vary.
+    const auto format = pass == PassKind::Shadow ? Format::Depth32 :
+                        pass == PassKind::Picking ? Format::R32Uint : colorFormat();
+    const PipelineKey key{pass, &shader, format};
+    if (const auto it = m_pipelines.find(key); it != m_pipelines.end()) {
+        return *it->second;
     }
-    return *m_opaquePipeline;
-}
-const rhi::Pipeline &SceneRenderClient::terrainPipeline() {
-    if (!m_terrainPipeline) {
-        m_terrainPipeline = m_device->createPipeline(presets::terrain(colorFormat()));
-    }
-    return *m_terrainPipeline;
-}
-const rhi::Pipeline &SceneRenderClient::skinnedPipeline() {
-    if (!m_skinnedPipeline) {
-        m_skinnedPipeline = m_device->createPipeline(presets::skinned(colorFormat(), m_device->supportsCompute()));
-    }
-    return *m_skinnedPipeline;
-}
-const rhi::Pipeline &SceneRenderClient::shadowPipeline() {
-    if (!m_shadowPipeline) {
-        m_shadowPipeline = m_device->createPipeline(presets::shadows());
-    }
-    return *m_shadowPipeline;
-}
-const rhi::Pipeline &SceneRenderClient::terrainShadowPipeline() {
-    if (!m_terrainShadowPipeline) {
-        m_terrainShadowPipeline = m_device->createPipeline(presets::terrainShadows());
-    }
-    return *m_terrainShadowPipeline;
-}
-const rhi::Pipeline &SceneRenderClient::skinnedShadowPipeline() {
-    if (!m_skinnedShadowPipeline) {
-        m_skinnedShadowPipeline = m_device->createPipeline(presets::skinnedShadows(m_device->supportsCompute()));
-    }
-    return *m_skinnedShadowPipeline;
-}
-const rhi::Pipeline &SceneRenderClient::skyPipeline() {
-    if (!m_skyPipeline) {
-        m_skyPipeline = m_device->createPipeline(presets::sky(colorFormat()));
-    }
-    return *m_skyPipeline;
-}
-const rhi::Pipeline &SceneRenderClient::colliderPipeline() {
-    if (!m_colliderPipeline) {
-        m_colliderPipeline = m_device->createPipeline(presets::colliders(colorFormat()));
-    }
-    return *m_colliderPipeline;
-}
-const rhi::Pipeline &SceneRenderClient::wirePipeline() {
-    if (!m_wirePipeline) {
-        m_wirePipeline = m_device->createPipeline(presets::wireframe(colorFormat(), m_device->wireframeSupported()));
-    }
-    return *m_wirePipeline;
-}
-const rhi::Pipeline &SceneRenderClient::terrainWirePipeline() {
-    if (!m_terrainWirePipeline) {
-        m_terrainWirePipeline = m_device->createPipeline(presets::terrainWireframe(colorFormat(), m_device->wireframeSupported()));
-    }
-    return *m_terrainWirePipeline;
-}
-const rhi::Pipeline &SceneRenderClient::pickingPipeline() {
-    if (!m_pickPipeline) {
-        m_pickPipeline = m_device->createPipeline(presets::picking());
-    }
-    return *m_pickPipeline;
-}
-const rhi::Pipeline &SceneRenderClient::terrainPickingPipeline() {
-    if (!m_terrainPickPipeline) {
-        m_terrainPickPipeline = m_device->createPipeline(presets::terrainPicking());
-    }
-    return *m_terrainPickPipeline;
-}
-const rhi::Pipeline &SceneRenderClient::highlightPipeline() {
-    if (!m_highlightPipeline) {
-        m_highlightPipeline = m_device->createPipeline(presets::highlight(colorFormat()));
-    }
-    return *m_highlightPipeline;
+
+    const auto describe = shader.m_variants.at(pass);
+    auto created = m_device->createPipeline(describe(format, *m_device));
+    return *m_pipelines.emplace(key, std::move(created)).first->second;
 }
 } // namespace engine

@@ -14,13 +14,13 @@ namespace editor::detail
         }
     }
 
-    void EditorConsole::draw(bool &visible)
+    void EditorConsole::draw(bool &visible, bool locked)
     {
         if (!visible)
         {
             return;
         }
-        if (ImGui::Begin(panels[4], &visible))
+        if (ImGui::Begin(panels[Console], locked ? nullptr : &visible, locked ? frozenPanelFlags : 0))
         {
             sectionLabel("SESSION LOG");
             ImGui::TextDisabled("%zu messages", m_messages.size());

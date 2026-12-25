@@ -3,6 +3,7 @@
 #include "engine/renderers/rhi/Device.hpp"
 #include "engine/renderers/rhi/RenderGraph.hpp"
 #include "engine/renderers/clients/SceneShaderData.hpp"
+#include <map>
 #include <optional>
 
 namespace engine {
@@ -67,23 +68,41 @@ class SceneRenderClient final : public SceneRenderer {
     }
 
   private:
-    enum class Technique { Opaque, Terrain, Skinned, Shadow, TerrainShadow, Sky, Collider, Wire };
+    enum class PassKind { Shadow, Opaque, Sky, Collider, Wire, Picking, Highlight };
+    enum class Layout { Mesh, Terrain, Fullscreen };
+    struct Shader {
+        using Factory = rhi::PipelineDesc (*)(rhi::Format, const rhi::Device &);
+        Layout m_layout;
+        std::map<PassKind, Factory> m_variants;
+    };
+    static const Shader m_surfaceShader, m_terrainShader, m_skinnedShader, m_skyShader, m_highlightShader;
+    struct PipelineKey {
+        PassKind m_pass;
+        const Shader *m_shader;
+        rhi::Format m_format;
+        auto operator<=>(const PipelineKey &) const = default;
+    };
     struct Packet {
         MeshHandle m_mesh;
         DrawConstants m_constants;
         std::array<TextureHandle, 5> m_textures{};
         std::vector<glm::mat4> m_instances, m_bones;
-        Technique m_technique = Technique::Opaque;
+        const Shader *m_shader = &m_surfaceShader;
         size_t m_requiredTextures = 0;
         uint32_t m_firstInstance = 0;
         rhi::Bindings m_bindings;
         const rhi::Buffer *m_deformedVertices = nullptr;
     };
+    struct RenderList {
+        PassKind m_pass;
+        size_t m_first;
+        size_t m_count;
+    };
     struct GpuMesh {
         std::unique_ptr<rhi::Geometry> m_geometry, m_lines;
         uint32_t m_vertexCount = 0;
         int m_maxBone = -1;
-        bool m_terrain = false;
+        const Shader *m_shader = &m_surfaceShader;
     };
     struct FrameStorage {
         std::unique_ptr<rhi::Buffer> m_uniform, m_matrices;
@@ -97,19 +116,11 @@ class SceneRenderClient final : public SceneRenderer {
     template<class T>
     MeshHandle uploadGeometry(std::span<const T> vertices, std::span<const unsigned> indices,
                               int maxBone = -1);
-    const rhi::Pipeline &opaquePipeline();
-    const rhi::Pipeline &terrainPipeline();
-    const rhi::Pipeline &skinnedPipeline();
-    const rhi::Pipeline &shadowPipeline();
-    const rhi::Pipeline &terrainShadowPipeline();
-    const rhi::Pipeline &skinnedShadowPipeline();
-    const rhi::Pipeline &skyPipeline();
-    const rhi::Pipeline &colliderPipeline();
-    const rhi::Pipeline &wirePipeline();
-    const rhi::Pipeline &terrainWirePipeline();
-    const rhi::Pipeline &pickingPipeline();
-    const rhi::Pipeline &terrainPickingPipeline();
-    const rhi::Pipeline &highlightPipeline();
+    const rhi::Pipeline &pipeline(PassKind pass, const Shader &shader);
+    void submit(PassKind pass, Packet &&packet);
+    void submitSurface(Packet &&packet) {
+        submit(m_inShadow ? PassKind::Shadow : PassKind::Opaque, std::move(packet));
+    }
     bool recordScene();
     void prepareFrame(FrameStorage &storage);
     void deformMeshes(FrameStorage &storage);
@@ -118,9 +129,6 @@ class SceneRenderClient final : public SceneRenderer {
                             const rhi::Bindings &sceneBindings, std::vector<DrawConstants> &constants,
                             const std::array<int32_t, 2> &channels, const rhi::Bindings &maskBindings);
     bool capture(const std::string &path);
-    Technique sceneTechnique(Technique technique = Technique::Opaque) const {
-        return m_inShadow ? Technique::Shadow : technique;
-    }
 
     std::unique_ptr<rhi::Device> m_device;
     std::vector<GpuMesh> m_meshes;
@@ -131,12 +139,11 @@ class SceneRenderClient final : public SceneRenderer {
     std::unique_ptr<rhi::RenderTarget> m_defaultDepthTarget;
     bool m_defaultDepthInitialized = false;
     std::unique_ptr<rhi::Sampler> m_sampler, m_shadowSampler;
-    std::unique_ptr<rhi::Pipeline> m_opaquePipeline, m_terrainPipeline, m_skinnedPipeline, m_shadowPipeline,
-        m_terrainShadowPipeline, m_skinnedShadowPipeline, m_colliderPipeline, m_wirePipeline, m_terrainWirePipeline,
-        m_pickPipeline, m_terrainPickPipeline, m_skyPipeline, m_highlightPipeline;
+    std::map<PipelineKey, std::unique_ptr<rhi::Pipeline>> m_pipelines;
     std::unique_ptr<rhi::Pipeline> m_skinningPipeline;
     std::array<FrameStorage, 2> m_storage;
     std::vector<Packet> m_packets;
+    std::vector<RenderList> m_lists;
     std::vector<SelectionDraw> m_selection;
     std::vector<std::byte> m_pickingPixels;
     Environment m_environment;

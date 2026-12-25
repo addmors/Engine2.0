@@ -1,5 +1,6 @@
 #pragma once
 
+#include "EditorPanel.hpp"
 #include <imgui.h>
 #include <array>
 #include <cstdint>
@@ -15,7 +16,11 @@ namespace editor::detail {
 // Settings are local cache data, never part of the game document.
 struct Settings {
     std::filesystem::path file;
-    std::array<bool, 5> visible{true, true, true, true, true};
+    std::array<bool, magic_enum::enum_count<Panel>()> visible = [] {
+        std::array<bool, magic_enum::enum_count<Panel>()> values{};
+        values.fill(true);
+        return values;
+    }();
     bool reset = true;
     std::string layout;
     static uint64_t checksum(const std::string& text) {
@@ -33,7 +38,7 @@ struct Settings {
         std::getline(input, header);
         std::istringstream fields(header);
         std::string magic; unsigned version = 0, mask = 0; uint64_t sum = 0;
-        if (!(fields >> magic >> version >> mask >> sum) || magic != "CandyEditor" || version != 1 || mask > 31) { return; }
+        if (!(fields >> magic >> version >> mask >> sum) || magic != "CandyEditor" || version != 1 || mask >= (1U << visible.size())) { return; }
         std::string candidate{std::istreambuf_iterator<char>{input}, {}};
         if (candidate.size() > 1024 * 1024 || checksum(candidate) != sum
             || candidate.find("[Docking][Data]") == std::string::npos) { return; }

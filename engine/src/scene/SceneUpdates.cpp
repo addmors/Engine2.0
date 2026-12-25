@@ -1,7 +1,8 @@
+#include "engine/assets/Components.hpp"
 #include "engine/scene/Descriptions.hpp"
 #include "engine/scene/systems/TransformSystem.hpp"
 #include "engine/physics/Components.hpp"
-#include "engine/renderers/Components.hpp"
+#include "engine/core/Log.hpp"
 
 #include <set>
 #include <stdexcept>
@@ -78,9 +79,9 @@ namespace engine
             ComponentChange<Name> name;
             ComponentChange<AssetRef<PrimitiveAsset>> primitive;
             ComponentChange<AssetRef<ModelAsset>> model;
-            ComponentChange<AssetRef<TextureAsset>> texture;
+            ComponentChange<SceneSurface> surface;
             ComponentChange<AssetRef<TerrainAsset>> terrain;
-            ComponentChange<MeshRenderer> visual;
+            ComponentChange<ModelPlaceholder> placeholder;
             ComponentChange<RigidBody> body;
             ComponentChange<TerrainCollider> terrainBody;
 
@@ -93,9 +94,9 @@ namespace engine
                     name.rollback(registry, entity);
                     primitive.rollback(registry, entity);
                     model.rollback(registry, entity);
-                    texture.rollback(registry, entity);
+                    surface.rollback(registry, entity);
                     terrain.rollback(registry, entity);
-                    visual.rollback(registry, entity);
+                    placeholder.rollback(registry, entity);
                     body.rollback(registry, entity);
                     terrainBody.rollback(registry, entity);
                     localTransform.rollback(registry, entity);
@@ -144,7 +145,7 @@ namespace engine
                     primitive.value = assets->primitive(field<std::string>(c.at("Primitive"), "shape"));
                     require(primitive.value->get() != nullptr, "Primitive asset unavailable");
                 }
-                model.changed = changed("Mesh");
+                placeholder.changed = model.changed = changed("Mesh");
                 if (model.changed && c.contains("Mesh"))
                 {
                     const auto id = field<AssetId>(c.at("Mesh"), "model");
@@ -152,30 +153,17 @@ namespace engine
                     {
                         require(assets != nullptr, "AssetStore required for model");
                         model.value = assets->model(id);
-                        require(model.value->get() != nullptr, "Model asset unavailable");
+                        if (!model.value->get())
+                        {
+                            Log::warn("{}", model.value->error());
+                            placeholder.value = ModelPlaceholder{assets->primitive("box")};
+                        }
                     }
                 }
-                texture.changed = changed("Material");
-                if (texture.changed && c.contains("Material"))
+                surface.changed = changed("Material") || changed("SharedMaterial");
+                if (surface.changed && (c.contains("Material") || c.contains("SharedMaterial")))
                 {
-                    const auto id = field<AssetId>(c.at("Material"), "texture");
-                    if (id)
-                    {
-                        require(assets != nullptr, "AssetStore required for texture");
-                        texture.value = assets->texture(id);
-                        require(texture.value->get() != nullptr, "Texture asset unavailable");
-                    }
-                }
-                visual.changed = model.changed || changed("Material");
-                if (visual.changed)
-                {
-                    const auto *ref = model.changed ? (model.value ? &*model.value : nullptr)
-                                                    : registry.try_get<AssetRef<ModelAsset>>(entity);
-                    if (ref && ref->get() && !ref->get()->gpu.empty())
-                    {
-                        visual.value = MeshRenderer{ref->get()->gpu.front(),
-                                                    c.contains("Material") ? field<glm::vec3>(c.at("Material"), "color") : glm::vec3{1}};
-                    }
+                    surface.value = resolveSceneSurface(description, assets);
                 }
                 terrain.changed = terrainBody.changed = changed("Terrain");
                 if (terrain.changed && c.contains("Terrain"))
@@ -233,9 +221,9 @@ namespace engine
                 name.allocate(registry, entity);
                 primitive.allocate(registry, entity);
                 model.allocate(registry, entity);
-                texture.allocate(registry, entity);
+                surface.allocate(registry, entity);
                 terrain.allocate(registry, entity);
-                visual.allocate(registry, entity);
+                placeholder.allocate(registry, entity);
                 body.allocate(registry, entity);
                 terrainBody.allocate(registry, entity);
                 localTransform.allocate(registry, entity);
@@ -247,9 +235,9 @@ namespace engine
                 name.commit(registry, entity);
                 primitive.commit(registry, entity);
                 model.commit(registry, entity);
-                texture.commit(registry, entity);
+                surface.commit(registry, entity);
                 terrain.commit(registry, entity);
-                visual.commit(registry, entity);
+                placeholder.commit(registry, entity);
                 body.commit(registry, entity);
                 terrainBody.commit(registry, entity);
                 localTransform.commit(registry, entity);

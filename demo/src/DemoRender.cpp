@@ -1,9 +1,10 @@
-#include <engine/renderers/SceneRenderer.hpp>
 #include "engine/renderers/Components.hpp"
 #include "engine/physics/Components.hpp"
 #include "engine/animation/Components.hpp"
 #include "DemoSession.hpp"
 #include "RenderAssets.hpp"
+#include "ShapeVisuals.hpp"
+#include "components/GameplayTags.hpp"
 #include "components/AvatarComponents.hpp"
 #include "systems/DebugSettings.hpp"
 #include <engine/animation/Animator.hpp>
@@ -23,10 +24,6 @@ void DemoSession::render()
     const DebugSettings& settings = m_registry.ctx().get<DebugSettings>();
     const RenderAssets& assets = m_registry.ctx().get<RenderAssets>();
     std::vector<engine::ColliderDraw> overlays;
-    const auto drawInstanced = [this](engine::MeshHandle mesh,
-        std::span<const glm::mat4> instances, const glm::vec3& color) {
-        m_renderer.draw(engine::InstancedDraw{mesh, {instances.begin(), instances.end()}, color});
-    };
     const auto drawColliders = [&overlays](engine::MeshHandle mesh,
         std::span<const glm::mat4> instances, const glm::vec3& color, float alpha) {
         overlays.push_back(engine::ColliderDraw{mesh, {instances.begin(), instances.end()}, color, alpha});
@@ -34,15 +31,17 @@ void DemoSession::render()
     const auto [framebufferWidth, framebufferHeight] = m_window.framebufferSize();
     m_renderer.resize(framebufferWidth, framebufferHeight);
 
-    const engine::Environment environment{
+    engine::Environment environment{
         .view = m_camera.viewMatrix(),
         .projection = m_camera.projectionMatrix(
             static_cast<float>(m_viewportWidth) / static_cast<float>(m_viewportHeight)),
         .cameraPosition = m_camera.position(),
-        .sunDirection = glm::normalize(glm::vec3{0.4F, -1.0F, 0.2F}),
     };
-    const glm::mat4 lightView = glm::lookAt(
-        m_camera.m_target - environment.sunDirection * 100.0F, m_camera.m_target, glm::vec3{0.0F, 1.0F, 0.0F});
+    const bool sceneCamera = settings.useSceneCamera && engine::applySceneCamera(environment, m_registry,
+        static_cast<float>(m_viewportWidth) / static_cast<float>(m_viewportHeight));
+    engine::applySceneLighting(environment, m_registry);
+    const glm::mat4 lightView = engine::sceneLightView(environment.sunDirection,
+        sceneCamera ? environment.cameraPosition : m_camera.m_target);
     // Snap the projection to shadow texels to keep edges stable as the rig moves.
     glm::mat4 lightViewProjection
         = glm::ortho(-32.0F, 32.0F, -32.0F, 32.0F, 1.0F, 300.0F) * lightView;
@@ -52,14 +51,13 @@ void DemoSession::render()
     lightViewProjection[3][0] += snap.x;
     lightViewProjection[3][1] += snap.y;
 
-    // Instances come from the scene: one entity per body carries the world
-    // matrix syncPropTransforms() wrote this frame.
-    const auto buildInstances = [this](engine::PhysicsBodyDesc::Shape shape) {
+    const auto colliderInstances = [this](engine::PhysicsBodyDesc::Shape shape) {
         std::vector<glm::mat4> matrices;
         const auto view = m_registry.view<const engine::RigidBody, const engine::WorldTransform>();
         for (const auto [entity, body, world] : view.each()) {
-            if (body.shape == shape) {
-                matrices.push_back(world.matrix);
+            if (body.shape == shape && !body.body.IsInvalid()) {
+                matrices.push_back(m_registry.all_of<PropTag>(entity)
+                    ? world.matrix : world.matrix * shapeInstanceScale(body.shape, body.extents));
             }
         }
         return matrices;
@@ -89,12 +87,6 @@ void DemoSession::render()
         if (avatarDraw.mesh) {
             m_renderer.draw(avatarDraw);
         }
-        drawInstanced(
-            assets.boxMesh, buildInstances(engine::PhysicsBodyDesc::Shape::Box), {0.6F, 0.4F, 0.3F});
-        drawInstanced(
-            assets.sphereMesh, buildInstances(engine::PhysicsBodyDesc::Shape::Sphere), {0.3F, 0.5F, 0.7F});
-        drawInstanced(
-            assets.cylinderMesh, buildInstances(engine::PhysicsBodyDesc::Shape::Cylinder), {0.4F, 0.6F, 0.4F});
         engine::drawSceneResources(m_renderer, m_registry, environment.cameraPosition);
         m_renderer.endShadowPass();
 
@@ -108,7 +100,7 @@ void DemoSession::render()
         // the feet anchor the avatar parks on (red) -- as x-ray markers
         // (depth test off, main pass only), visible through the avatar AND
         // the terrain, so burial depth is directly readable. NOTE:
-        // drawInstanced/drawColliders take the instance matrix as the FULL
+        // drawColliders takes the instance matrix as the full
         // world transform (the model UBO is uploaded as identity on that
         // path), so the matrix must be built in world units: reusing the
         // avatar matrix directly carries its S(scale) (~0.01 -- the DAE is
@@ -129,8 +121,8 @@ void DemoSession::render()
 
             // The capsule itself (blue x-ray): the cylinder part + two
             // hemisphere caps composed from the shared templates. The
-            // cylinder template is radius 0.5 / FULL height 2.0, so
-            // scale.y is half the wanted cylinder height; the sphere
+            // cylinder template is radius 0.5 / full height 1.0, so
+            // scale.y is the wanted cylinder height; the sphere
             // template is radius 0.5, so the caps scale by 2*radius. Full
             // spheres parked at the cylinder part's ends cover exactly
             // the hemispheres (their inner halves hide inside the
@@ -142,7 +134,7 @@ void DemoSession::render()
             const glm::vec3 capOffset{0.0F, 0.5F * fit.height, 0.0F};
             const std::array<glm::mat4, 3> capsuleInstances = {
                 glm::scale(glm::translate(glm::mat4{1.0F}, capsuleCenter),
-                    glm::vec3{2.0F * fit.radius, 0.5F * fit.height, 2.0F * fit.radius}),
+                    glm::vec3{2.0F * fit.radius, fit.height, 2.0F * fit.radius}),
                 glm::scale(glm::translate(glm::mat4{1.0F}, capsuleCenter + capOffset),
                     glm::vec3{2.0F * fit.radius}),
                 glm::scale(glm::translate(glm::mat4{1.0F}, capsuleCenter - capOffset),
@@ -154,12 +146,6 @@ void DemoSession::render()
             drawColliders(
                 assets.sphereMesh, std::span{&capsuleInstances[1], 2}, capsuleColor, 0.30F);
         }
-        drawInstanced(
-            assets.boxMesh, buildInstances(engine::PhysicsBodyDesc::Shape::Box), {0.6F, 0.4F, 0.3F});
-        drawInstanced(
-            assets.sphereMesh, buildInstances(engine::PhysicsBodyDesc::Shape::Sphere), {0.3F, 0.5F, 0.7F});
-        drawInstanced(
-            assets.cylinderMesh, buildInstances(engine::PhysicsBodyDesc::Shape::Cylinder), {0.4F, 0.6F, 0.4F});
         // IK targets remain ordinary depth-tested main-pass geometry.
         if (const auto* arm = m_registry.try_get<AvatarArmReach>(m_avatar)) {
             arm->value.drawDebug(m_renderer, assets.sphereMesh);
@@ -172,11 +158,11 @@ void DemoSession::render()
         if (settings.showPropColliders) {
             const glm::vec3 colliderColor{0.1F, 1.0F, 0.2F};
             drawColliders(
-                assets.boxMesh, buildInstances(engine::PhysicsBodyDesc::Shape::Box), colliderColor, 0.30F);
+                assets.boxMesh, colliderInstances(engine::PhysicsBodyDesc::Shape::Box), colliderColor, 0.30F);
             drawColliders(
-                assets.sphereMesh, buildInstances(engine::PhysicsBodyDesc::Shape::Sphere), colliderColor, 0.30F);
+                assets.sphereMesh, colliderInstances(engine::PhysicsBodyDesc::Shape::Sphere), colliderColor, 0.30F);
             drawColliders(
-                assets.cylinderMesh, buildInstances(engine::PhysicsBodyDesc::Shape::Cylinder), colliderColor,
+                assets.cylinderMesh, colliderInstances(engine::PhysicsBodyDesc::Shape::Cylinder), colliderColor,
                 0.30F);
         }
 

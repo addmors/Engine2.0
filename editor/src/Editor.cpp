@@ -5,6 +5,7 @@
 namespace editor
 {
     using detail::Command;
+    using enum detail::Panel;
 
     Editor::Editor(engine::ApplicationHost &host,
                    const engine::ProjectContext &project)
@@ -23,6 +24,7 @@ namespace editor
                      [this](const auto &file) {
                          m_workspace.settings().save();
                          m_document.openProject(file);
+                         m_assets.reset();
                          m_workspace.settings().load(m_document.project().cacheRoot);
                          ImGui::ClearIniSettings();
                          m_workspace.settings().reset = true;
@@ -33,12 +35,16 @@ namespace editor
                            m_document.reparent(child, parent);
                        },
                        [this](const std::string &shape) { m_document.create(m_selection, shape); }}),
-          m_inspector(editCallbacks())
+          m_inspector(editCallbacks(), [this](const engine::AssetId &id) {
+              m_assets.select(m_document, id);
+              m_workspace.settings().visible[Viewport] = true;
+          })
     {
         m_document.m_onMessage = [this](const auto &text) { message(text); };
         m_document.m_onChanged = [this] { m_selection.prune(m_document.data()); };
         m_document.m_onReset = [this] {
             m_selection.clear();
+            m_assets.closeMaterial();
             m_viewport.stop();
         };
         detail::applyEditorStyle();
@@ -76,7 +82,8 @@ namespace editor
                 m_document.data().entities.size(),
                 m_document.assets().records().size(),
                 m_viewport.width(),
-                m_viewport.height()};
+                m_viewport.height(),
+                bool(m_assets.selectedMaterial())};
     }
 
     void Editor::message(const std::string &text)
@@ -99,14 +106,27 @@ namespace editor
         m_viewport.beginFrame();
         m_workspace.draw(workspaceState());
         auto &visible = m_workspace.settings().visible;
-        m_hierarchy.draw(visible[1], m_document.data(), m_selection);
-        m_inspector.draw(visible[2], m_document.data(), m_document.assets(), m_selection);
-        m_assets.draw(visible[3], m_document.assets());
-        m_console.draw(visible[4]);
-        m_viewport.draw(visible[0], m_document.data(), m_selection);
+        m_assets.draw(visible[Assets], bool(m_assets.selectedMaterial()), m_document,
+                      [this](const auto &text) { message(text); });
+        if (m_assets.selectedMaterial())
+        {
+            visible[Viewport] = true;
+            visible[Inspector] = true;
+            m_assets.drawMaterial(m_document);
+        }
+        else
+        {
+            m_inspector.draw(visible[Inspector], m_document.data(), m_document.assets(), m_selection);
+        }
+        const bool editingMaterial = bool(m_assets.selectedMaterial());
+        m_hierarchy.draw(visible[Hierarchy], editingMaterial, m_document.data(), m_selection);
+        m_console.draw(visible[Console], editingMaterial);
+        m_viewport.draw(visible[Viewport], m_document, m_selection, m_assets);
         m_dialogs.draw(dialogContext());
         m_document.flushEdits(ImGui::IsAnyItemActive() || m_viewport.manipulating());
-        m_viewport.render(m_document.scene(), m_selection);
+        const auto material = m_assets.selectedMaterial() && visible[Viewport]
+            ? std::optional{m_assets.materialPreview(m_document)} : std::nullopt;
+        m_viewport.render(m_document.scene(), m_selection, material ? &*material : nullptr);
         m_renderer.renderUi(m_ui);
     }
 

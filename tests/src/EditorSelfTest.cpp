@@ -446,6 +446,7 @@ void checkGizmoInteraction() {
 
 bool selftest::runEditorSettings() {
     using editor::detail::Settings;
+    using enum editor::detail::Panel;
     const auto root = std::filesystem::temp_directory_path() / ("candy-editor-test-" + engine::AssetId::generate().string());
     const auto cleanup = [&] { std::error_code ignored; std::filesystem::remove_all(root, ignored); };
     try {
@@ -527,7 +528,12 @@ bool selftest::runEditorSettings() {
         };
         write("CandyEditor 1 21 " + std::to_string(Settings::checksum(layout)), layout);
         settings.load(root);
-        if (settings.reset || settings.layout != layout || !settings.visible[0] || settings.visible[1] || !settings.visible[2] || settings.visible[3] || !settings.visible[4]) { throw std::runtime_error("Settings roundtrip"); }
+        if (settings.reset || settings.layout != layout ||
+            !settings.visible[Viewport] || settings.visible[Hierarchy] ||
+            !settings.visible[Inspector] || settings.visible[Assets] || !settings.visible[Console])
+        {
+            throw std::runtime_error("Settings roundtrip");
+        }
         for (const auto& header : {"CandyEditor 2 21 " + std::to_string(Settings::checksum(layout)), std::string{"CandyEditor 1 21 0"}, std::string{"broken"}}) {
             write(header, layout); settings.load(root);
             if (!settings.reset || !settings.layout.empty() || !std::ranges::all_of(settings.visible, [](bool value) { return value; })) { throw std::runtime_error("Corrupt settings fallback"); }

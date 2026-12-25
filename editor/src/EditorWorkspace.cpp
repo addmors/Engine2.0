@@ -27,11 +27,11 @@ namespace editor::detail
         const auto left = ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, 0.20F, nullptr, &center);
         const auto right = ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.26F, nullptr, &center);
         const auto bottom = ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.27F, nullptr, &center);
-        ImGui::DockBuilderDockWindow(panels[0], center);
-        ImGui::DockBuilderDockWindow(panels[1], left);
-        ImGui::DockBuilderDockWindow(panels[2], right);
-        ImGui::DockBuilderDockWindow(panels[3], bottom);
-        ImGui::DockBuilderDockWindow(panels[4], bottom);
+        ImGui::DockBuilderDockWindow(panels[Viewport], center);
+        ImGui::DockBuilderDockWindow(panels[Hierarchy], left);
+        ImGui::DockBuilderDockWindow(panels[Inspector], right);
+        ImGui::DockBuilderDockWindow(panels[Assets], bottom);
+        ImGui::DockBuilderDockWindow(panels[Console], bottom);
         ImGui::DockBuilderFinish(dock);
         m_settings.visible.fill(true);
         m_settings.reset = false;
@@ -134,6 +134,7 @@ namespace editor::detail
             }
             ImGui::EndMainMenuBar();
         }
+        if (state.editingMaterial) { return; }
         const auto &io = ImGui::GetIO();
         if (!io.WantTextInput && !ImGui::IsAnyItemActive() && !state.manipulating &&
             !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId) && ImGui::IsKeyPressed(ImGuiKey_Delete, false) &&

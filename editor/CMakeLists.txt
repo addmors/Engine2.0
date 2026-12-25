@@ -1,7 +1,7 @@
 # Editor code is independent of the demo. Tests only need the settings type.
 add_library(candy_editor_settings INTERFACE)
 target_include_directories(candy_editor_settings INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-target_link_libraries(candy_editor_settings INTERFACE engine)
+target_link_libraries(candy_editor_settings INTERFACE engine magic_enum::magic_enum)
 
 add_executable(candy_editor
     src/main.cpp

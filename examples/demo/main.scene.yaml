@@ -4,13 +4,10 @@ entities:
   - id: "20000000000000000000000000000001"
     parent: "20000000000000000000000000000002"
     components:
-      Material:
+      SharedMaterial:
         version: 1
         properties:
-          color: [1, 1, 1]
-          metallic: 0
-          roughness: 0.5
-          texture: "00000000000000000000000000000000"
+          asset: "40000000000000000000000000000001"
       Mesh:
         version: 1
         properties:
@@ -28,13 +25,10 @@ entities:
   - id: "20000000000000000000000000000002"
     parent: "00000000000000000000000000000000"
     components:
-      Material:
+      SharedMaterial:
         version: 1
         properties:
-          color: [1, 1, 1]
-          metallic: 0
-          roughness: 0.5
-          texture: "00000000000000000000000000000000"
+          asset: "40000000000000000000000000000002"
       Mesh:
         version: 1
         properties:
@@ -65,4 +59,73 @@ entities:
         properties:
           position: [0, 0, 0]
           rotation: [0, 0, 0]
+          scale: [1, 1, 1]
+  - id: "20000000000000000000000000000004"
+    parent: "00000000000000000000000000000000"
+    components:
+      Camera:
+        version: 1
+        properties:
+          far: 1000
+          fov: 48
+          near: 0.1
+      Name:
+        version: 1
+        properties:
+          value: Scene Camera
+      Transform:
+        version: 1
+        properties:
+          position: [6, 6, 10]
+          rotation: [-24, 31, 0]
+          scale: [1, 1, 1]
+  - id: "20000000000000000000000000000005"
+    parent: "00000000000000000000000000000000"
+    components:
+      Light:
+        version: 1
+        properties:
+          color: [1, 0.98, 0.92]
+          intensity: 3.5
+      Name:
+        version: 1
+        properties:
+          value: Sun
+      Transform:
+        version: 1
+        properties:
+          position: [0, 0, 0]
+          rotation: [-65.905, -116.565, 0]
+          scale: [1, 1, 1]
+  - id: "20000000000000000000000000000006"
+    parent: "00000000000000000000000000000000"
+    components:
+      Environment:
+        version: 1
+        properties:
+          ambient: [0.4, 0.42, 0.48]
+      Name:
+        version: 1
+        properties:
+          value: Ambient light
+  - id: "20000000000000000000000000000007"
+    parent: "00000000000000000000000000000000"
+    components:
+      Name:
+        version: 1
+        properties:
+          value: Checker box
+      Primitive:
+        version: 1
+        properties:
+          shape: box
+      SharedMaterial:
+        version: 1
+        properties:
+          asset: "40000000000000000000000000000002"
+      Transform:
+        version: 1
+        properties:
+          position: [2, 2, 1]
+          rotation: [0, -15, 0]
           scale: [1, 1, 1]

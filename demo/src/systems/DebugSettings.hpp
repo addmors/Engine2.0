@@ -7,6 +7,7 @@ namespace game {
 struct DebugSettings {
     bool ragdollToggleRequested = false; // set by the Physics panel, consumed next frame
     bool ragdollSelfCollide = true;
+    bool useSceneCamera = false;
     bool showPropColliders = true;
     bool showTerrainCollider = false;
     bool showUi = true;

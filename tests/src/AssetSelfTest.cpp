@@ -1,9 +1,13 @@
 #include "AssetSelfTest.hpp"
 #include "TerrainSelfTest.hpp"
+#include "systems/PropSystem.hpp"
+#include <engine/scene/systems/TransformSystem.hpp>
 #include <engine/assets/AssetStore.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/platform/Window.hpp>
 #include <engine/renderers/SceneRenderer.hpp>
+#include <engine/scene/SceneDocument.hpp>
+#include <algorithm>
 #include <chrono>
 #include <fstream>
 #include <stdexcept>
@@ -31,6 +35,112 @@ void write(const fs::path& path, const std::string& text)
     output << text;
     output.close();
     require(bool(output), "Cannot write asset fixture");
+}
+void checkAuthoredRendering(engine::Window& window, engine::SceneRenderer& renderer)
+{
+    using namespace engine;
+    const auto assetRoot = fixtures.parent_path();
+    AssetRegistry registry{assetRoot};
+    registry.scan();
+    AssetStore store{registry, &renderer};
+    const auto source = assetRoot.parent_path() / "examples/demo/main.scene.yaml";
+    auto scene = SceneDocument::load(source, &registry);
+    const auto folder = fs::path{"artifacts/material-maps"} / (renderer.viewportFlipped() ? "gl" : "vulkan");
+    fs::create_directories(folder);
+    const auto [width, height] = window.framebufferSize();
+    renderer.resize(width, height);
+
+    const auto capture = [&](const Scene& runtime, const char* name,
+                             const ColliderDraw* xray = nullptr, const MeshDraw* surface = nullptr) {
+        const auto& entities = runtime.registry();
+        Environment environment;
+        require(applySceneCamera(environment, entities, static_cast<float>(width) / static_cast<float>(height)),
+            "No authored camera");
+        applySceneLighting(environment, entities);
+        renderer.beginFrame(environment);
+        renderer.beginShadowPass(glm::ortho(-32.0F, 32.0F, -32.0F, 32.0F, 1.0F, 300.0F) *
+            sceneLightView(environment.sunDirection, {}));
+        drawSceneResources(renderer, entities, environment.cameraPosition);
+        renderer.endShadowPass();
+        renderer.beginMainPass();
+        renderer.drawSky();
+        drawSceneResources(renderer, entities, environment.cameraPosition);
+        if (surface) { renderer.draw(*surface); }
+        renderer.endMainPass();
+        renderer.beginOverlayPass();
+        if (xray) { renderer.draw(*xray); }
+        renderer.endOverlayPass();
+        const auto file = (folder / name).string();
+        require(renderer.saveScreenshot(file), "Authored screenshot failed");
+        renderer.present(window);
+        auto image = loadImage(file, 3);
+        require(image.has_value(), "Cannot compare authored screenshot");
+        return std::move(image->pixels);
+    };
+
+    auto runtime = instantiate(scene.entities, &store);
+    const auto original = capture(*runtime, "original.png");
+    const auto textured = std::ranges::find_if(scene.entities, [](const auto& entity) {
+        return entity.components.contains("Primitive");
+    });
+    require(textured != scene.entities.end(), "Expected a textured primitive");
+    const auto id = std::get<AssetId>(property(textured->components.at("SharedMaterial"), "asset"));
+    const auto ref = store.material(id);
+    require(ref.get() && ref.get()->m_maps[0].get(), "Expected a shared albedo texture");
+    auto replacement = ref.get()->m_definition;
+    // Keep the same geometry, lighting, camera and PBR scalars to test albedo sampling.
+    replacement.m_maps[0] = {};
+    auto material = describe("Material");
+    setProperty(material, "color", replacement.m_color);
+    setProperty(material, "metallic", replacement.m_pbr.metallic);
+    setProperty(material, "roughness", replacement.m_pbr.roughness);
+    textured->components.erase("SharedMaterial");
+    textured->components.emplace("Material", material);
+    runtime->removeComponent(textured->id, "SharedMaterial", &store);
+    runtime->addComponent(textured->id, material, &store);
+    const auto untextured = capture(*runtime, "without-checker.png");
+    require(original != untextured, "Changing only the albedo texture did not change the rendered scene");
+    auto camera = std::ranges::find_if(scene.entities, [](const auto& entity) {
+        return entity.components.contains("Camera");
+    });
+    require(camera != scene.entities.end(), "Expected a camera");
+    setProperty(camera->components.at("Camera"), "fov", 58.0F);
+    runtime->setComponent(camera->id, camera->components.at("Camera"), &store);
+    const auto edited = capture(*runtime, "edited.png");
+    require(edited != untextured, "Changing camera FOV did not change the rendered scene");
+    const auto saved = folder / "edited.scene.yaml";
+    scene.save(saved, &registry);
+    SceneInstance reopened{saved, registry, &store};
+    require(capture(*reopened.runtime, "reopened.png") == edited, "Reopening changed the rendered scene");
+    Environment environment;
+    require(applySceneCamera(environment, reopened.runtime->registry(), 1.0F), "Expected a scene camera");
+    const glm::vec3 behindTerrain = environment.cameraPosition - 28.0F * glm::vec3{glm::inverse(environment.view)[2]};
+    const auto prop = game::spawnProp(*reopened.runtime, store,
+        {PhysicsBodyDesc::Shape::Cylinder, behindTerrain, {0.8F, 1.3F, 0.0F}, 1.0F});
+    game::syncPropTransforms(*reopened.runtime);
+    const auto& entities = reopened.runtime->registry();
+    const auto& primitive = entities.get<AssetRef<PrimitiveAsset>>(prop);
+    require(primitive.get() && primitive.get()->gpu, "Spawned prop has no shared mesh");
+    const auto model = worldMatrix(entities, prop);
+    require(glm::abs(glm::length(glm::vec3{model[1]}) - 2.6F) < 0.001F, "Cylinder mesh height differs from its collider");
+    require(capture(*reopened.runtime, "prop-occluded.png") == edited, "Terrain did not fully occlude the lit prop");
+    const ColliderDraw xray{primitive.get()->gpu, {model}, {0.1F, 1.0F, 0.2F}, 0.30F};
+    require(capture(*reopened.runtime, "prop-xray.png", &xray) != edited, "Terrain occluded the X-ray collider");
+    const TextureHandle probeTexture = renderer.createTexture({1, 1, 4, {64, 230, 192, 255}});
+    require(bool(probeTexture), "PBR probe map upload");
+    MeshDraw probe{store.primitive("box").get()->gpu,
+        glm::translate(glm::mat4{1}, environment.cameraPosition - 4.0F * glm::vec3{glm::inverse(environment.view)[2]}),
+        {0.8F, 0.6F, 0.2F}, {0.6F, 0.65F}};
+    const auto plain = capture(*reopened.runtime, "surface-unmapped.png", nullptr, &probe);
+    constexpr std::array names{"surface-albedo.png", "surface-normal.png", "surface-metallic.png",
+        "surface-roughness.png", "surface-occlusion.png"};
+    for (size_t i = 0; i < materialMapCount; ++i) {
+        probe.m_maps[i] = probeTexture;
+        require(capture(*reopened.runtime, names[i], nullptr, &probe) != plain, names[i]);
+        probe.m_maps[i] = {};
+    }
+    renderer.releaseTexture(probeTexture);
+    Log::info("Authored camera, lighting, static models and materials checked in {}", folder.string());
 }
 }
 bool runAssetStore()
@@ -70,6 +180,38 @@ bool runAssetStore()
         require(store.texture(imageId).get() && first.get(), "Explicit retry after release");
         store.close();
         require(!first.get() && !model.get(), "Project close invalidates outstanding references");
+
+        const auto materialFile = directory / "test.material.yaml";
+        fs::copy_file(fixtures / "checker.png", directory / "linear.png");
+        const auto linearId = registry.import("linear.png", engine::AssetType::Texture);
+        engine::MaterialDefinition material;
+        material.m_maps[0] = imageId;
+        for (size_t i = 1; i < engine::materialMapCount; ++i) { material.m_maps[i] = linearId; }
+        material.m_color = {0.2F, 0.4F, 0.8F};
+        material.save(materialFile);
+        const auto materialId = registry.import(materialFile.filename(), engine::AssetType::Material);
+        const auto shared = store.material(materialId);
+        require(shared.get() && shared.get() == store.material(materialId).get() &&
+            shared.get()->m_definition.m_color == material.m_color && shared.get()->m_maps[0].get(), "Shared material load");
+        require(engine::MaterialDefinition::load(materialFile).m_maps == material.m_maps, "Material map IDs did not round trip");
+        for (size_t i = 1; i < engine::materialMapCount; ++i) {
+            require(shared.get()->m_maps[i].get() == store.texture(linearId).get(), "Material maps must share texture storage");
+        }
+        material.m_pbr.roughness = 0.31F;
+        store.saveMaterial(materialId, material);
+        require(shared.get() && shared.get()->m_definition.m_pbr.roughness == 0.31F &&
+            engine::MaterialDefinition::load(materialFile).m_pbr.roughness == 0.31F, "Saved material is visible to live users");
+        auto invalid = material;
+        invalid.m_pbr.roughness = -1;
+        rejects([&] { store.saveMaterial(materialId, invalid); }, "must be in");
+        require(shared.get()->m_definition.m_pbr.roughness == 0.31F &&
+            engine::MaterialDefinition::load(materialFile).m_pbr.roughness == 0.31F, "Invalid save changed shared material");
+        store.release(imageId);
+        require(shared.get() && !shared.get()->m_maps[0].get(), "Released texture is no longer sampled");
+        store.release(linearId);
+        require(!shared.get()->m_maps[1].get() && !shared.get()->m_maps[4].get(), "Released data maps are no longer sampled");
+        store.close();
+        require(!shared.get(), "Project close invalidates material references");
 
         fs::rename(directory / "checker.png", directory / "moved.png");
         fs::rename(engine::AssetRegistry::metadata(directory / "checker.png"),
@@ -176,6 +318,7 @@ bool runAssetGpu(engine::Window& window, engine::SceneRenderer& renderer)
             require(scoped.texture(imageId).get(), "GPU reload after explicit release");
         }
         require(!expired.get(), "GPU store destruction invalidates references");
+        checkAuthoredRendering(window, renderer);
         engine::Log::info("Asset store GPU tests passed (three upload/draw/close cycles, release/reload, destruction)");
         return true;
     } catch (const std::exception& error) {

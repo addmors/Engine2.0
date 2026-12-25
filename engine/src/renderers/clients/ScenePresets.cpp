@@ -83,7 +83,7 @@ rhi::PipelineDesc surface(rhi::Format color) {
     auto desc = scenePipeline(color);
     desc.m_vertexShader = "static.vert";
     desc.m_fragmentShader = "static.frag";
-    setVertexInput<Vertex>(desc, {0, 2});
+    setVertexInput<Vertex>(desc, {0, 1, 2});
     return desc;
 }
 rhi::PipelineDesc terrain(rhi::Format color) {

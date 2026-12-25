@@ -1115,9 +1115,9 @@ bool testPhysics()
                     lowest = glm::min(lowest, corner.y - terrain.heightAt(corner.x, corner.z));
                 }
             } else if (s.shape == engine::PhysicsBodyDesc::Shape::Cylinder) {
-                for (int i = 0; i < 16; ++i) { // template rim: radius 0.5, caps at ±1
+                for (int i = 0; i < 16; ++i) { // template rim: radius 0.5, caps at +/-0.5
                     const float a = kTwoPi * static_cast<float>(i) / 16.0F;
-                    for (const float capY : {-1.0F, 1.0F}) {
+                    for (const float capY : {-0.5F, 0.5F}) {
                         const glm::vec4 rim = instance
                             * glm::vec4{0.5F * glm::cos(a), capY, 0.5F * glm::sin(a), 1.0F};
                         lowest = glm::min(lowest, rim.y - terrain.heightAt(rim.x, rim.z));
@@ -2019,7 +2019,7 @@ bool continueRendererTest(engine::Window& window, engine::SceneRenderer& rendere
     };
     const engine::MeshHandle boxMesh = renderer.uploadMesh(engine::makeBoxMesh({0.5F, 0.5F, 0.5F}));
     const engine::MeshHandle sphereMesh = renderer.uploadMesh(engine::makeSphereMesh(0.5F)); // same template as the interactive path
-    const engine::MeshHandle cylinderMesh = renderer.uploadMesh(engine::makeCylinderMesh(0.5F, 1.0F));
+    const engine::MeshHandle cylinderMesh = renderer.uploadMesh(engine::makeCylinderMesh(0.5F, 0.5F));
 
     engine::PhysicsWorld physics;
     physics.addStaticTerrain(terrain);

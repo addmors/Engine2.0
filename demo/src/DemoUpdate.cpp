@@ -27,6 +27,7 @@ void DemoSession::update()
     }
     if (m_input.pressed(GLFW_KEY_F1)) {
         settings.showUi = !settings.showUi;
+        settings.useSceneCamera = false;
     }
 
     m_clock.beginFrame();
@@ -71,21 +72,17 @@ void DemoSession::update()
         const glm::vec3 spawnPoint = m_camera.m_target + m_camera.forward() * 3.0F + glm::vec3{0.0F, 3.0F, 0.0F};
         const glm::vec3 spawnVelocity = m_camera.forward() * 8.0F + glm::vec3{0.0F, 4.0F, 0.0F};
         if (m_input.pressed(GLFW_KEY_B)) {
-            game::spawnProp(m_scene, {engine::PhysicsBodyDesc::Shape::Box, spawnPoint,
+            game::spawnProp(m_scene, m_assetStore, {engine::PhysicsBodyDesc::Shape::Box, spawnPoint,
                 {0.5F, 0.5F, 0.5F}, 1.0F, spawnVelocity});
         }
         if (m_input.pressed(GLFW_KEY_C)) {
-            game::spawnProp(m_scene, {engine::PhysicsBodyDesc::Shape::Cylinder, spawnPoint,
+            game::spawnProp(m_scene, m_assetStore, {engine::PhysicsBodyDesc::Shape::Cylinder, spawnPoint,
                 {0.5F, 1.0F, 0.0F}, 1.0F, spawnVelocity});
         }
         if (m_input.pressed(GLFW_KEY_N)) {
-            game::spawnProp(m_scene, {engine::PhysicsBodyDesc::Shape::Sphere, spawnPoint,
+            game::spawnProp(m_scene, m_assetStore, {engine::PhysicsBodyDesc::Shape::Sphere, spawnPoint,
                 {0.5F, 0.0F, 0.0F}, 1.0F, spawnVelocity});
         }
-
-        // Simulation -> presentation: every body writes its entity's world
-        // matrix here, once per frame, before anything reads it.
-        game::syncPropTransforms(m_scene);
     }
 
     // Camera follows the avatar: the ragdoll's hips while it owns the

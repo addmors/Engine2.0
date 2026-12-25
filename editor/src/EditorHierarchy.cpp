@@ -4,14 +4,16 @@
 
 namespace editor::detail
 {
-    void EditorHierarchy::draw(bool &visible, const engine::SceneDocument &document, const Selection &selection)
+    void EditorHierarchy::draw(bool &visible, bool locked, const engine::SceneDocument &document,
+                               const Selection &selection)
     {
         if (!visible)
         {
             return;
         }
-        if (ImGui::Begin(panels[1], &visible))
+        if (ImGui::Begin(panels[Hierarchy], locked ? nullptr : &visible, locked ? frozenPanelFlags : 0))
         {
+            ImGui::BeginDisabled(locked);
             if (ImGui::Button("+ Add Object"))
             {
                 ImGui::OpenPopup("CreateObject");
@@ -37,6 +39,7 @@ namespace editor::detail
             ImGui::Separator();
             ImGui::Spacing();
             tree(document, selection);
+            ImGui::EndDisabled();
         }
         ImGui::End();
     }

@@ -7,6 +7,7 @@
 #include "engine/renderers/RenderTypes.hpp"
 #include <memory>
 #include <optional>
+#include <string_view>
 
 namespace engine {
 class SceneRenderer;
@@ -54,6 +55,24 @@ private:
     std::weak_ptr<AssetSlot<T>> m_slot;
 };
 
+inline constexpr std::array<std::string_view, materialMapCount> materialMapKeys{
+    "albedo", "normal", "metallic_map", "roughness_map", "occlusion"
+};
+
+struct MaterialDefinition {
+    glm::vec3 m_color{1.0F};
+    PbrMaterial m_pbr{0.0F, 0.5F};
+    std::array<AssetId, materialMapCount> m_maps;
+
+    static MaterialDefinition load(const std::filesystem::path& file);
+    void save(const std::filesystem::path& file) const;
+};
+
+struct MaterialAsset {
+    MaterialDefinition m_definition;
+    std::array<AssetRef<TextureAsset>, materialMapCount> m_maps;
+};
+
 struct TerrainChunk {
     MeshAabb m_bounds;
     std::array<MeshHandle, 3> m_lods{};
@@ -77,17 +96,21 @@ public:
     AssetStore& operator=(const AssetStore&) = delete;
     [[nodiscard]] AssetRef<TextureAsset> texture(const AssetId& id);
     [[nodiscard]] AssetRef<ModelAsset> model(const AssetId& id);
+    [[nodiscard]] AssetRef<MaterialAsset> material(const AssetId& id);
+    void saveMaterial(const AssetId& id, const MaterialDefinition& definition);
     [[nodiscard]] AssetRef<TerrainAsset> terrain(const AssetId& id);
     [[nodiscard]] AssetRef<PrimitiveAsset> primitive(const std::string& shape);
     void release(const AssetId& id);
     void close(); // Call between frames, after present; invalidates all references.
 private:
+    MaterialAsset resolveMaterial(const MaterialDefinition& definition);
     void releaseTerrain(AssetSlot<TerrainAsset>& slot);
     std::map<std::string, std::shared_ptr<AssetSlot<PrimitiveAsset>>> m_primitives;
     const AssetRegistry& m_registry;
     SceneRenderer* m_renderer;
     std::map<AssetId, std::shared_ptr<AssetSlot<TextureAsset>>> m_textures;
     std::map<AssetId, std::shared_ptr<AssetSlot<ModelAsset>>> m_models;
+    std::map<AssetId, std::shared_ptr<AssetSlot<MaterialAsset>>> m_materials;
     std::map<AssetId, std::shared_ptr<AssetSlot<TerrainAsset>>> m_terrains;
 };
 } // namespace engine

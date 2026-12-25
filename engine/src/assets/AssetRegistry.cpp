@@ -32,10 +32,10 @@ AssetRecord read(const fs::path& file, const fs::path& relative)
         const auto id = AssetId::parse(yaml["id"].as<std::string>());
         require(bool(id), "Zero asset ID is reserved");
         const auto type = yaml["type"].as<std::string>();
-        require(type == "texture" || type == "model" || type == "terrain", "Unsupported asset type");
+        require(type == "texture" || type == "model" || type == "terrain" || type == "material", "Unsupported asset type");
         const bool srgb = yaml["srgb"].as<bool>();
         require(type == "texture" || !srgb, "sRGB applies only to textures");
-        return {id, relative, type == "texture" ? AssetType::Texture : type == "model" ? AssetType::Model : AssetType::Terrain, srgb};
+        return {id, relative, type == "texture" ? AssetType::Texture : type == "model" ? AssetType::Model : type == "terrain" ? AssetType::Terrain : AssetType::Material, srgb};
     } catch (const std::exception& error) {
         throw std::runtime_error("Asset metadata '" + file.string() + "': " + error.what());
     }
@@ -68,7 +68,7 @@ fs::path AssetRegistry::metadata(const fs::path& source)
     result += suffix;
     return result;
 }
-void AssetRegistry::scan()
+void AssetRegistry::scan(bool allowMissingSources)
 {
     std::map<AssetId, AssetRecord> next;
     require(fs::is_directory(m_root), "Missing asset root: " + m_root.string());
@@ -77,7 +77,7 @@ void AssetRegistry::scan()
         auto sourcePath = entry.path().native();
         sourcePath.resize(sourcePath.size() - suffix.size());
         const fs::path source{sourcePath};
-        require(fs::is_regular_file(source), "Missing asset source: " + source.string());
+        require(allowMissingSources || fs::is_regular_file(source), "Missing asset source: " + source.string());
         const auto relative = checked(source.lexically_relative(m_root));
         const auto record = read(entry.path(), relative);
         const auto [it, inserted] = next.emplace(record.id, record);
@@ -91,22 +91,22 @@ AssetId AssetRegistry::import(const fs::path& relative, AssetType type, bool srg
     const auto path = checked(relative);
     const auto sourcePath = m_root / path;
     require(fs::is_regular_file(sourcePath), "Missing asset source: " + sourcePath.string());
-    require(type == AssetType::Texture || type == AssetType::Model || type == AssetType::Terrain, "Unsupported asset type");
+    require(type == AssetType::Texture || type == AssetType::Model || type == AssetType::Terrain || type == AssetType::Material, "Unsupported asset type");
     require(type == AssetType::Texture || !srgb, "sRGB applies only to textures");
     const auto meta = metadata(sourcePath);
     if (fs::exists(meta)) {
-        scan();
+        scan(type == AssetType::Material);
         const auto existing = read(meta, path);
         require(existing.type == type && existing.srgb == srgb, "Asset import settings conflict: " + meta.string());
         return existing.id;
     }
-    scan();
+    scan(type == AssetType::Material);
     auto id = AssetId::generate();
     while (m_records.contains(id)) { id = AssetId::generate(); }
     YAML::Emitter yaml;
     yaml << YAML::BeginMap << YAML::Key << "version" << YAML::Value << 1
          << YAML::Key << "id" << YAML::Value << YAML::DoubleQuoted << id.string()
-         << YAML::Key << "type" << YAML::Value << (type == AssetType::Texture ? "texture" : type == AssetType::Model ? "model" : "terrain")
+         << YAML::Key << "type" << YAML::Value << (type == AssetType::Texture ? "texture" : type == AssetType::Model ? "model" : type == AssetType::Terrain ? "terrain" : "material")
          << YAML::Key << "srgb" << YAML::Value << srgb << YAML::EndMap;
     auto temporary = meta;
     temporary += ".tmp-" + id.string();

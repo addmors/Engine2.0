@@ -1,3 +1,4 @@
+#include "engine/assets/Components.hpp"
 #include "SceneSelfTest.hpp"
 #include <engine/scene/SceneDocument.hpp>
 #include <engine/project/ProjectContext.hpp>
@@ -80,7 +81,7 @@ bool runScenes() try {
         }
     }
     require(foundChild, "Loaded child missing");
-    // A valid document whose model cannot be decoded also preserves live state.
+    // Broken or missing visual assets keep their reference and get a placeholder.
     write(directory / "broken.ply", "broken model");
     AssetRegistry brokenAssets{directory};
     const auto brokenId = brokenAssets.import("broken.ply", AssetType::Model);
@@ -91,11 +92,15 @@ bool runScenes() try {
     setProperty(brokenEntity.components.at("Mesh"), "model", brokenId);
     SceneDocument brokenDocument{1, "Broken model", {brokenEntity}};
     brokenDocument.save(bad, &brokenAssets);
-    rejects([&] { current.open(bad, brokenAssets, &brokenStore); });
-    require(current.document == loaded && runtime.get() == previousRuntime && runtime->physics()->bodyCount() == 1,
-        "Failed model decode replaced live state");
+    SceneInstance withPlaceholder{bad, brokenAssets, &brokenStore};
+    const auto placeholder = withPlaceholder.runtime->findEntity(brokenEntity.id);
+    require(withPlaceholder.document == brokenDocument &&
+        withPlaceholder.runtime->registry().get<ModelPlaceholder>(placeholder).m_mesh.get(),
+        "Broken model did not retain a placeholder");
     fs::remove(directory / "broken.ply");
-    rejects([&] { (void)SceneDocument::load(bad, &brokenAssets); });
+    brokenAssets.scan(true);
+    require(SceneDocument::load(bad, &brokenAssets) == brokenDocument,
+        "Missing visual source lost the authored reference");
     const auto valid = read(first);
     const auto rejectLoad = [&](const std::string& text) {
         write(bad, text);
@@ -113,7 +118,14 @@ bool runScenes() try {
     rejectLoad(replace(valid, "name: Roundtrip", "name: Roundtrip\nname: Duplicate"));
     rejectLoad(replace(valid, "id: \"" + child.id.value.string() + "\"", "id: \"" + parent.id.value.string() + "\""));
     rejectLoad(replace(valid, "parent: \"" + AssetId{}.string() + "\"", "parent: \"" + child.id.value.string() + "\""));
-    rejectLoad(replace(valid, mesh.string(), AssetId::generate().string()));
+    const auto unknownModel = AssetId::generate();
+    write(bad, replace(valid, mesh.string(), unknownModel.string()));
+    SceneInstance withMissingModel{bad, assets, &store};
+    const auto missingEntity = withMissingModel.runtime->findEntity(parent.id);
+    const auto& missingRef = withMissingModel.runtime->registry().get<AssetRef<ModelAsset>>(missingEntity);
+    require(missingRef.id() == unknownModel && missingRef.state() == AssetState::Failed &&
+        withMissingModel.runtime->registry().get<ModelPlaceholder>(missingEntity).m_mesh.get(),
+        "Unknown asset ID did not retain a placeholder");
     rejectLoad(replace(valid, mesh.string(), texture.string()));
     rejectLoad(replace(valid, "position:", "unknown_position:"));
     rejects([&] { (void)SceneDocument::load(directory / "missing.yaml", &assets); });
@@ -136,14 +148,13 @@ bool runScenes() try {
     require(current.document.name == "Changed" && current.runtime->physics()->bodyCount() == 1,
         "Valid runtime replacement failed");
     rejects([&] { changed.save(directory / "missing" / "scene.yaml", &assets); });
-    // Persistent integration artifact: edit the actual demo through the contract.
+    // Edit the actual demo through the document contract in the test directory.
     const auto project = ProjectContext::load(root / "demo.candy.yaml");
     AssetRegistry demoAssets{project.assetRoot}; demoAssets.scan();
     auto demo = SceneDocument::load(project.startupScene, &demoAssets);
     setProperty(demo.entities.front().components.at("Transform"), "position", glm::vec3{5, 3, 0});
-    const auto artifacts = root / "artifacts/roadmap-4"; fs::create_directories(artifacts);
-    demo.save(artifacts / "saved.scene.yaml", &demoAssets);
-    const auto saved = SceneDocument::load(artifacts / "saved.scene.yaml", &demoAssets);
+    demo.save(second, &demoAssets);
+    const auto saved = SceneDocument::load(second, &demoAssets);
     require(demo == saved, "Saved demo edit lost");
     runtime.reset(); store.close();
     Log::info("Scene selftests passed: stable roundtrip, hierarchy, references, transactional load/save");

@@ -29,7 +29,7 @@ void SceneRenderClient::addSelectionPasses(rhi::RenderGraph &graph, const rhi::R
         constants.push_back(draw);
         const auto &mesh = m_meshes[item.mesh.value - 1];
         const auto *geometry = mesh.m_geometry.get();
-        picking.m_draws.push_back({mesh.m_terrain ? &terrainPickingPipeline() : &pickingPipeline(),
+        picking.m_draws.push_back({&pipeline(PassKind::Picking, *mesh.m_shader),
                                    geometry,
                                    &sceneBindings,
                                    std::as_bytes(std::span{&constants.back(), 1}),
@@ -49,7 +49,7 @@ void SceneRenderClient::addSelectionPasses(rhi::RenderGraph &graph, const rhi::R
         });
         if (active) {
             highlight.m_draws.push_back(
-                {&highlightPipeline(), nullptr, &maskBindings, std::as_bytes(std::span{&channel, 1}), {3}});
+                {&pipeline(PassKind::Highlight, m_highlightShader), nullptr, &maskBindings, std::as_bytes(std::span{&channel, 1}), {3}});
         }
     }
     if (!highlight.m_draws.empty()) {

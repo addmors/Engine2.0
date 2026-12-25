@@ -8,26 +8,11 @@
 
 namespace game {
 
-// Scene-wide render handles, stored once in the registry context. The prop
-// system and the render system both read them; nobody else needs to know the
-// per-shape mesh mapping.
+// Debug rendering borrows the project store's unit primitive meshes.
 struct RenderAssets {
     engine::MeshHandle boxMesh{};
     engine::MeshHandle sphereMesh{};
     engine::MeshHandle cylinderMesh{};
-
-    [[nodiscard]] engine::MeshHandle meshFor(const engine::PhysicsBodyDesc::Shape shape) const
-    {
-        switch (shape) {
-        case engine::PhysicsBodyDesc::Shape::Box:
-            return boxMesh;
-        case engine::PhysicsBodyDesc::Shape::Sphere:
-            return sphereMesh;
-        case engine::PhysicsBodyDesc::Shape::Cylinder:
-            return cylinderMesh;
-        }
-        return {};
-    }
 
     // Tint per shape: the three prop kinds stay visually distinguishable.
     [[nodiscard]] static glm::vec3 colorFor(const engine::PhysicsBodyDesc::Shape shape)

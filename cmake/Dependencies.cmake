@@ -167,6 +167,14 @@ FetchContent_Declare(entt
 )
 FetchContent_MakeAvailable(entt)
 
+# --- magic_enum: compile-time enum reflection for the editor ------------------
+FetchContent_Declare(magic_enum
+    GIT_REPOSITORY https://github.com/Neargye/magic_enum.git
+    GIT_TAG        v0.9.7
+    GIT_SHALLOW    TRUE
+)
+FetchContent_MakeAvailable(magic_enum)
+
 # --- Assimp: model/animation import ---------------------------------------------
 # Static build, importer only (no exporters), no tools/tests.
 set(ASSIMP_BUILD_TESTS OFF CACHE BOOL "" FORCE)

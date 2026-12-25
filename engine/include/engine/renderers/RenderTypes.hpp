@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <cstddef>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -51,12 +52,16 @@ struct PbrMaterial {
     float roughness = 0.6F;
 };
 
+enum class MaterialMap : size_t { Albedo, Normal, Metallic, Roughness, Occlusion, Count };
+inline constexpr size_t materialMapCount = static_cast<size_t>(MaterialMap::Count);
+
 // Draw packets own all variable CPU data; no borrowed spans survive a call.
 struct MeshDraw {
     MeshHandle mesh{};
     glm::mat4 model{1.0F};
     glm::vec3 color{1.0F};
     PbrMaterial material{};
+    std::array<TextureHandle, materialMapCount> m_maps{};
 };
 
 struct TerrainDraw {

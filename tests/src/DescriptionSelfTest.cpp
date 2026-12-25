@@ -1,3 +1,4 @@
+#include "engine/assets/Components.hpp"
 #include "engine/physics/Components.hpp"
 #include "DescriptionSelfTest.hpp"
 #include <engine/scene/Descriptions.hpp>
@@ -250,7 +251,9 @@ bool runDescriptions() try {
     wrongType[0].components.emplace("Material", describe("Material"));
     setProperty(wrongType[0].components.at("Material"), "texture", id);
     rejects([&] { validate(wrongType, &registry); });
-    rejects([&] { auto failed = instantiate(wrongType, &store); });
+    const auto fallback = instantiate(wrongType, &store);
+    const auto &surface = fallback->registry().get<SceneSurface>(fallback->findEntity(parent.id));
+    require(surface.m_albedo.state() == AssetState::Failed);
     store.close();
     Log::info("Description selftests passed");
     return true;

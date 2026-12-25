@@ -1,4 +1,6 @@
 #include "EditorViewport.hpp"
+#include "EditorAssets.hpp"
+#include "EditorDocument.hpp"
 #include "GizmoEdits.hpp"
 #include <engine/renderers/SceneRenderer.hpp>
 #include "EditorStyle.hpp"
@@ -10,6 +12,9 @@ namespace editor::detail
     {
         m_camera.m_target = {0, 2, 0};
         m_camera.m_distance = 20;
+        m_materialCamera.m_distance = 1.65F;
+        m_materialCamera.m_minDistance = 0.85F;
+        m_materialCamera.m_maxDistance = 5.0F;
     }
 
     void EditorViewport::beginFrame()
@@ -22,23 +27,54 @@ namespace editor::detail
         m_dragging = false;
         m_tools.stop();
         m_pickingIds.clear();
+        m_previewCamera = {};
         m_hoveredObject = {};
     }
 
-    void EditorViewport::render(const engine::SceneInstance &scene, const Selection &selection)
+    void EditorViewport::render(const engine::SceneInstance &scene, const Selection &selection,
+                                const engine::MeshDraw *material)
     {
-        m_camera.update(ImGui::GetIO().DeltaTime);
+        auto &camera = material ? m_materialCamera : m_camera;
+        camera.update(ImGui::GetIO().DeltaTime);
         engine::Environment environment;
-        environment.view = m_camera.viewMatrix();
-        environment.projection = m_camera.projectionMatrix(
-            m_viewportHeight > 0 ? static_cast<float>(m_viewportWidth) / static_cast<float>(m_viewportHeight) : 1.0F);
-        environment.cameraPosition = m_camera.position();
+        environment.view = camera.viewMatrix();
+        const float aspect = m_viewportWidth > 0 && m_viewportHeight > 0
+            ? static_cast<float>(m_viewportWidth) / static_cast<float>(m_viewportHeight) : 1.0F;
+        environment.projection = camera.projectionMatrix(aspect);
+        environment.cameraPosition = camera.position();
+        if (material)
+        {
+            const float angle = glm::radians(m_lightAngle);
+            environment.sunDirection = glm::normalize(
+                -std::cos(angle) * glm::normalize(camera.position() - camera.focusPoint())
+                - std::sin(angle) * camera.right() - 0.45F * camera.up());
+            environment.sunColor = glm::vec3{4.0F};
+            if (aspect < 1.0F)
+            {
+                environment.projection[0][0] *= aspect;
+                environment.projection[1][1] *= aspect;
+            }
+            m_pickingIds.clear();
+            m_renderer.beginFrame(environment);
+            if (m_viewportWidth > 0 && m_viewportHeight > 0)
+            {
+                m_renderer.beginMainPass();
+                if (material->mesh) { m_renderer.draw(*material); }
+                m_renderer.endMainPass();
+            }
+            m_renderer.beginOverlayPass();
+            m_renderer.endOverlayPass();
+            return;
+        }
+        const auto &registry = scene.runtime->registry();
+        const bool preview = m_previewCamera && engine::applySceneCamera(environment, registry, aspect, m_previewCamera);
+        engine::applySceneLighting(environment, registry);
         m_renderer.beginFrame(environment);
         if (m_viewportWidth > 0 && m_viewportHeight > 0)
         {
             const auto light = glm::ortho(-40.0F, 40.0F, -40.0F, 40.0F, 1.0F, 300.0F) *
-                               glm::lookAt(m_camera.m_target - glm::normalize(environment.sunDirection) * 100.0F,
-                                           m_camera.m_target, glm::vec3{0, 1, 0});
+                               engine::sceneLightView(environment.sunDirection,
+                                   preview ? environment.cameraPosition : m_camera.m_target);
             m_renderer.beginShadowPass(light);
             engine::drawSceneResources(m_renderer, scene.runtime->registry(), environment.cameraPosition);
             m_renderer.endShadowPass();
@@ -54,8 +90,10 @@ namespace editor::detail
         m_renderer.endOverlayPass();
     }
 
-    void EditorViewport::draw(bool &visible, const engine::SceneDocument &document, const Selection &selection)
+    void EditorViewport::draw(bool &visible, EditorDocument &editorDocument, const Selection &selection,
+                              EditorAssets &assets)
     {
+        const auto &document = editorDocument.data();
         auto selected = selection.active;
         m_hoveredObject = {};
         m_viewportWidth = m_viewportHeight = 0;
@@ -68,9 +106,53 @@ namespace editor::detail
             return;
         }
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2{0, 0});
-        if (ImGui::Begin(panels[0], &visible))
+        if (ImGui::Begin(panels[Viewport], assets.selectedMaterial() ? nullptr : &visible))
         {
-            m_tools.toolbar();
+            if (const auto &material = assets.selectedMaterial())
+            {
+                m_dragging = false;
+                m_tools.stop();
+                m_callbacks.edits.end();
+                const auto name = editorDocument.assets().find(material).path.filename().string();
+                if (ImGui::Button("Apply"))
+                {
+                    try
+                    {
+                        assets.applyMaterial(editorDocument);
+                        assets.closeMaterial();
+                    }
+                    catch (const std::exception &error) { m_callbacks.edits.message(error.what()); }
+                }
+                ImGui::SameLine();
+                if (ImGui::Button("Cancel"))
+                {
+                    assets.closeMaterial();
+                }
+                if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Return to scene and discard unsaved material changes"); }
+                ImGui::SameLine();
+                ImGui::TextUnformatted(name.c_str());
+                ImGui::SetNextItemWidth(130.0F);
+                ImGui::SliderFloat("Light angle", &m_lightAngle, -180.0F, 180.0F, "%.0f deg");
+                if (ImGui::IsItemHovered()) { ImGui::SetTooltip("RMB drag to orbit the sphere. Scroll to zoom."); }
+            }
+            else
+            {
+                m_tools.toolbar();
+                const auto *preview = findEntity(document, m_previewCamera);
+                if (!preview || !preview->components.contains("Camera")) { m_previewCamera = {}; }
+                const auto *selectedObject = findEntity(document, selected);
+                if (m_previewCamera)
+                {
+                    if (ImGui::Button("Exit camera preview")) { m_previewCamera = {}; }
+                }
+                else if (selectedObject && selectedObject->components.contains("Camera") && ImGui::Button("Preview camera"))
+                {
+                    m_previewCamera = selected;
+                    m_tools.stop();
+                    m_dragging = false;
+                    m_callbacks.edits.end();
+                }
+            }
             const auto size = ImGui::GetContentRegionAvail();
             const auto scale = ImGui::GetIO().DisplayFramebufferScale;
             m_viewportWidth = std::clamp(static_cast<int>(size.x * scale.x), 0, 8192);
@@ -83,6 +165,21 @@ namespace editor::detail
                 ImGui::Image(static_cast<ImTextureID>(m_renderer.viewportTexture()), size, uv0, uv1);
                 const bool hovered = ImGui::IsItemHovered();
                 const bool windowFocused = glfwGetWindowAttrib(m_window.handle(), GLFW_FOCUSED) != 0;
+                if (assets.selectedMaterial())
+                {
+                    if (hovered && windowFocused && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId))
+                    {
+                        const auto &io = ImGui::GetIO();
+                        if (ImGui::IsMouseDragging(ImGuiMouseButton_Right))
+                        {
+                            m_materialCamera.orbitDrag(io.MouseDelta.x, io.MouseDelta.y);
+                        }
+                        m_materialCamera.zoomStep(io.MouseWheel);
+                    }
+                    ImGui::End();
+                    ImGui::PopStyleVar();
+                    return;
+                }
                 if (hovered && windowFocused && !m_dragging && !m_tools.active &&
                     !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId))
                 {
@@ -100,33 +197,36 @@ namespace editor::detail
                         }
                     }
                 }
-                try
+                if (!m_previewCamera)
                 {
-                    std::optional<glm::mat4> matrix;
-                    const auto *object = findEntity(document, selected);
-                    if (object && object->components.contains("Transform"))
+                    try
                     {
-                        matrix = worldMatrix(document, *object);
-                    }
-                    const auto manipulated = m_tools.draw(m_camera,
-                        {selected, ImGui::GetItemRectMin(), size, windowFocused, m_hoveredObject}, matrix);
-                    if (manipulated && object)
-                    {
-                        auto changes = gizmoTransformChanges(document, *object,
-                            selection.ids, m_tools.mode, *manipulated);
-                        for (auto &item : changes)
+                        std::optional<glm::mat4> matrix;
+                        const auto *object = findEntity(document, selected);
+                        if (object && object->components.contains("Transform"))
                         {
-                            m_callbacks.edits.setComponent(item.id, std::move(item.components.at("Transform")));
+                            matrix = worldMatrix(document, *object);
+                        }
+                        const auto manipulated = m_tools.draw(m_camera,
+                            {selected, ImGui::GetItemRectMin(), size, windowFocused, m_hoveredObject}, matrix);
+                        if (manipulated && object)
+                        {
+                            auto changes = gizmoTransformChanges(document, *object,
+                                selection.ids, m_tools.mode, *manipulated);
+                            for (auto &item : changes)
+                            {
+                                m_callbacks.edits.setComponent(item.id, std::move(item.components.at("Transform")));
+                            }
+                        }
+                        if (m_tools.clicked)
+                        {
+                            m_callbacks.select(*m_tools.clicked, ImGui::GetIO().KeyShift);
                         }
                     }
-                    if (m_tools.clicked)
+                    catch (const std::exception &error)
                     {
-                        m_callbacks.select(*m_tools.clicked, ImGui::GetIO().KeyShift);
+                        m_callbacks.edits.message(error.what());
                     }
-                }
-                catch (const std::exception &error)
-                {
-                    m_callbacks.edits.message(error.what());
                 }
                 if (m_hoveredObject && !m_tools.over && !m_tools.active)
                 {
@@ -146,8 +246,8 @@ namespace editor::detail
                 const ImVec2 badgeMin{imageMin.x + 16, imageMin.y + 16};
                 draw->AddRectFilled(badgeMin, {badgeMin.x + 144, badgeMin.y + 32}, IM_COL32(16, 22, 28, 225), 5);
                 draw->AddCircleFilled({badgeMin.x + 14, badgeMin.y + 16}, 3, ImGui::ColorConvertFloat4ToU32(mint));
-                draw->AddText({badgeMin.x + 26, badgeMin.y + 6}, IM_COL32(215, 226, 230, 255), "Perspective");
-                if (size.x > 460 && size.y > 100)
+                draw->AddText({badgeMin.x + 26, badgeMin.y + 6}, IM_COL32(215, 226, 230, 255), m_previewCamera ? "Scene Camera" : "Perspective");
+                if (!m_previewCamera && size.x > 460 && size.y > 100)
                 {
                     constexpr const char *hint = "RMB  Orbit    MMB  Pan    Scroll  Zoom";
                     const auto textSize = ImGui::CalcTextSize(hint);
@@ -156,7 +256,7 @@ namespace editor::detail
                     draw->AddText({hintMin.x + 8, hintMin.y + 5}, IM_COL32(190, 204, 212, 255), hint);
                 }
                 const auto &io = ImGui::GetIO();
-                const bool active = glfwGetWindowAttrib(m_window.handle(), GLFW_FOCUSED) &&
+                const bool active = !m_previewCamera && glfwGetWindowAttrib(m_window.handle(), GLFW_FOCUSED) &&
                                     !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
                 if (!active ||
                     (!ImGui::IsMouseDown(ImGuiMouseButton_Right) && !ImGui::IsMouseDown(ImGuiMouseButton_Middle)))

@@ -45,6 +45,7 @@ private:
     engine::Camera m_camera;
     engine::FrameClock m_clock;
     int m_frameIndex = 0;
+    bool m_hasSceneCamera = false;
     bool m_rendererReady = false;
     int m_viewportWidth = 1;
     int m_viewportHeight = 1;
