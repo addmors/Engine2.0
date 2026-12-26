@@ -22,12 +22,26 @@ void checkComponentOperations() {
     for (const char* type : {"Transform", "Name", "Collider", "Rigidbody"}) {
         object.components.emplace(type, describe(type));
     }
+    auto& transform = object.components.at("Transform");
+    setProperty(transform, "rotation", glm::vec3{12, -20, 8});
     const auto root = scene.createEntity(object);
     auto* physics = scene.physics();
     auto& registry = scene.registry();
     auto& bodies = physics->world()->GetBodyInterface();
     auto body = registry.get<RigidBody>(root).body;
-    bodies.SetPositionAndRotation(body, toPhysics(glm::vec3{10, 20, 30}), JPH::Quat::sIdentity(), JPH::EActivation::Activate);
+    const auto checkRotation = [&] {
+        const auto expected = registry.get<Transform>(root).rotation();
+        require(std::abs(glm::dot(expected, physicsToGlm(bodies.GetRotation(body)))) > 0.99999F);
+    };
+    checkRotation();
+    setProperty(transform, "rotation", glm::vec3{0, 45, 0});
+    scene.setComponent(object.id, transform);
+    checkRotation();
+    setProperty(transform, "rotation", glm::vec3{15, 25, -10});
+    require(updateSceneTransforms(scene, {object}));
+    checkRotation();
+    const auto simulated = glm::angleAxis(0.7F, glm::vec3{1, 0, 0});
+    bodies.SetPositionAndRotation(body, toPhysics(glm::vec3{10, 20, 30}), toPhysics(simulated), JPH::EActivation::Activate);
     bodies.SetLinearVelocity(body, toPhysics(glm::vec3{3, 4, 5}));
     bodies.SetAngularVelocity(body, toPhysics(glm::vec3{1, 2, 3}));
     auto name = describe("Name"); setProperty(name, "value", std::string{"Renamed"});
@@ -46,6 +60,7 @@ void checkComponentOperations() {
     require(registry.get<RigidBody>(root).body != body && physics->bodyCount() == 1);
     body = registry.get<RigidBody>(root).body;
     require(physicsToGlm(bodies.GetPosition(body)) == glm::vec3(10, 20, 30));
+    require(std::abs(glm::dot(simulated, physicsToGlm(bodies.GetRotation(body)))) > 0.99999F);
     require(physicsToGlm(bodies.GetLinearVelocity(body)) == glm::vec3(3, 4, 5));
     require(physicsToGlm(bodies.GetAngularVelocity(body)) == glm::vec3(1, 2, 3));
     const auto before = registry.get<EntityDescription>(root);
@@ -89,7 +104,7 @@ bool runDescriptions() try {
             require(property(c, field.name) == field.initial);
             rejects([&] { setProperty(c, field.name, field.initial.index() == 3 ? PropertyValue{std::string{"wrong"}} : PropertyValue{AssetId::generate()}); validate(c); });
         }
-        auto broken = c; broken.version = 2; rejects([&] { validate(broken); });
+        auto broken = c; ++broken.version; rejects([&] { validate(broken); });
         broken = c; broken.properties.emplace("unknown", 1.0F); rejects([&] { validate(broken); });
         broken = c; broken.properties.erase(spec.fields.front().name); rejects([&] { validate(broken); });
     }
@@ -110,6 +125,9 @@ bool runDescriptions() try {
     auto material = describe("Material");
     rejects([&] { setProperty(material, "roughness", 2.0F); });
     rejects([&] { setProperty(object.components.at("Collider"), "shape", std::string{"invalid"}); });
+    rejects([&] { setProperty(object.components.at("Collider"), "layer", 8.0F); });
+    rejects([&] { setProperty(object.components.at("Collider"), "mask", -1.0F); });
+    rejects([&] { setProperty(object.components.at("Collider"), "trigger", 0.5F); });
     auto sphere = describe("Collider");
     setProperty(sphere, "shape", std::string{"sphere"});
     setProperty(sphere, "extents", glm::vec3{0.5F, 0, 0});
@@ -215,7 +233,7 @@ bool runDescriptions() try {
     require(updateSceneTransforms(*runtime, {hierarchy[1], hierarchy[0]}));
     require(glm::vec3(worldMatrix(runtime->registry(), runtime->findEntity(child.id))[3]) == glm::vec3(5, 0, 0));
     AssetRegistry registry{CANDY_ASSETS_DIR};
-    const auto id = registry.import("tests/triangle.ply", AssetType::Model);
+    const auto id = registry.import("tests/triangle/triangle.model.yaml", AssetType::Model);
     AssetStore store{registry};
     auto mesh = describe("Mesh"); setProperty(mesh, "model", id);
     parent.components.emplace("Mesh", mesh);

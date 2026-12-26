@@ -1,0 +1,12 @@
+version: 3
+name: avatar
+geometry: 452a349ed2543123a97465f5b44e9d81
+skeleton: b123d0460c5ad2c7d9f3eb45cd992af1
+meshes:
+  - name: Ganfaul-lib
+    material: 362e75bc5a3925634bd9263c840f15d4
+animations:
+  - d485716877993aa1a504a47ad3c79233
+  - a5f240e8ce1b81d77a78d3ec801a8b4e
+  - 8996a62a61799f5df96377d6264fa6fd
+  - 639b59aca8fa858dfdb612075f7f0141

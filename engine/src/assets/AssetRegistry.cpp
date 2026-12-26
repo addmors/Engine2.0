@@ -1,6 +1,7 @@
 #include "engine/assets/AssetRegistry.hpp"
 #include <yaml-cpp/yaml.h>
 #include <algorithm>
+#include <array>
 #include <fstream>
 #include <random>
 #include <stdexcept>
@@ -9,6 +10,7 @@
 namespace engine {
 namespace fs = std::filesystem;
 namespace {
+constexpr std::array typeNames{"texture", "model", "terrain", "material", "animation", "mesh", "skeleton", "keyframes"};
 constexpr std::string_view suffix = ".candy-meta.yaml";
 void require(bool value, const std::string& message)
 {
@@ -32,10 +34,11 @@ AssetRecord read(const fs::path& file, const fs::path& relative)
         const auto id = AssetId::parse(yaml["id"].as<std::string>());
         require(bool(id), "Zero asset ID is reserved");
         const auto type = yaml["type"].as<std::string>();
-        require(type == "texture" || type == "model" || type == "terrain" || type == "material", "Unsupported asset type");
+        const auto found = std::ranges::find(typeNames, type);
+        require(found != typeNames.end(), "Unsupported asset type");
         const bool srgb = yaml["srgb"].as<bool>();
         require(type == "texture" || !srgb, "sRGB applies only to textures");
-        return {id, relative, type == "texture" ? AssetType::Texture : type == "model" ? AssetType::Model : type == "terrain" ? AssetType::Terrain : AssetType::Material, srgb};
+        return {id, relative, static_cast<AssetType>(found - typeNames.begin()), srgb};
     } catch (const std::exception& error) {
         throw std::runtime_error("Asset metadata '" + file.string() + "': " + error.what());
     }
@@ -91,7 +94,7 @@ AssetId AssetRegistry::import(const fs::path& relative, AssetType type, bool srg
     const auto path = checked(relative);
     const auto sourcePath = m_root / path;
     require(fs::is_regular_file(sourcePath), "Missing asset source: " + sourcePath.string());
-    require(type == AssetType::Texture || type == AssetType::Model || type == AssetType::Terrain || type == AssetType::Material, "Unsupported asset type");
+    require(static_cast<size_t>(type) < typeNames.size(), "Unsupported asset type");
     require(type == AssetType::Texture || !srgb, "sRGB applies only to textures");
     const auto meta = metadata(sourcePath);
     if (fs::exists(meta)) {
@@ -106,7 +109,7 @@ AssetId AssetRegistry::import(const fs::path& relative, AssetType type, bool srg
     YAML::Emitter yaml;
     yaml << YAML::BeginMap << YAML::Key << "version" << YAML::Value << 1
          << YAML::Key << "id" << YAML::Value << YAML::DoubleQuoted << id.string()
-         << YAML::Key << "type" << YAML::Value << (type == AssetType::Texture ? "texture" : type == AssetType::Model ? "model" : type == AssetType::Terrain ? "terrain" : "material")
+         << YAML::Key << "type" << YAML::Value << typeNames[static_cast<size_t>(type)]
          << YAML::Key << "srgb" << YAML::Value << srgb << YAML::EndMap;
     auto temporary = meta;
     temporary += ".tmp-" + id.string();

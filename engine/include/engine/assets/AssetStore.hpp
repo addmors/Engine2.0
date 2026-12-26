@@ -20,10 +20,6 @@ struct PrimitiveAsset {
     Mesh cpu;
     MeshHandle gpu;
 };
-struct ModelAsset {
-    Model cpu;
-    std::vector<MeshHandle> gpu;
-};
 template<class T> struct AssetSlot {
     AssetState state = AssetState::Unloaded;
     std::string error;
@@ -64,6 +60,9 @@ struct MaterialDefinition {
     PbrMaterial m_pbr{0.0F, 0.5F};
     std::array<AssetId, materialMapCount> m_maps;
 
+    std::string m_name;
+    AssetId m_specular;
+
     static MaterialDefinition load(const std::filesystem::path& file);
     void save(const std::filesystem::path& file) const;
 };
@@ -71,6 +70,14 @@ struct MaterialDefinition {
 struct MaterialAsset {
     MaterialDefinition m_definition;
     std::array<AssetRef<TextureAsset>, materialMapCount> m_maps;
+    AssetRef<TextureAsset> m_specular;
+};
+
+struct ModelAsset {
+    Model cpu;
+    std::vector<MeshHandle> gpu;
+    std::vector<AssetRef<MaterialAsset>> m_materials;
+    [[nodiscard]] std::array<const TextureAsset*, 3> skinMaps(size_t material) const;
 };
 
 struct TerrainChunk {
@@ -105,6 +112,7 @@ public:
 private:
     MaterialAsset resolveMaterial(const MaterialDefinition& definition);
     void releaseTerrain(AssetSlot<TerrainAsset>& slot);
+    void releaseModel(AssetSlot<ModelAsset>& slot);
     std::map<std::string, std::shared_ptr<AssetSlot<PrimitiveAsset>>> m_primitives;
     const AssetRegistry& m_registry;
     SceneRenderer* m_renderer;

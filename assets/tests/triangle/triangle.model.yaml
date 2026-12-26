@@ -1,0 +1,9 @@
+version: 3
+name: triangle
+geometry: d0e608c8ae85a9d8de5f7a5e4a38c821
+skeleton: dd971fed6b7fc6a646ac6d2241c86aad
+meshes:
+  - name: ""
+    material: 0573b10bf4f75b12f737143fc2cf4de3
+animations:
+  []

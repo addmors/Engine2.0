@@ -53,7 +53,7 @@ type: texture
 srgb: true
 ```
 
-Все четыре поля обязательны. `type` принимает `texture`, `model`, `terrain`
+Все четыре поля обязательны. `type` принимает `texture`, `model`, `mesh`, `skeleton`, `animation`, `keyframes`, `terrain`
 и `material`. Флаг `srgb` может быть `true` только для текстур.
 Нулевой ID запрещён. Неизвестные поля игнорируются;
 неподдерживаемая версия, неверный ID/тип, повреждённый YAML, потерянный исходник
@@ -90,11 +90,12 @@ srgb: true
 Ошибка доступна через `error()` и кэшируется до явного `release(id)`.
 Запрос неверного типа и неизвестный ID возвращают `Failed`, не подменяют ресурс.
 
-CPU-данные декодируются существующими `loadImage(..., 4)` / `Model::loadFromFile`.
-При отсутствии renderer создаются только CPU-данные, без окна и GPU.
-GPU-представление хранится отдельно: текстура или список mesh handles.
-Ссылки материалов модели остаются авторскими путями Assimp; автоматическое
-создание материалов и разрешение зависимых текстур здесь не выполняются.
+Модели загружаются из `.model.yaml` версии 3. AssetStore разрешает ID геометрии,
+скелета, материалов, карт и клипов `.animation.yaml` версии 2 через реестр.
+[Описание бинарных файлов](ARCHITECTURE.md#бинарный-формат-v1). Изображения декодирует
+`loadImage(..., 4)`. Без renderer создаются только CPU-данные. При наличии
+renderer хранилище также владеет GPU-мешами и картами материалов модели.
+Обменные форматы и рецепты версии 1 принимает импортёр. См. ARCHITECTURE.md.
 
 `release(id)` освобождает CPU/GPU-данные, переводит существующие ссылки в
 `Unloaded`; следующий запрос загружает заново. `close()` и деструктор
@@ -114,7 +115,7 @@ handles остаются до уничтожения renderer, GPU-память 
 `close()` сообщает исключение; деструктор освобождает CPU-данные без исключений,
 оставшиеся GPU-объекты освобождаются владельцем renderer.
 
-Минимальные ресурсы: `assets/tests/checker.png` (2×2), `triangle.ply` (один
+Минимальные ресурсы — `assets/tests/checker.png` (2×2), `triangle/triangle.model.yaml` (один
 треугольник) и их sidecar. `--selftest-assets` запускает только новые CPU-тесты;
 они также входят в `--selftest-cpu` и обычный `--selftest`. GPU-проверка обычного
 `--selftest` выполняет три цикла upload → draw → close на выбранном backend.
@@ -207,7 +208,7 @@ checks and rollback on failure. After the final present the
 basic runtime is destroyed and AssetStore closes before renderer; member order
 also guarantees this on exceptions. Stage 4 merges all supported objects into the main demo Scene.
 Terrain now comes from a Terrain resource in the scene document. Remaining special
-adapters: demo floor for terrain-free projects and direct animated-dragon model, textures and clip import (9/13);
+adapters include the demo floor for terrain-free projects and the animated avatar (13),
 AvatarFit, AnimatorC, PlayerControllerC, locomotion, IK and ragdoll (8/13).
 RenderAssets and debug overlays are runtime utilities, not authoring data.
 
@@ -257,13 +258,13 @@ not generated in C++ bootstrap. Project-relative paths are resolved from the
 absolute project filename. `--project` selects another project; the minimal
 example now includes a valid empty startup scene. Temporary demo adapters remain
 in the app: terrain fallback for terrain-free projects, animated
-dragon and clip/texture import (9/13), avatar/controller/IK/ragdoll (8/13), and
+dragon setup, avatar/controller/IK/ragdoll (8/13), and
 procedural prop/debug templates. Special terrain textures use AssetStore;
 when a project has its own asset root, a separate built-in adapter store prevents
 these demo-only resources from becoming requirements of that project's data.
-Neither engine loaders nor project data depend on DemoSession. These adapters
-still require the existing local dragon files to show the legacy avatar; missing
-model data retains the existing fallback capsule. Packaging remains stage 17.
+Neither engine loaders nor project data depend on DemoSession. The avatar
+uses assets/avatar/avatar.model.yaml and the registered clips and textures in assets/avatar/.
+Missing model data retains the existing fallback capsule. Packaging remains stage 17.
 
 ```powershell
 .\build\debug\bin\Debug\candy_tests.exe --selftest-scenes

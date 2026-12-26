@@ -11,7 +11,7 @@ entities:
       Mesh:
         version: 1
         properties:
-          model: "10000000000000000000000000000001"
+          model: "8324f8ea17187fbb0bc4b43864079e98"
       Name:
         version: 1
         properties:
@@ -32,7 +32,7 @@ entities:
       Mesh:
         version: 1
         properties:
-          model: "10000000000000000000000000000001"
+          model: "8324f8ea17187fbb0bc4b43864079e98"
       Name:
         version: 1
         properties:

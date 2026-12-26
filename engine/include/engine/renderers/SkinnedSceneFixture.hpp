@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <engine/assets/AssetStore.hpp>
 #include <stdexcept>
 #include <limits>
 #include "engine/animation/Animator.hpp"
@@ -16,25 +17,20 @@ namespace engine {
 // Model and pose drivers outlive every draw; packets copy each palette independently.
 class SkinnedSceneFixture {
 public:
-    explicit SkinnedSceneFixture(SceneRenderer& renderer)
+    SkinnedSceneFixture(SceneRenderer& renderer, std::shared_ptr<const ModelAsset> asset)
+        : m_asset(std::move(asset))
     {
-        auto loaded = Model::loadFromFile("assets/objects/dragon/ganfaul_m_aure.dae");
-        if (!loaded) { throw std::runtime_error(loaded.error().message); }
-        m_model = std::make_unique<Model>(std::move(*loaded));
-        for (const auto* clip : {"Idle.dae", "Walking.dae"}) {
-            auto result = m_model->loadAnimations(std::string{"assets/objects/dragon/"} + clip);
-            if (!result) { throw std::runtime_error(result.error().message); }
-        }
-        m_first = std::make_unique<Animator>(*m_model);
-        m_second = std::make_unique<Animator>(*m_model);
+        const auto& model = m_asset->cpu;
+        m_first = std::make_unique<Animator>(model);
+        m_second = std::make_unique<Animator>(model);
         m_second->play(2);
         m_second->update(0.43F);
-        for (const auto& mesh : m_model->meshes()) { m_meshes.push_back(renderer.uploadMesh(mesh)); }
-        m_textures = {renderer.createTextureFromFile("assets/objects/dragon/textures/Ganfaul_diffuse.png", true),
-            renderer.createTextureFromFile("assets/objects/dragon/textures/Ganfaul_normal.png"),
-            renderer.createTextureFromFile("assets/objects/dragon/textures/Ganfaul_specular.png")};
+        for (const auto& mesh : model.meshes()) { m_meshes.push_back(renderer.uploadMesh(mesh)); }
+        const auto& maps = m_asset->skinMaps(model.meshes().at(0).materialIndex);
+        m_textures = {renderer.createTexture(maps[0]->cpu, true),
+            renderer.createTexture(maps[1]->cpu), renderer.createTexture(maps[2]->cpu)};
         for (auto texture : m_textures) { if (!texture) { throw std::runtime_error("Skinned fixture texture failed"); } }
-        const auto bounds = generateAabb(*m_model);
+        const auto bounds = generateAabb(model);
         const float scale = 3.8F / (2.0F * glm::max(bounds.halfExtents.x,
             glm::max(bounds.halfExtents.y, bounds.halfExtents.z)));
         m_fit = glm::scale(glm::mat4{1}, glm::vec3{scale}) * glm::translate(glm::mat4{1}, -bounds.center);
@@ -117,7 +113,7 @@ public:
         }
     }
 private:
-    std::unique_ptr<Model> m_model;
+    std::shared_ptr<const ModelAsset> m_asset;
     std::unique_ptr<Animator> m_first, m_second;
     PhysicsWorld m_physics;
     std::unique_ptr<Ragdoll> m_ragdoll;

@@ -43,7 +43,7 @@ bool runScenes() try {
         ~Cleanup() { std::error_code error; fs::remove_all(directory, error); }
     } cleanup{directory};
     AssetRegistry assets{fs::path{CANDY_ASSETS_DIR} / "tests"}; assets.scan();
-    const auto mesh = AssetId::parse("10000000000000000000000000000001");
+    const auto mesh = AssetId::parse("8324f8ea17187fbb0bc4b43864079e98");
     const auto texture = AssetId::parse("10000000000000000000000000000002");
     EntityDescription parent;
     parent.id = {AssetId::parse("20000000000000000000000000000001")};
@@ -61,6 +61,19 @@ bool runScenes() try {
     for (const char* type : {"Transform", "Collider", "Rigidbody"}) { body.components.emplace(type, describe(type)); }
     SceneDocument document{1, "Roundtrip", {child, body, parent}};
     const auto first = directory / "first.yaml", second = directory / "second.yaml", bad = directory / "bad.yaml";
+    const auto oldScene = directory / "legacy.yaml";
+    write(oldScene, R"(version: 1
+name: Legacy
+entities:
+  - id: "20000000000000000000000000000003"
+    parent: "00000000000000000000000000000000"
+    components:
+      Transform: {version: 1, properties: {position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1]}}
+      Collider: {version: 1, properties: {shape: box, extents: [0.5, 0.5, 0.5]}}
+)");
+    const auto migrated = SceneDocument::load(oldScene, &assets);
+    require(migrated.entities.at(0).components.at("Collider") == describe("Collider"),
+        "Legacy collider did not receive default filters");
     document.save(first, &assets);
     const auto loaded = SceneDocument::load(first, &assets);
     std::ranges::sort(document.entities, {}, &EntityDescription::id);

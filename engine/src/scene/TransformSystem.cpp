@@ -3,6 +3,7 @@
 #include "engine/scene/Components.hpp"
 #include "engine/scene/Descriptions.hpp"
 #include "engine/physics/Components.hpp"
+#include "engine/physics/ShapeVisuals.hpp"
 
 namespace engine {
 namespace {
@@ -55,6 +56,11 @@ void updateSubtree(entt::registry& registry, const entt::entity entity, const gl
 glm::mat4 worldMatrix(const entt::registry& registry, entt::entity entity)
 {
     glm::mat4 result{1.0F};
+    // Fit only the primitive itself. Children inherit the pose, not the mesh size.
+    if (entity != entt::null && registry.all_of<RigidBody, AssetRef<PrimitiveAsset>>(entity)) {
+        const auto& body = registry.get<RigidBody>(entity);
+        result = shapeInstanceScale(body.shape, body.extents);
+    }
     while (entity != entt::null) {
         const auto* transform = registry.try_get<Transform>(entity);
         const auto* hierarchy = registry.try_get<Hierarchy>(entity);

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <limits>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -45,5 +46,9 @@ struct Mesh {
         }
     }
 };
+
+// Only vertex/index data. Names and material assignments belong to the model.
+std::vector<Mesh> loadGeometry(const std::filesystem::path& file);
+void saveGeometry(const std::filesystem::path& file, const std::vector<Mesh>& meshes);
 
 } // namespace engine

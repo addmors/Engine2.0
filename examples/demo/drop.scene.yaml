@@ -1,0 +1,48 @@
+version: 1
+name: Drop test
+entities:
+  - id: "80000000000000000000000000000001"
+    parent: "00000000000000000000000000000000"
+    components:
+      Name: {version: 1, properties: {value: Floor}}
+      Transform:
+        version: 1
+        properties: {position: [0, -0.25, 0], rotation: [0, 0, 0], scale: [1, 1, 1]}
+      Primitive: {version: 1, properties: {shape: box}}
+      Material:
+        version: 1
+        properties: {color: [0.15, 0.32, 0.39], texture: "00000000000000000000000000000000", metallic: 0, roughness: 0.65}
+      Collider:
+        version: 2
+        properties: {shape: box, extents: [4, 0.25, 4], layer: 0, mask: 255, trigger: 0}
+  - id: "80000000000000000000000000000002"
+    parent: "00000000000000000000000000000000"
+    components:
+      Name: {version: 1, properties: {value: Cube}}
+      Transform:
+        version: 1
+        properties: {position: [0, 4, 0], rotation: [0, 0, 0], scale: [1, 1, 1]}
+      Primitive: {version: 1, properties: {shape: box}}
+      Material:
+        version: 1
+        properties: {color: [0.94, 0.24, 0.05], texture: "00000000000000000000000000000000", metallic: 0, roughness: 0.65}
+      Collider:
+        version: 2
+        properties: {shape: box, extents: [0.5, 0.5, 0.5], layer: 0, mask: 255, trigger: 0}
+      Rigidbody: {version: 1, properties: {mass: 1, velocity: [0, 0, 0]}}
+  - id: "80000000000000000000000000000003"
+    parent: "00000000000000000000000000000000"
+    components:
+      Name: {version: 1, properties: {value: Camera}}
+      Transform:
+        version: 1
+        properties: {position: [6, 5, 10], rotation: [-16, 31, 0], scale: [1, 1, 1]}
+      Camera: {version: 1, properties: {fov: 45, near: 0.1, far: 500}}
+  - id: "80000000000000000000000000000004"
+    parent: "00000000000000000000000000000000"
+    components:
+      Name: {version: 1, properties: {value: Sun}}
+      Transform:
+        version: 1
+        properties: {position: [0, 0, 0], rotation: [-65, -115, 0], scale: [1, 1, 1]}
+      Light: {version: 1, properties: {color: [1, 0.98, 0.92], intensity: 3.5}}

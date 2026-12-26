@@ -1,0 +1,78 @@
+version: 1
+name: Falling Cubes
+entities:
+  - id: "90000000000000000000000000000001"
+    parent: "00000000000000000000000000000000"
+    components:
+      Name: {version: 1, properties: {value: Platform}}
+      Transform:
+        version: 1
+        properties: {position: [0, -0.25, 0], rotation: [0, 0, 0], scale: [1, 1, 1]}
+      Primitive: {version: 1, properties: {shape: box}}
+      Material:
+        version: 1
+        properties: {color: [0.12, 0.19, 0.28], texture: "00000000000000000000000000000000", metallic: 0, roughness: 0.65}
+      Collider:
+        version: 2
+        properties: {shape: box, extents: [5, 0.25, 3], layer: 0, mask: 255, trigger: 0}
+  - id: "90000000000000000000000000000002"
+    parent: "00000000000000000000000000000000"
+    components:
+      Name: {version: 1, properties: {value: Coral Cube}}
+      Transform:
+        version: 1
+        properties: {position: [-2.4, 2.3, 0.4], rotation: [0, 18, 0], scale: [1, 1, 1]}
+      Primitive: {version: 1, properties: {shape: box}}
+      Material:
+        version: 1
+        properties: {color: [0.98, 0.14, 0.055], texture: "00000000000000000000000000000000", metallic: 0, roughness: 0.65}
+      Collider:
+        version: 2
+        properties: {shape: box, extents: [0.75, 0.75, 0.75], layer: 0, mask: 255, trigger: 0}
+      Rigidbody: {version: 1, properties: {mass: 1, velocity: [0, 0, 0]}}
+  - id: "90000000000000000000000000000003"
+    parent: "00000000000000000000000000000000"
+    components:
+      Name: {version: 1, properties: {value: Gold Cube}}
+      Transform:
+        version: 1
+        properties: {position: [0, 4.2, -0.5], rotation: [12, -20, 8], scale: [1, 1, 1]}
+      Primitive: {version: 1, properties: {shape: box}}
+      Material:
+        version: 1
+        properties: {color: [1, 0.57, 0.035], texture: "00000000000000000000000000000000", metallic: 0, roughness: 0.65}
+      Collider:
+        version: 2
+        properties: {shape: box, extents: [0.75, 0.75, 0.75], layer: 0, mask: 255, trigger: 0}
+      Rigidbody: {version: 1, properties: {mass: 1, velocity: [0, 0, 0]}}
+  - id: "90000000000000000000000000000004"
+    parent: "00000000000000000000000000000000"
+    components:
+      Name: {version: 1, properties: {value: Azure Cube}}
+      Transform:
+        version: 1
+        properties: {position: [2.4, 6, 0.3], rotation: [-9, 25, 12], scale: [1, 1, 1]}
+      Primitive: {version: 1, properties: {shape: box}}
+      Material:
+        version: 1
+        properties: {color: [0.045, 0.42, 1], texture: "00000000000000000000000000000000", metallic: 0, roughness: 0.65}
+      Collider:
+        version: 2
+        properties: {shape: box, extents: [0.75, 0.75, 0.75], layer: 0, mask: 255, trigger: 0}
+      Rigidbody: {version: 1, properties: {mass: 1, velocity: [0, 0, 0]}}
+  - id: "90000000000000000000000000000005"
+    parent: "00000000000000000000000000000000"
+    components:
+      Name: {version: 1, properties: {value: Camera}}
+      Transform:
+        version: 1
+        properties: {position: [5, 7, 14], rotation: [-17, 20, 0], scale: [1, 1, 1]}
+      Camera: {version: 1, properties: {fov: 45, near: 0.1, far: 500}}
+  - id: "90000000000000000000000000000006"
+    parent: "00000000000000000000000000000000"
+    components:
+      Name: {version: 1, properties: {value: Sun}}
+      Transform:
+        version: 1
+        properties: {position: [0, 0, 0], rotation: [-65, -115, 0], scale: [1, 1, 1]}
+      Light: {version: 1, properties: {color: [1, 0.98, 0.92], intensity: 3.5}}

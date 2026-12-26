@@ -15,3 +15,6 @@ target_link_libraries(blendmap_gen PRIVATE
 set_target_properties(blendmap_gen PROPERTIES
     VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
+
+add_executable(model_upgrade ModelUpgrade.cpp)
+target_link_libraries(model_upgrade PRIVATE engine candy_warnings)

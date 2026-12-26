@@ -49,14 +49,17 @@ namespace engine
             {"Environment", 1, {{"ambient", glm::vec3{0.40F, 0.42F, 0.48F}, "linear RGB"}}},
             {"Light", 1, {{"color", glm::vec3{1}, "linear RGB"}, {"intensity", 1.0F, "relative"}}},
             {"Rigidbody", 1, {{"mass", 1.0F, "kg (0 = static)"}, {"velocity", glm::vec3{0}, "m/s"}}},
-            {"Collider", 1, {{"shape", std::string{"box"}, "box/sphere/cylinder"}, {"extents", glm::vec3{0.5F}, "m: box half extents; sphere x radius; cylinder x radius/y half height"}}},
+            {"Collider", 2, {{"shape", std::string{"box"}, "box/sphere/cylinder"},
+                             {"extents", glm::vec3{0.5F}, "m: box half extents; sphere x radius; cylinder x radius/y half height"},
+                             {"layer", 0.0F, "index 0-7"}, {"mask", 255.0F, "bits 0-7"}, {"trigger", 0.0F, "0 or 1"}}},
         };
         return specs;
     }
     ComponentDescription describe(const std::string &type)
     {
-        ComponentDescription result{type};
-        for (const auto &field : spec(type).fields)
+        const auto &schema = spec(type);
+        ComponentDescription result{type, schema.version};
+        for (const auto &field : schema.fields)
         {
             result.properties.emplace(field.name, field.initial);
         }
@@ -128,11 +131,36 @@ namespace engine
         }
         if (c.type == "Collider")
         {
+            const auto integer = [&](const char *key, float maximum) {
+                const float value = get<float>(c, key);
+                check(value >= 0 && value <= maximum && value == std::floor(value), std::string{"invalid collider "} + key);
+            };
+            integer("layer", 7);
+            integer("mask", 255);
+            integer("trigger", 1);
             const auto &shape = get<std::string>(c, "shape");
             check(shape == "box" || shape == "sphere" || shape == "cylinder", "collider shape");
             const auto extents = get<glm::vec3>(c, "extents");
             check(glm::all(glm::greaterThanEqual(extents, glm::vec3{0})) && extents.x > 0 && (shape == "sphere" || extents.y > 0) && (shape != "box" || extents.z > 0), "collider extents");
         }
+    }
+    PhysicsBodyDesc describeBody(const EntityDescription &description)
+    {
+        const auto &c = description.components;
+        const auto &collider = c.at("Collider");
+        const auto &shape = get<std::string>(collider, "shape");
+        PhysicsBodyDesc body;
+        body.shape = shape == "box" ? PhysicsBodyDesc::Shape::Box : shape == "sphere" ? PhysicsBodyDesc::Shape::Sphere
+                                                                                      : PhysicsBodyDesc::Shape::Cylinder;
+        body.position = get<glm::vec3>(c.at("Transform"), "position");
+        body.rotation = glm::quat(glm::radians(get<glm::vec3>(c.at("Transform"), "rotation")));
+        body.extents = get<glm::vec3>(collider, "extents");
+        body.mass = c.contains("Rigidbody") ? get<float>(c.at("Rigidbody"), "mass") : 0;
+        body.initialVelocity = c.contains("Rigidbody") ? get<glm::vec3>(c.at("Rigidbody"), "velocity") : glm::vec3{0};
+        body.layer = static_cast<unsigned>(get<float>(collider, "layer"));
+        body.mask = static_cast<unsigned>(get<float>(collider, "mask"));
+        body.trigger = get<float>(collider, "trigger") != 0;
+        return body;
     }
     void setProperty(ComponentDescription &c, const std::string &field, PropertyValue value)
     {
@@ -222,7 +250,7 @@ namespace engine
                 check(c.contains("Transform"), "Collider requires Transform");
                 check(!entity.parent, "physics must be a root");
                 const auto &t = c.at("Transform");
-                check(get<glm::vec3>(t, "scale") == glm::vec3{1} && get<glm::vec3>(t, "rotation") == glm::vec3{0}, "physics requires unit scale and zero rotation in this version");
+                check(get<glm::vec3>(t, "scale") == glm::vec3{1}, "physics requires unit scale");
             }
         }
         for (const auto &entity : entities)
@@ -295,15 +323,7 @@ namespace engine
                 }
                 if (c.contains("Collider"))
                 {
-                    const auto &collider = c.at("Collider");
-                    const auto shape = get<std::string>(collider, "shape");
-                    PhysicsBodyDesc body;
-                    body.shape = shape == "box" ? PhysicsBodyDesc::Shape::Box : shape == "sphere" ? PhysicsBodyDesc::Shape::Sphere
-                                                                                                  : PhysicsBodyDesc::Shape::Cylinder;
-                    body.position = transform.position();
-                    body.extents = get<glm::vec3>(collider, "extents");
-                    body.mass = c.contains("Rigidbody") ? get<float>(c.at("Rigidbody"), "mass") : 0;
-                    body.initialVelocity = c.contains("Rigidbody") ? get<glm::vec3>(c.at("Rigidbody"), "velocity") : glm::vec3{0};
+                    const auto body = describeBody(description);
                     // Install the ownership hook before allocating the body.
                     auto &owned = registry.emplace<RigidBody>(entity);
                     owned.shape = body.shape;
@@ -362,7 +382,7 @@ namespace engine
             if (const auto *body = registry.try_get<RigidBody>(entity))
             {
                 scene.physics()->world()->GetBodyInterface().SetPositionAndRotation(
-                    body->body, toPhysics(transform.position()), JPH::Quat::sIdentity(), JPH::EActivation::Activate);
+                    body->body, toPhysics(transform.position()), toPhysics(transform.rotation()), JPH::EActivation::Activate);
                 registry.get<WorldTransform>(entity).matrix = transform.modelMatrix();
             }
             std::swap(previous, description);

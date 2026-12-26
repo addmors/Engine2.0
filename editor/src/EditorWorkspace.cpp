@@ -126,6 +126,9 @@ namespace editor::detail
                 ImGui::TextUnformatted("Shift+click adds/removes objects. Drag gizmo to transform the group.");
                 ImGui::EndMenu();
             }
+            ImGui::BeginDisabled(state.manipulating || state.editingMaterial);
+            if (ImGui::Button("Play")) { m_callbacks.play(); }
+            ImGui::EndDisabled();
             const float projectWidth = ImGui::CalcTextSize(state.projectName.c_str()).x;
             if (ImGui::GetContentRegionAvail().x > projectWidth + 30)
             {

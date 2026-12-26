@@ -7,6 +7,9 @@
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 #include <Jolt/Physics/Collision/CollideShape.h>
+#include <Jolt/Physics/Collision/ContactListener.h>
+#include <Jolt/Physics/Collision/RayCast.h>
+#include <Jolt/Physics/Collision/CastResult.h>
 #include <Jolt/Physics/Collision/ShapeCast.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/CylinderShape.h>
@@ -15,6 +18,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
+#include <mutex>
 #include <optional>
 #include <stdexcept>
 #include <thread>
@@ -47,12 +52,18 @@ std::shared_ptr<Runtime> acquireRuntime()
     return runtime;
 }
 
+// Keep the existing two-bit role. Zero upper bits mean layer 0, all enabled,
+// including for terrain, characters and ragdolls created outside spawnBody.
+unsigned role(JPH::ObjectLayer layer) { return layer & 3U; }
+unsigned layerBit(JPH::ObjectLayer layer) { return 1U << ((layer >> 2) & 7U); }
+unsigned allowed(JPH::ObjectLayer layer) { return (layer >> 5) ^ 255U; }
+
 class BroadPhaseLayers final : public JPH::BroadPhaseLayerInterface {
 public:
     JPH::uint GetNumBroadPhaseLayers() const override { return 2; }
     JPH::BroadPhaseLayer GetBroadPhaseLayer(JPH::ObjectLayer layer) const override
     {
-        return JPH::BroadPhaseLayer(layer == PhysicsLayers::NonMoving ? 0 : 1);
+        return JPH::BroadPhaseLayer(role(layer) == PhysicsLayers::NonMoving ? 0 : 1);
     }
 #if defined(JPH_EXTERNAL_PROFILE) || defined(JPH_PROFILE_ENABLED)
     const char* GetBroadPhaseLayerName(JPH::BroadPhaseLayer layer) const override
@@ -65,19 +76,65 @@ class ObjectPairs final : public JPH::ObjectLayerPairFilter {
 public:
     bool ShouldCollide(JPH::ObjectLayer a, JPH::ObjectLayer b) const override
     {
-        if (a == PhysicsLayers::NonMoving && b == PhysicsLayers::NonMoving) return false;
-        if ((a == PhysicsLayers::Character && b == PhysicsLayers::Ragdoll)
-            || (b == PhysicsLayers::Character && a == PhysicsLayers::Ragdoll)) return false;
-        return true;
+        if (role(a) == PhysicsLayers::NonMoving && role(b) == PhysicsLayers::NonMoving) return false;
+        if ((role(a) == PhysicsLayers::Character && role(b) == PhysicsLayers::Ragdoll)
+            || (role(b) == PhysicsLayers::Character && role(a) == PhysicsLayers::Ragdoll)) return false;
+        return (allowed(a) & layerBit(b)) && (allowed(b) & layerBit(a));
     }
 };
 class ObjectBroadPhase final : public JPH::ObjectVsBroadPhaseLayerFilter {
 public:
     bool ShouldCollide(JPH::ObjectLayer layer, JPH::BroadPhaseLayer broad) const override
     {
-        return layer != PhysicsLayers::NonMoving || broad.GetValue() == 1;
+        return role(layer) != PhysicsLayers::NonMoving || broad.GetValue() == 1;
     }
 };
+class RayBodies final : public JPH::BodyFilter {
+public:
+    RayBodies(unsigned mask, bool triggers) : m_mask(mask), m_triggers(triggers) {}
+    bool ShouldCollideLocked(const JPH::Body& body) const override
+    {
+        return (m_mask & layerBit(body.GetObjectLayer())) && (m_triggers || !body.IsSensor());
+    }
+private:
+    unsigned m_mask;
+    bool m_triggers;
+};
+
+// Jolt runs callbacks on worker threads with bodies locked. Only collect IDs,
+// coalescing multiple subshape contacts into one enter/exit per body pair.
+class Contacts final : public JPH::ContactListener {
+public:
+    void OnContactAdded(const JPH::Body& a, const JPH::Body& b, const JPH::ContactManifold&,
+                        JPH::ContactSettings&) override
+    {
+        const auto key = pair(a.GetID(), b.GetID());
+        std::lock_guard lock(m_mutex);
+        auto& state = m_active[key];
+        if (state.m_count++ == 0) {
+            state.m_trigger = a.IsSensor() || b.IsSensor();
+            m_events.push_back({key.first, key.second, true, state.m_trigger});
+        }
+    }
+    void OnContactRemoved(const JPH::SubShapeIDPair& ids) override
+    {
+        const auto key = pair(ids.GetBody1ID(), ids.GetBody2ID());
+        std::lock_guard lock(m_mutex);
+        const auto it = m_active.find(key);
+        if (it != m_active.end() && --it->second.m_count == 0) {
+            m_events.push_back({key.first, key.second, false, it->second.m_trigger});
+            m_active.erase(it);
+        }
+    }
+    std::vector<PhysicsWorld::ContactEvent> m_events;
+private:
+    using Pair = std::pair<JPH::BodyID, JPH::BodyID>;
+    static Pair pair(JPH::BodyID a, JPH::BodyID b) { return a < b ? Pair{a, b} : Pair{b, a}; }
+    struct State { unsigned m_count = 0; bool m_trigger = false; };
+    std::map<Pair, State> m_active;
+    std::mutex m_mutex;
+};
+
 class HandBodies final : public JPH::BodyFilter {
 public:
     bool ShouldCollideLocked(const JPH::Body& body) const override
@@ -96,6 +153,7 @@ struct PhysicsWorld::Impl {
     JPH::TempAllocatorImpl allocator{16 * 1024 * 1024};
     JPH::JobSystemThreadPool jobs{JPH::cMaxPhysicsJobs, JPH::cMaxPhysicsBarriers,
         static_cast<int>(std::clamp(std::thread::hardware_concurrency(), 2U, 5U) - 1U)};
+    Contacts m_contacts;
     JPH::PhysicsSystem system;
     std::vector<JPH::BodyID> bodies;
     std::vector<PlayerController*> characters;
@@ -105,6 +163,7 @@ struct PhysicsWorld::Impl {
     Impl()
     {
         system.Init(65536, 0, 65536, 16384, broadLayers, objectBroad, objectPairs);
+        system.SetContactListener(&m_contacts);
         system.SetGravity(JPH::Vec3(0.0F, -9.81F, 0.0F));
     }
     ~Impl()
@@ -169,6 +228,7 @@ JPH::BodyID PhysicsWorld::addStaticTerrain(const Terrain& terrain)
 
 JPH::BodyID PhysicsWorld::spawnBody(const PhysicsBodyDesc& desc)
 {
+    if (desc.layer > 7 || desc.mask > 255) throw std::invalid_argument("Invalid physics layer or mask");
     JPH::RefConst<JPH::Shape> shape;
     switch (desc.shape) {
     case PhysicsBodyDesc::Shape::Sphere:
@@ -184,15 +244,17 @@ JPH::BodyID PhysicsWorld::spawnBody(const PhysicsBodyDesc& desc)
         break;
     }
     const bool dynamic = desc.mass > 0.0F;
-    JPH::BodyCreationSettings settings(shape, toPhysics(desc.position), JPH::Quat::sIdentity(),
-        dynamic ? JPH::EMotionType::Dynamic : JPH::EMotionType::Static,
-        dynamic ? PhysicsLayers::Moving : PhysicsLayers::NonMoving);
+    const auto layer = static_cast<JPH::ObjectLayer>((dynamic ? PhysicsLayers::Moving : PhysicsLayers::NonMoving)
+        | (desc.layer << 2) | ((255U ^ desc.mask) << 5));
+    JPH::BodyCreationSettings settings(shape, toPhysics(desc.position), toPhysics(desc.rotation),
+        dynamic ? JPH::EMotionType::Dynamic : JPH::EMotionType::Static, layer);
+    settings.mIsSensor = desc.trigger;
     settings.mUserData = static_cast<JPH::uint64>(desc.shape);
     settings.mLinearVelocity = toPhysics(desc.initialVelocity);
     if (dynamic) {
         settings.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
         settings.mMassPropertiesOverride.mMass = desc.mass;
-        settings.mMotionQuality = JPH::EMotionQuality::LinearCast;
+        if (!desc.trigger) settings.mMotionQuality = JPH::EMotionQuality::LinearCast;
     }
     settings.mLinearDamping = 0.0F;
     settings.mAngularDamping = desc.shape == PhysicsBodyDesc::Shape::Box ? 0.0F : 0.5F;
@@ -228,20 +290,46 @@ void PhysicsWorld::unregisterCharacter(PlayerController* character)
 {
     std::erase(m_impl->characters, character);
 }
-void PhysicsWorld::step(float deltaSeconds)
+void PhysicsWorld::step(float deltaSeconds, const std::function<void(float)>& beforeStep)
 {
+    m_impl->m_contacts.m_events.clear();
     if (!std::isfinite(deltaSeconds) || deltaSeconds <= 0.0F) return;
     constexpr double fixed = static_cast<double>(fixedStepTime());
-    m_impl->remainder += deltaSeconds;
+    // The float frame cap rounds just below five double-precision ticks.
+    m_impl->remainder += deltaSeconds >= 5 * fixedStepTime() ? 5 * fixed : deltaSeconds;
     const double requested = std::floor(m_impl->remainder / fixed);
     m_impl->remainder -= requested * fixed;
-    const int steps = static_cast<int>(std::min(requested, 5.0));
+    const int steps = static_cast<int>(requested);
     for (int i = 0; i < steps; ++i) {
+        if (beforeStep) beforeStep(fixedStepTime());
         for (PlayerController* character : m_impl->characters) character->step(fixedStepTime());
         const auto error = m_impl->system.Update(fixedStepTime(), 1, &m_impl->allocator, &m_impl->jobs);
         if (error != JPH::EPhysicsUpdateError::None)
             throw std::runtime_error("Jolt physics update capacity exhausted");
     }
+}
+
+const std::vector<PhysicsWorld::ContactEvent>& PhysicsWorld::contacts() const
+{
+    return m_impl->m_contacts.m_events;
+}
+
+std::optional<PhysicsWorld::RayHit> PhysicsWorld::raycast(glm::vec3 from, glm::vec3 to,
+    unsigned mask, bool includeTriggers) const
+{
+    const auto delta = to - from;
+    const float lengthSquared = glm::dot(delta, delta);
+    if (!std::isfinite(lengthSquared) || lengthSquared <= 0.0F) return std::nullopt;
+    const auto& system = m_impl->system;
+    const JPH::RRayCast ray{toPhysics(from), toPhysics(delta)};
+    JPH::RayCastResult hit;
+    if (!system.GetNarrowPhaseQuery().CastRay(ray, hit, {}, {}, RayBodies{mask, includeTriggers}))
+        return std::nullopt;
+    JPH::BodyLockRead lock(system.GetBodyLockInterface(), hit.mBodyID);
+    if (!lock.Succeeded()) return std::nullopt;
+    const auto point = ray.GetPointOnRay(hit.mFraction);
+    const auto normal = lock.GetBody().GetWorldSpaceSurfaceNormal(hit.mSubShapeID2, point);
+    return RayHit{hit.mBodyID, physicsToGlm(point), physicsToGlm(normal), hit.mFraction, lock.GetBody().IsSensor()};
 }
 
 std::vector<PhysicsWorld::BodySnapshot> PhysicsWorld::snapshots() const

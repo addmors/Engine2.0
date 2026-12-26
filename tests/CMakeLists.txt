@@ -4,6 +4,9 @@ add_executable(candy_tests
     src/VulkanSmoke.cpp
     src/TestRuntime.cpp
     src/EditorSelfTest.cpp
+    src/ContactSelfTest.cpp
+    src/RuntimeSelfTest.cpp
+    src/ModelImportSelfTest.cpp
     src/RendererScene.cpp
     src/PickingSelfTest.cpp
     src/RhiSelfTest.cpp

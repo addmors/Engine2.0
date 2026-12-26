@@ -38,7 +38,7 @@ namespace engine
             throw std::runtime_error("Expected one material mapping");
         }
         const auto root = documents.front();
-        auto fields = std::set<std::string>{"version", "color", "metallic", "roughness"};
+        auto fields = std::set<std::string>{"version", "color", "metallic", "roughness", "name", "specular"};
         for (const auto key : materialMapKeys)
         {
             fields.emplace(key);
@@ -66,6 +66,8 @@ namespace engine
                 material.m_maps[i] = AssetId::parse(value.as<std::string>());
             }
         }
+        if (root["name"]) { material.m_name = root["name"].as<std::string>(); }
+        if (root["specular"]) { material.m_specular = AssetId::parse(root["specular"].as<std::string>()); }
         validateMaterial(material);
         return material;
     }
@@ -82,8 +84,11 @@ namespace engine
             << YAML::Key << "roughness" << YAML::Value << m_pbr.roughness;
         for (size_t i = 0; i < materialMapCount; ++i)
         {
+            if (!m_maps[i]) { continue; }
             out << YAML::Key << std::string{materialMapKeys[i]} << YAML::Value << YAML::DoubleQuoted << m_maps[i].string();
         }
+        if (!m_name.empty()) { out << YAML::Key << "name" << YAML::Value << m_name; }
+        if (m_specular) { out << YAML::Key << "specular" << YAML::Value << m_specular.string(); }
         out << YAML::EndMap;
         if (!out.good())
         {
@@ -150,6 +155,14 @@ namespace engine
         }
         return {id, slot};
     }
+    std::array<const TextureAsset*, 3> ModelAsset::skinMaps(size_t material) const
+    {
+        const auto* asset = m_materials.at(material).get();
+        if (!asset) { throw std::runtime_error("Missing skin material"); }
+        return {asset->m_maps[static_cast<size_t>(MaterialMap::Albedo)].get(),
+                asset->m_maps[static_cast<size_t>(MaterialMap::Normal)].get(), asset->m_specular.get()};
+    }
+
     AssetRef<ModelAsset> AssetStore::model(const AssetId &id)
     {
         auto &slot = m_models[id];
@@ -164,16 +177,12 @@ namespace engine
         slot->state = AssetState::Loading;
         try
         {
-            if (m_registry.find(id).type != AssetType::Model)
+            if (m_registry.find(id).type != AssetType::Model ||
+                !m_registry.source(id).filename().string().ends_with(".model.yaml"))
             {
-                throw std::runtime_error("Asset type mismatch: expected model");
+                throw std::runtime_error("Expected a Candy .model.yaml resource");
             }
-            auto model = Model::loadFromFile(m_registry.source(id).string());
-            if (!model)
-            {
-                throw std::runtime_error(model.error().message);
-            }
-            slot->data.emplace(ModelAsset{std::move(*model), {}});
+            slot->data.emplace(Model::decode(YAML::LoadFile(m_registry.source(id).string()), m_registry, *this));
             auto &data = *slot->data;
             data.gpu.reserve(data.cpu.meshes().size());
             if (m_renderer)
@@ -192,14 +201,7 @@ namespace engine
         }
         catch (const std::exception &error)
         {
-            if (m_renderer && slot->data)
-            {
-                for (auto handle : slot->data->gpu)
-                {
-                    m_renderer->releaseMesh(handle);
-                }
-            }
-            slot->data.reset();
+            releaseModel(*slot);
             slot->error = "Asset " + id.string() + ": " + error.what();
             slot->state = AssetState::Failed;
         }
@@ -207,7 +209,13 @@ namespace engine
     }
     MaterialAsset AssetStore::resolveMaterial(const MaterialDefinition &definition)
     {
-        MaterialAsset asset{definition, {}};
+        MaterialAsset asset{definition, {}, {}};
+        if (definition.m_specular)
+        {
+            if (m_registry.find(definition.m_specular).srgb) { throw std::runtime_error("Expected linear specular map"); }
+            asset.m_specular = texture(definition.m_specular);
+            if (!asset.m_specular.get()) { throw std::runtime_error(asset.m_specular.error()); }
+        }
         for (size_t i = 0; i < materialMapCount; ++i)
         {
             const auto &id = definition.m_maps[i];
@@ -363,6 +371,14 @@ namespace engine
         }
         slot = {};
     }
+    void AssetStore::releaseModel(AssetSlot<ModelAsset> &slot)
+    {
+        if (slot.data && m_renderer)
+        {
+            for (const auto handle : slot.data->gpu) { m_renderer->releaseMesh(handle); }
+        }
+        slot = {};
+    }
     void AssetStore::release(const AssetId &id)
     {
         if (const auto it = m_materials.find(id); it != m_materials.end())
@@ -410,15 +426,7 @@ namespace engine
         }
         if (const auto it = m_models.find(id); it != m_models.end())
         {
-            auto &slot = *it->second;
-            if (slot.data && m_renderer)
-            {
-                for (auto handle : slot.data->gpu)
-                {
-                    m_renderer->releaseMesh(handle);
-                }
-            }
-            slot = {};
+            releaseModel(*it->second);
         }
     }
     AssetRef<PrimitiveAsset> AssetStore::primitive(const std::string &shape)

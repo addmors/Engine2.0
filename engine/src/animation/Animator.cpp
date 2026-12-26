@@ -294,7 +294,7 @@ void Animator::composePose(const Pose& pose, std::vector<glm::mat4>& globals,
     std::vector<glm::mat4>& palette) const
 {
     // Single space for the whole rig: the loader keeps the scene in the file's
-    // own units (no assimp unit wrap — see Model::loadFromFile), so the node
+    // own units (no assimp unit wrap — see AssimpImport.cpp), so the node
     // hierarchy, the vertices and the skin offset matrices all live in the
     // same centimeters and the palette is simply global * inverseBind.
     globals.resize(m_nodes.size(), glm::mat4{1.0F});

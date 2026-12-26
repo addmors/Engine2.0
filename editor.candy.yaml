@@ -1,0 +1,11 @@
+version: 1
+name: Falling Cubes
+asset_root: examples/editor/assets
+startup_scene: examples/editor/cubes.scene.yaml
+cache_root: .candy/cache
+build_root: .candy/build
+window:
+    title: Candy Editor
+    width: 1920
+    height: 1080
+    resizable: true

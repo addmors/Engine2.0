@@ -27,6 +27,16 @@ namespace engine
             return match;
         }
 
+        void applyMaterial(MeshDraw &draw, const MaterialAsset &material)
+        {
+            draw.color = material.m_definition.m_color;
+            draw.material = material.m_definition.m_pbr;
+            for (size_t i = 0; i < materialMapCount; ++i)
+            {
+                if (const auto *texture = material.m_maps[i].get()) { draw.m_maps[i] = texture->gpu; }
+            }
+        }
+
         MeshDraw surfaceDraw(const entt::registry &registry, entt::entity entity)
         {
             MeshDraw draw;
@@ -38,15 +48,7 @@ namespace engine
             }
             if (const auto *material = surface->m_material.get())
             {
-                draw.color = material->m_definition.m_color;
-                draw.material = material->m_definition.m_pbr;
-                for (size_t i = 0; i < materialMapCount; ++i)
-                {
-                    if (const auto *texture = material->m_maps[i].get())
-                    {
-                        draw.m_maps[i] = texture->gpu;
-                    }
-                }
+                applyMaterial(draw, *material);
                 return draw;
             }
             const auto &components = registry.get<EntityDescription>(entity).components;
@@ -132,10 +134,17 @@ namespace engine
         {
             if (const auto *model = ref.get())
             {
-                auto draw = surfaceDraw(registry, entity);
-                for (const auto mesh : model->gpu)
+                const auto surface = surfaceDraw(registry, entity);
+                const bool useImported = !registry.all_of<SceneSurface>(entity);
+                for (size_t i = 0; i < model->gpu.size(); ++i)
                 {
-                    draw.mesh = mesh;
+                    auto draw = surface;
+                    draw.mesh = model->gpu[i];
+                    const auto material = model->cpu.meshes()[i].materialIndex;
+                    if (useImported)
+                    {
+                        if (const auto *asset = model->m_materials.at(material).get()) { applyMaterial(draw, *asset); }
+                    }
                     renderer.draw(draw);
                 }
             }

@@ -62,11 +62,16 @@ void Window::setInputListener(Input* input)
 {
     m_input = input;
     if (m_input != nullptr) {
+        glfwSetWindowFocusCallback(m_window, [](GLFWwindow* window, int focused) {
+            auto* self = static_cast<Window*>(glfwGetWindowUserPointer(window));
+            if (!focused && self && self->m_input) { self->m_input->resetState(); }
+        });
         glfwSetKeyCallback(m_window, keyCallback);
         glfwSetCursorPosCallback(m_window, cursorPosCallback);
         glfwSetMouseButtonCallback(m_window, mouseButtonCallback);
         glfwSetScrollCallback(m_window, scrollCallback);
     } else {
+        glfwSetWindowFocusCallback(m_window, nullptr);
         glfwSetKeyCallback(m_window, nullptr);
         glfwSetCursorPosCallback(m_window, nullptr);
         glfwSetMouseButtonCallback(m_window, nullptr);

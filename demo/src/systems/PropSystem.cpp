@@ -1,16 +1,10 @@
 #include "engine/physics/Components.hpp"
-#include "components/GameplayTags.hpp"
 #include "systems/PropSystem.hpp"
 
-#include <glm/gtc/matrix_transform.hpp>
-#include <glm/gtc/quaternion.hpp>
-
-#include <engine/scene/Components.hpp>
 #include <engine/scene/Scene.hpp>
 #include <engine/scene/Descriptions.hpp>
 
 #include "RenderAssets.hpp"
-#include "ShapeVisuals.hpp"
 
 namespace game {
 
@@ -24,36 +18,18 @@ entt::entity spawnProp(engine::Scene& scene, engine::AssetStore& assets, const e
     engine::setProperty(description.components.at("Transform"), "position", desc.position);
     const auto shape = desc.shape == engine::PhysicsBodyDesc::Shape::Box ? "box"
         : desc.shape == engine::PhysicsBodyDesc::Shape::Sphere ? "sphere" : "cylinder";
-    engine::setProperty(description.components.at("Collider"), "shape", std::string{shape});
-    engine::setProperty(description.components.at("Collider"), "extents", desc.extents);
+    auto& collider = description.components.at("Collider");
+    engine::setProperty(collider, "shape", std::string{shape});
+    engine::setProperty(collider, "extents", desc.extents);
+    engine::setProperty(collider, "layer", static_cast<float>(desc.layer));
+    engine::setProperty(collider, "mask", static_cast<float>(desc.mask));
+    engine::setProperty(collider, "trigger", desc.trigger ? 1.0F : 0.0F);
     engine::setProperty(description.components.at("Rigidbody"), "mass", desc.mass);
     engine::setProperty(description.components.at("Rigidbody"), "velocity", desc.initialVelocity);
     engine::setProperty(description.components.at("Primitive"), "shape", std::string{shape});
     engine::setProperty(description.components.at("Material"), "color", RenderAssets::colorFor(desc.shape));
     engine::setProperty(description.components.at("Material"), "roughness", 0.6F);
-    const entt::entity entity = engine::instantiateRoot(scene, description, &assets);
-    scene.registry().emplace<PropTag>(entity);
-    return entity;
-}
-
-void syncPropTransforms(engine::Scene& scene)
-{
-    auto& registry = scene.registry();
-    auto view = registry.view<const engine::RigidBody, engine::WorldTransform>();
-    for (const auto [entity, body, world] : view.each()) {
-        if (body.body.IsInvalid() || scene.physics() == nullptr) {
-            continue;
-        }
-        const auto& interface = scene.physics()->world()->GetBodyInterface();
-        JPH::RVec3 position;
-        JPH::Quat rotation;
-        interface.GetPositionAndRotation(body.body, position, rotation);
-        world.matrix = glm::translate(glm::mat4{1.0F}, engine::physicsToGlm(position))
-            * glm::mat4_cast(engine::physicsToGlm(rotation));
-        if (registry.all_of<PropTag>(entity)) {
-            world.matrix *= shapeInstanceScale(body.shape, body.extents);
-        }
-    }
+    return engine::instantiateRoot(scene, description, &assets);
 }
 
 } // namespace game

@@ -16,12 +16,6 @@ namespace game {
 void DemoSession::update()
 {
     DebugSettings& settings = m_registry.ctx().get<DebugSettings>();
-    m_input.beginFrame();
-    engine::Window::pollEvents();
-    // Pump the queued key edges: the animation-switching callbacks fire
-    // here, so a press cross-fades the avatar within this same frame,
-    // before update() below samples the pose.
-    m_input.dispatchActions();
     if (m_window.keyPressed(GLFW_KEY_ESCAPE)) {
         m_window.requestClose();
     }
@@ -64,11 +58,6 @@ void DemoSession::update()
                 playerComponent->controller->update(m_input, deltaSeconds, m_camera.forward(), m_camera.right());
             }
         }
-        m_physics->step(deltaSeconds); // the ragdoll bodies keep simulating
-
-        // Spawn keys (B/C/N) like the 2017 build: from the camera into the
-        // scene. Each spawn is a real entity now â€” the body, the transform
-        // and the visual are created and destroyed together.
         const glm::vec3 spawnPoint = m_camera.m_target + m_camera.forward() * 3.0F + glm::vec3{0.0F, 3.0F, 0.0F};
         const glm::vec3 spawnVelocity = m_camera.forward() * 8.0F + glm::vec3{0.0F, 4.0F, 0.0F};
         if (m_input.pressed(GLFW_KEY_B)) {
@@ -85,24 +74,18 @@ void DemoSession::update()
         }
     }
 
-    // Camera follows the avatar: the ragdoll's hips while it owns the
-    // pose, otherwise the capsule center.
-    m_camera.m_target = game::avatarCameraTarget(m_scene, m_avatar);
-    if (m_input.pressed(GLFW_KEY_F)) {
-        m_camera.recenter(); // drop the pan offset, frame the target again
-    }
-    m_camera.update(deltaSeconds); // damp the rendered rig toward the desired state
-
-    // Avatar transform for this frame: capsule bottom (or the frozen
-    // ragdoll pose) plus the model-space fit and the camera yaw. Computed
-    // BEFORE the animation update â€” the IK pass maps its target into node
-    // space through exactly this matrix.
-    game::updateAvatarWorldTransform(m_scene, m_avatar, m_camera.renderedYaw());
-
-    // Ragdoll update, or clip sampling followed by the arm reach and the
-    // foot plant.
-    game::updateAvatarAnimation(m_scene, m_avatar, m_camera, m_input, deltaSeconds);
-
+    m_runtime.advance(deltaSeconds, {
+        .update = [this](float dt) {
+            m_camera.m_target = game::avatarCameraTarget(m_scene, m_avatar);
+            if (m_input.pressed(GLFW_KEY_F)) { m_camera.recenter(); }
+            m_camera.update(dt);
+            // IK needs the capsule pose before sampling animation.
+            game::updateAvatarWorldTransform(m_scene, m_avatar, m_camera.renderedYaw());
+        },
+        .animation = [this](float dt) {
+            game::updateAvatarAnimation(m_scene, m_avatar, m_camera, m_input, dt);
+        }
+    });
 }
 
 } // namespace game

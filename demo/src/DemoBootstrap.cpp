@@ -1,7 +1,6 @@
 #include "engine/renderers/Components.hpp"
 #include "engine/physics/Components.hpp"
 #include "engine/animation/Components.hpp"
-#include "engine/assets/Components.hpp"
 #include "components/GameplayTags.hpp"
 #include "DemoSession.hpp"
 #include "RenderAssets.hpp"
@@ -9,7 +8,6 @@
 #include "systems/AvatarSystem.hpp"
 #include "systems/DebugSettings.hpp"
 #include <engine/animation/Animator.hpp>
-#include <engine/assets/Image.hpp>
 #include <engine/assets/Model.hpp>
 #include <engine/core/Input.hpp>
 #include <engine/core/Log.hpp>
@@ -22,12 +20,8 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
-#include <expected>
-#include <filesystem>
-#include <future>
 #include <memory>
 #include <stdexcept>
-#include <utility>
 
 namespace game {
 
@@ -52,51 +46,8 @@ void DemoSession::bootstrap()
     });
 
     {
-        const std::filesystem::path assetsDir{CANDY_ASSETS_DIR};
-        const auto decodeTexture = [](const std::filesystem::path& path) {
-            return std::async(std::launch::async, [path] {
-                return engine::loadImage(path.string(), 4);
-            });
-        };
-        const auto uploadImage = [this](const auto& image, bool srgb) {
-            if (!image) {
-                throw std::runtime_error(image.error().message);
-            }
-            return m_renderer.createTexture(*image, srgb);
-        };
         engine::Log::info("Scene '{}' loaded: {} entities from {}", m_document.name,
             m_document.entities.size(), m_project.startupScene.string());
-        // Assimp uses an independent importer per read. Keep all renderer and
-        // registry operations on the main thread while the rig loads.
-        auto dragonLoad = std::async(std::launch::async, [assetsDir, decodeTexture] {
-            const auto begin = std::chrono::steady_clock::now();
-            auto dragon = engine::Model::loadFromFile(
-                (assetsDir / "objects/dragon/ganfaul_m_aure.dae").generic_string());
-            std::array<std::expected<engine::ImageData, engine::AssetError>, 3> images;
-            if (dragon) {
-                for (const char* clip : {"Idle.dae", "Walking.dae", "Walking Backwards.dae"}) {
-                    if (auto result = dragon->loadAnimations((assetsDir / "objects/dragon" / clip).generic_string());
-                        !result) {
-                        engine::Log::error("Animation load failed: {}", result.error().message);
-                    }
-                }
-            }
-            engine::Log::info("Startup rig import (worker): {:.1f} ms",
-                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count());
-            if (dragon) {
-                const auto& material = dragon->materials().front();
-                const std::filesystem::path modelDir{dragon->sourceDirectory()};
-                std::array pending{
-                    decodeTexture(modelDir / material.diffuse),
-                    decodeTexture(modelDir / material.normal),
-                    decodeTexture(modelDir / material.specular),
-                };
-                for (size_t index = 0; index < images.size(); ++index) {
-                    images[index] = pending[index].get();
-                }
-            }
-            return std::pair{std::move(dragon), std::move(images)};
-        });
 
         {
             m_rendererReady = true;
@@ -140,10 +91,14 @@ void DemoSession::bootstrap()
             m_registry.emplace<game::PlayerTag>(m_avatar);
             m_registry.emplace<LocomotionInput>(m_avatar);
 
-            auto loadedRig = dragonLoad.get();
-            if (auto& dragon = loadedRig.first; dragon) {
-                startupStage("rig wait");
-                const engine::Aabb dragonAabb = engine::generateAabb(*dragon);
+            const auto avatarId = engine::AssetId::parse("1e8ea83759d2c0afc94224f07b364ade");
+            const bool projectAvatar = m_assetRegistry.records().contains(avatarId);
+            if (!projectAvatar) { m_adapterRegistry.scan(true); }
+            const auto rig = (projectAvatar ? m_assetStore : m_adapterStore).model(avatarId);
+            if (const auto* asset = rig.get()) {
+                startupStage("avatar model resource");
+                const auto* model = &asset->cpu;
+                const engine::Aabb dragonAabb = engine::generateAabb(*model);
                 // Fit the avatar to the player capsule: exactly 1.8 tall (the
                 // capsule's total height). The FEET anchor is resolved every
                 // frame from the current clip's animated lowest point (see
@@ -157,27 +112,22 @@ void DemoSession::bootstrap()
                 // Capsule from the SKELETON (Head/Hips/Foot bones in bind
                 // pose â€” height and body radius, arms excluded), scaled to
                 // world units. spawn stays the feet point (PlayerController).
-                playerCapsule = engine::capsuleFitFromRig(*dragon, avatarFit.scale, 0.4F);
+                playerCapsule = engine::capsuleFitFromRig(*model, avatarFit.scale, 0.4F);
 
-                const std::array<engine::TextureHandle, 3> dragonTextures{
-                    uploadImage(loadedRig.second[0], true),
-                    uploadImage(loadedRig.second[1], false),
-                    uploadImage(loadedRig.second[2], false),
-                };
-                const engine::MeshHandle dragonMesh = m_renderer.uploadMesh(dragon->meshes().front());
-
-                // The Model is shared, not owned by the entity: Animator holds
-                // a const Model& and both must keep stable addresses while the
-                // pools move components around.
-                auto model = std::make_shared<engine::Model>(std::move(*dragon));
-                m_registry.emplace<engine::ModelHandle>(m_avatar, engine::ModelHandle{model});
+                const auto maps = asset->skinMaps(model->meshes().front().materialIndex);
+                std::array<engine::TextureHandle, 3> dragonTextures{};
+                for (size_t i = 0; i < maps.size(); ++i) {
+                    if (maps[i]) { dragonTextures[i] = maps[i]->gpu; }
+                }
+                const auto dragonMesh = asset->gpu.front();
+                // The store outlives the avatar and owns the model referenced by Animator.
                 m_registry.emplace<engine::AnimatorC>(
                     m_avatar, engine::AnimatorC{std::make_unique<engine::Animator>(*model)});
                 m_registry.emplace<engine::SkinnedMeshRenderer>(
                     m_avatar, engine::SkinnedMeshRenderer{dragonMesh, dragonTextures});
 
                 engine::Animator& animator = *m_registry.get<engine::AnimatorC>(m_avatar).animator;
-                animator.play(1); // clip 0 is the DAE's built-in stub
+                animator.play(1); // The imported idle clip follows the bind pose.
 
                 // Animation switching is signal-driven: the loop pumps these
                 // handlers (input.dispatchActions()) right after pollEvents(),
@@ -223,7 +173,7 @@ void DemoSession::bootstrap()
                 auto& feetComponent = m_registry.emplace<AvatarFootGrounding>(m_avatar);
                 feetComponent.value.attach(animator, *model, avatarFit.scale, avatarFit.bindBottomY);
 
-                startupStage("avatar GPU upload and IK setup");
+                startupStage("avatar IK setup");
 
                 // Measure the animated lowest point of every clip (CPU
                 // skinning, same palette math as the GPU) for per-clip foot
@@ -239,7 +189,7 @@ void DemoSession::bootstrap()
                     avatarFit.clipFeetY.size() > 2 ? avatarFit.clipFeetY[2] : avatarFit.bindBottomY,
                     avatarFit.clipFeetY.size() > 3 ? avatarFit.clipFeetY[3] : avatarFit.bindBottomY);
             } else {
-                engine::Log::error("dragon failed: {}", dragon.error().message);
+                engine::Log::error("dragon failed: {}", rig.error());
             }
 
             m_registry.emplace<AvatarFit>(m_avatar, avatarFit);

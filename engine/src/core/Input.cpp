@@ -20,9 +20,7 @@ void Input::onKey(int key, int action)
             m_pendingReleases.push_back(k); // queue only the true up-edge
         }
         m_keys[k] = false;
-    } else {
-        m_keys[k] = true; // GLFW_REPEAT: the key stays down
-    }
+    } // Ignore repeats, including those arriving after a focus reset.
 }
 
 void Input::onMouseMove(double x, double y)
@@ -75,6 +73,19 @@ void Input::addActionOnRelease(int key, ActionCallback callback)
     if (key >= 0 && key < m_maxKeys && callback) {
         m_releaseActions[key].push_back(std::move(callback));
     }
+}
+
+void Input::resetState()
+{
+    // Release held actions on the next dispatch, outside the GLFW callback.
+    for (int key = 0; key < m_maxKeys; ++key) {
+        if (m_keys[key]) { m_pendingReleases.push_back(key); }
+    }
+    m_keys.fill(false);
+    m_mouseButtons.fill(false);
+    m_firstMouse = true;
+    m_pendingPresses.clear();
+    beginFrame();
 }
 
 void Input::clearActions()

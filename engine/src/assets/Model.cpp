@@ -1,289 +1,333 @@
-#include "engine/assets/Model.hpp"
-
+#include "ModelImport.hpp"
+#include <engine/assets/AssetStore.hpp>
+#include <yaml-cpp/yaml.h>
 #include <algorithm>
-#include <filesystem>
-#include <format>
-#include <iterator>
-#include <string>
-#include <string_view>
-#include <utility>
-
-#include <assimp/Importer.hpp>
-#include <assimp/config.h>
-#include <assimp/material.h>
-#include <assimp/postprocess.h>
-#include <assimp/scene.h>
-
-#include "engine/core/Log.hpp"
+#include <charconv>
+#include <cmath>
+#include <cctype>
+#include <set>
 
 namespace engine {
-
 namespace {
-
-glm::mat4 toGlm(const aiMatrix4x4& m)
+void require(bool ok, const char* message)
 {
-    return {
-        m.a1, m.b1, m.c1, m.d1,
-        m.a2, m.b2, m.c2, m.d2,
-        m.a3, m.b3, m.c3, m.d3,
-        m.a4, m.b4, m.c4, m.d4,
-    };
+    if (!ok) { throw std::runtime_error(message); }
 }
 
-glm::vec3 toGlm(const aiVector3D& v) { return {v.x, v.y, v.z}; }
-
-glm::quat toGlm(const aiQuaternion& q) { return {q.w, q.x, q.y, q.z}; }
-
-std::string fileNotFoundMessage(std::string_view path)
+YAML::Node list(const YAML::Node& node, const char* key)
 {
-    return std::format("file not found: {}", path);
+    auto result = node[key];
+    require(result.IsSequence(), key);
+    return result;
 }
 
-// Mixamo rigs export their animation channels with the controller prefix —
-// "mixamorig:Hips" with the colon naming, "mixamorig_Hips" with the underscore
-// one — while the skeleton nodes of the base rig (and of every hand-authored
-// clip) use bare names ("Hips"). The Animator matches channels -> flat nodes
-// strictly by name, so an unstripped channel binds to nothing and the
-// character freezes in a T-pose. Normalize every channel name to the bare
-// bone name at load; non-Mixamo names pass through unchanged.
-std::string stripMixamorigPrefix(std::string_view name)
-{
-    constexpr std::string_view colonPrefix = "mixamorig:";
-    constexpr std::string_view underscorePrefix = "mixamorig_";
-    if (name.starts_with(colonPrefix)) {
-        return std::string{name.substr(colonPrefix.size())};
+struct Writer {
+    std::string m_text;
+    void operator()(auto value)
+    {
+        char buffer[64];
+        auto [end, error] = std::to_chars(buffer, buffer + sizeof(buffer), value);
+        require(error == std::errc{}, "Invalid number");
+        if (!m_text.empty()) { m_text += ' '; }
+        m_text.append(buffer, end);
     }
-    if (name.starts_with(underscorePrefix)) {
-        return std::string{name.substr(underscorePrefix.size())};
-    }
-    return std::string{name};
-}
+};
 
-// Scatters a bone weight into the top-4 slots of the vertex.
-void addWeight(Vertex& vertex, int boneId, float weight)
-{
-    for (int i = 0; i < 4; ++i) {
-        if (vertex.boneWeights[i] == 0.0F) {
-            vertex.boneIds[i] = boneId;
-            vertex.boneWeights[i] = weight;
-            return;
+struct Reader {
+    std::string_view m_text;
+    explicit Reader(const YAML::Node& node) : m_text(node.Scalar())
+    {
+        require(node.IsScalar(), "Expected numeric data");
+    }
+    bool more()
+    {
+        while (!m_text.empty() && std::isspace(static_cast<unsigned char>(m_text.front()))) {
+            m_text.remove_prefix(1);
         }
+        return !m_text.empty();
     }
+    void operator()(auto& value)
+    {
+        require(more(), "Incomplete numeric data");
+        const auto [end, error] = std::from_chars(m_text.data(), m_text.data() + m_text.size(), value);
+        require(error == std::errc{} && std::isfinite(value)
+            && (end == m_text.data() + m_text.size() || std::isspace(static_cast<unsigned char>(*end))),
+            "Invalid numeric data");
+        m_text.remove_prefix(end - m_text.data());
+    }
+};
 
-    // All four slots taken: replace the least influential weight.
-    const auto smallest = std::min_element(vertex.boneWeights.begin(), vertex.boneWeights.end());
-    if (weight > *smallest) {
-        vertex.boneIds[static_cast<size_t>(std::distance(vertex.boneWeights.begin(), smallest))] = boneId;
-        *smallest = weight;
+std::string matrix(const glm::mat4& value)
+{
+    Writer writer;
+    for (int c = 0; c < 4; ++c) {
+        for (int r = 0; r < 4; ++r) { writer(value[c][r]); }
+    }
+    return writer.m_text;
+}
+
+glm::mat4 readMatrix(const YAML::Node& node)
+{
+    Reader reader{node};
+    glm::mat4 result{1.0F};
+    for (int c = 0; c < 4; ++c) {
+        for (int r = 0; r < 4; ++r) { reader(result[c][r]); }
+    }
+    require(!reader.more(), "Invalid matrix");
+    return result;
+}
+
+YAML::Node hierarchy(const ModelNode& node)
+{
+    YAML::Node out;
+    out["name"] = node.name;
+    out["transform"] = matrix(node.transformation);
+    out["meshes"] = node.meshIndices;
+    out["children"] = YAML::Node{YAML::NodeType::Sequence};
+    for (const auto& child : node.children) { out["children"].push_back(hierarchy(child)); }
+    return out;
+}
+
+ModelNode readNode(const YAML::Node& node, size_t meshCount, unsigned depth = 0)
+{
+    require(depth < 256, "Model hierarchy too deep");
+    ModelNode result;
+    result.name = node["name"].as<std::string>();
+    result.transformation = readMatrix(node["transform"]);
+    result.meshIndices = node["meshes"].as<std::vector<unsigned>>();
+    for (auto i : result.meshIndices) { require(i < meshCount, "Invalid node mesh"); }
+    for (const auto& child : list(node, "children")) {
+        result.children.push_back(readNode(child, meshCount, depth + 1));
+    }
+    return result;
+}
+
+std::unordered_map<std::string, BoneInfo> readBones(const YAML::Node& skeleton)
+{
+    std::unordered_map<std::string, BoneInfo> result;
+    const auto bones = list(skeleton, "bones");
+    std::set<int> ids;
+    for (const auto& entry : bones) {
+        const auto id = entry["id"].as<int>();
+        require(id >= 0 && static_cast<size_t>(id) < bones.size() && ids.insert(id).second, "Invalid bone ID");
+        require(result.emplace(entry["name"].as<std::string>(),
+            BoneInfo{id, readMatrix(entry["inverseBind"])}).second, "Duplicate bone");
+    }
+    return result;
+}
+
+Animation clipSettings(const YAML::Node& doc)
+{
+    Animation clip;
+    clip.name = doc["name"].as<std::string>();
+    clip.duration = doc["duration"].as<float>();
+    clip.ticksPerSecond = doc["ticksPerSecond"].as<float>();
+    require(std::isfinite(clip.duration) && clip.duration >= 0 && std::isfinite(clip.ticksPerSecond)
+        && clip.ticksPerSecond > 0, "Invalid animation timing");
+    return clip;
+}
+
+std::filesystem::path resource(const AssetRegistry& registry, const YAML::Node& ref, AssetType type)
+{
+    const auto id = AssetId::parse(ref.as<std::string>());
+    require(registry.find(id).type == type, "Wrong model dependency type");
+    return registry.source(id);
+}
+
+Animation readClip(const AssetRegistry& registry, const YAML::Node& ref)
+{
+    const auto doc = YAML::LoadFile(resource(registry, ref, AssetType::Animation).string());
+    require(doc["version"].as<int>() == 2, "Unsupported animation version");
+    auto clip = clipSettings(doc);
+    for (const auto& name : list(doc, "channels")) {
+        clip.channels.emplace_back().boneName = name.as<std::string>();
+    }
+    loadKeys(resource(registry, doc["keyframes"], AssetType::Keyframes), clip);
+    return clip;
+}
+
+void checkClip(const ModelNode& root, const Animation& clip)
+{
+    std::set<std::string> names;
+    const auto collect = [&](auto&& self, const ModelNode& node) -> void {
+        names.insert(node.name);
+        for (const auto& child : node.children) { self(self, child); }
+    };
+    collect(collect, root);
+    require(!clip.channels.empty(), "Empty animation");
+    for (const auto& channel : clip.channels) {
+        if (!names.contains(channel.boneName)) {
+            throw std::runtime_error("Missing animation node: " + channel.boneName);
+        }
     }
 }
 
 } // namespace
 
-std::expected<Model, AssetError> Model::loadFromFile(std::string_view path)
+YAML::Node encodeClip(const Animation& clip)
 {
-    namespace fs = std::filesystem;
-    if (!fs::exists(path)) {
-        return std::unexpected(AssetError{AssetError::Kind::FileNotFound, fileNotFoundMessage(path)});
+    YAML::Node doc;
+    doc["version"] = 2;
+    doc["name"] = clip.name;
+    doc["duration"] = clip.duration;
+    doc["ticksPerSecond"] = clip.ticksPerSecond;
+    for (const auto& channel : clip.channels) { doc["channels"].push_back(channel.boneName); }
+    return doc;
+}
+
+YAML::Node encodeSkeleton(const ImportedModel& model)
+{
+    YAML::Node doc;
+    doc["version"] = 1;
+    doc["root"] = hierarchy(model.m_root);
+    doc["bones"] = YAML::Node{YAML::NodeType::Sequence};
+    for (const auto& [name, bone] : model.m_bones) {
+        YAML::Node entry;
+        entry["name"] = name;
+        entry["id"] = bone.id;
+        entry["inverseBind"] = matrix(bone.offsetMatrix);
+        doc["bones"].push_back(entry);
     }
+    return doc;
+}
 
-    Assimp::Importer importer;
-    // COLLADA declares its unit in <unit meter="..."> (the Maya rigs here use
-    // 0.01). By default assimp bakes that into a scale on the root node, which
-    // splits the scene in two spaces: node transforms come out in meters while
-    // vertices, skin offset matrices and animation channels stay in the file's
-    // centimeters. Every consumer then needs an S(100) fudge to glue the two
-    // back together. Ignoring the unit keeps the whole scene in one space —
-    // the rig's own centimeters — so palette = global * inverseBind directly.
-    // (Draw-time modelToWorld already carries whatever scale the caller wants.)
-    importer.SetPropertyBool(AI_CONFIG_IMPORT_COLLADA_IGNORE_UNIT_SIZE, true);
-    // Flag set mirrors the working 2017 loader: notably WITHOUT
-    // JoinIdenticalVertices/LimitBoneWeights — with those, assimp 6.0.6 breaks
-    // COLLADA weight->vertex references and limbs turn into rubber.
-    const aiScene* scene = importer.ReadFile(std::string{path},
-        aiProcess_Triangulate | aiProcess_FlipUVs | aiProcess_CalcTangentSpace
-            | aiProcess_GenSmoothNormals | aiProcess_GenBoundingBoxes);
-
-    if (scene == nullptr || (scene->mFlags & AI_SCENE_FLAGS_INCOMPLETE) != 0 || scene->mRootNode == nullptr) {
-        return std::unexpected(AssetError{AssetError::Kind::ParseFailed,
-            std::format("assimp failed to parse {}: {}", path, importer.GetErrorString())});
+ModelAsset Model::decode(const YAML::Node& doc, const AssetRegistry& registry, AssetStore& store)
+{
+    require(doc["version"].as<int>() == 3, "Expected native model version 3");
+    ModelAsset asset;
+    auto& model = asset.cpu;
+    model.m_meshes = loadGeometry(resource(registry, doc["geometry"], AssetType::Mesh));
+    const auto skeleton = YAML::LoadFile(resource(registry, doc["skeleton"], AssetType::Skeleton).string());
+    require(skeleton["version"].as<int>() == 1, "Unsupported skeleton version");
+    model.m_root = readNode(skeleton["root"], model.meshes().size());
+    model.m_bones = readBones(skeleton);
+    const auto entries = list(doc, "meshes");
+    require(entries.size() == model.meshes().size(), "Geometry does not match mesh bindings");
+    std::map<AssetId, unsigned> slots;
+    for (size_t i = 0; i < entries.size(); ++i) {
+        const auto entry = entries[i];
+        auto& mesh = model.m_meshes[i];
+        mesh.name = entry["name"].as<std::string>();
+        const auto id = AssetId::parse(entry["material"].as<std::string>());
+        const auto [slot, inserted] = slots.emplace(id, static_cast<unsigned>(slots.size()));
+        if (inserted) {
+            auto material = store.material(id);
+            if (!material.get()) { throw std::runtime_error(material.error()); }
+            for (size_t j = 0; j < materialMapCount; ++j) {
+                const auto& map = material.get()->m_definition.m_maps[j];
+                if (map) {
+                    require(material.get()->m_maps[j].get() && registry.find(map).srgb ==
+                        (j == static_cast<size_t>(MaterialMap::Albedo)), "Invalid model texture");
+                }
+            }
+            asset.m_materials.push_back(material);
+        }
+        mesh.materialIndex = slot->second;
+        for (const auto& v : mesh.vertices) {
+            for (int bone : v.boneIds) { require(bone < model.boneCount(), "Invalid skin bone"); }
+        }
     }
+    for (const auto& ref : list(doc, "animations")) {
+        auto clip = readClip(registry, ref);
+        checkClip(model.root(), clip);
+        model.m_animations.push_back(std::move(clip));
+    }
+    return asset;
+}
 
-    Model model;
-    model.m_sourceDir = fs::path{path}.parent_path().generic_string();
-    model.m_root = processNode(*scene->mRootNode, *scene, model);
-    for (auto& mesh : model.m_meshes) {
+// Offline conversion only. AssetStore accepts version 3 exclusively.
+namespace {
+void readVertex(Reader& io, Vertex& v)
+{
+    for (int i = 0; i < 3; ++i) { io(v.position[i]); }
+    for (int i = 0; i < 3; ++i) { io(v.normal[i]); }
+    io(v.uv.x);
+    io(v.uv.y);
+    for (int i = 0; i < 3; ++i) { io(v.tangent[i]); }
+    for (auto& id : v.boneIds) { io(id); }
+    for (auto& weight : v.boneWeights) { io(weight); }
+}
+
+void readKeys(const YAML::Node& data, auto& track)
+{
+    Reader reader{data};
+    while (reader.more()) {
+        auto& key = track.emplace_back();
+        reader(key.time);
+        require(track.size() == 1 || track[track.size() - 2].time <= key.time, "Unsorted keyframes");
+        for (int i = 0; i < key.value.length(); ++i) { reader(key.value[i]); }
+    }
+}
+
+Animation legacyClip(const AssetRegistry& registry, const AssetId& id)
+{
+    require(registry.find(id).type == AssetType::Animation, "Expected animation resource");
+    const auto doc = YAML::LoadFile(registry.source(id).string());
+    require(doc["version"].as<int>() == 1, "Unsupported animation version");
+    auto clip = clipSettings(doc);
+    for (const auto& entry : list(doc, "channels")) {
+        auto& channel = clip.channels.emplace_back();
+        channel.boneName = entry["bone"].as<std::string>();
+        readKeys(entry["positions"], channel.positions);
+        readKeys(entry["rotations"], channel.rotations);
+        readKeys(entry["scalings"], channel.scalings);
+    }
+    return clip;
+}
+
+} // namespace
+
+ImportedModel readLegacyModel(const AssetRegistry& registry, const std::filesystem::path& path)
+{
+    const auto doc = YAML::LoadFile(path.string());
+    require(doc["version"].as<int>() == 2, "Expected model version 2");
+    ImportedModel model;
+    model.m_sourceDir = path.parent_path();
+    model.m_bones = readBones(doc);
+    for (const auto& entry : list(doc, "materials")) {
+        auto& material = model.m_materials.emplace_back();
+        material.name = entry["name"].as<std::string>();
+        const auto texture = [&](const char* key, bool srgb) -> std::string {
+            if (!entry[key]) { return {}; }
+            const auto id = AssetId::parse(entry[key].as<std::string>());
+            const auto& record = registry.find(id);
+            require(record.type == AssetType::Texture && record.srgb == srgb, "Invalid legacy texture");
+            return registry.source(id).lexically_relative(model.m_sourceDir).string();
+        };
+        material.diffuse = texture("diffuse", true);
+        material.normal = texture("normal", false);
+        material.specular = texture("specular", false);
+    }
+    for (const auto& entry : list(doc, "meshes")) {
+        auto& mesh = model.m_meshes.emplace_back();
+        mesh.name = entry["name"].as<std::string>();
+        mesh.materialIndex = entry["material"].as<unsigned>();
+        require(mesh.materialIndex < model.m_materials.size(), "Invalid mesh material");
+        Reader vertices{entry["vertices"]}, indices{entry["indices"]};
+        while (vertices.more()) {
+            auto& v = mesh.vertices.emplace_back();
+            readVertex(vertices, v);
+            for (size_t i = 0; i < 4; ++i) {
+                const int id = v.boneIds[i];
+                require(id >= -1 && id < static_cast<int>(model.m_bones.size()) && v.boneWeights[i] >= 0
+                    && (id >= 0 || v.boneWeights[i] == 0), "Invalid skin weights");
+            }
+        }
+        while (indices.more()) {
+            auto& i = mesh.indices.emplace_back();
+            indices(i);
+            require(i < mesh.vertices.size(), "Invalid mesh index");
+        }
+        require(!mesh.indices.empty() && mesh.indices.size() % 3 == 0, "Expected triangles");
         mesh.computeAabb();
     }
-    model.readMaterials(*scene);
-    model.readAnimations(*scene);
-
-    Log::info("model '{}' loaded: {} meshes, {} bones, {} animations",
-        fs::path{path}.filename().generic_string(), model.m_meshes.size(), model.m_boneCount,
-        model.m_animations.size());
+    require(!model.m_meshes.empty(), "Empty model");
+    model.m_root = readNode(doc["root"], model.m_meshes.size());
+    for (const auto& ref : list(doc, "animations")) {
+        auto clip = legacyClip(registry, AssetId::parse(ref.as<std::string>()));
+        checkClip(model.m_root, clip);
+        model.m_animations.push_back(std::move(clip));
+    }
     return model;
 }
-
-std::expected<void, AssetError> Model::loadAnimations(std::string_view path)
-{
-    namespace fs = std::filesystem;
-    if (!fs::exists(path)) {
-        return std::unexpected(AssetError{AssetError::Kind::FileNotFound, fileNotFoundMessage(path)});
-    }
-
-    // Animation-only read: no geometry post-processing is needed here. The
-    // unit-size flag must match loadFromFile — channels and node transforms
-    // are only interchangeable when both reads agree on the space.
-    Assimp::Importer importer;
-    importer.SetPropertyBool(AI_CONFIG_IMPORT_COLLADA_IGNORE_UNIT_SIZE, true);
-    const aiScene* scene = importer.ReadFile(std::string{path}, 0);
-    if (scene == nullptr) {
-        return std::unexpected(AssetError{AssetError::Kind::ParseFailed,
-            std::format("assimp failed to read animations from {}: {}", path, importer.GetErrorString())});
-    }
-
-    const size_t before = m_animations.size();
-    readAnimations(*scene);
-    Log::info("{}: +{} animation clip(s)", fs::path{path}.filename().generic_string(),
-        m_animations.size() - before);
-    return {};
-}
-
-ModelNode Model::processNode(const aiNode& node, const aiScene& scene, Model& model)
-{
-    ModelNode out;
-    out.name = node.mName.C_Str();
-    out.transformation = toGlm(node.mTransformation);
-    out.meshIndices.assign(node.mMeshes, node.mMeshes + node.mNumMeshes);
-
-    model.m_meshes.reserve(model.m_meshes.size() + node.mNumMeshes);
-    for (unsigned i = 0; i < node.mNumMeshes; ++i) {
-        model.m_meshes.push_back(processMesh(*scene.mMeshes[node.mMeshes[i]], scene, model));
-    }
-
-    out.children.reserve(node.mNumChildren);
-    for (unsigned i = 0; i < node.mNumChildren; ++i) {
-        out.children.push_back(processNode(*node.mChildren[i], scene, model));
-    }
-    return out;
-}
-
-Mesh Model::processMesh(const aiMesh& mesh, const aiScene& /*scene*/, Model& model)
-{
-    Mesh out;
-    out.name = mesh.mName.C_Str();
-    out.materialIndex = mesh.mMaterialIndex;
-
-    out.vertices.reserve(mesh.mNumVertices);
-    for (unsigned i = 0; i < mesh.mNumVertices; ++i) {
-        Vertex v;
-        v.position = toGlm(mesh.mVertices[i]);
-        v.normal = mesh.HasNormals() ? toGlm(mesh.mNormals[i]) : glm::vec3{0.0F, 1.0F, 0.0F};
-        if (mesh.HasTextureCoords(0)) {
-            v.uv = {mesh.mTextureCoords[0][i].x, mesh.mTextureCoords[0][i].y};
-        }
-        if (mesh.HasTangentsAndBitangents()) {
-            v.tangent = toGlm(mesh.mTangents[i]);
-        }
-        out.vertices.push_back(v);
-    }
-
-    out.indices.reserve(static_cast<size_t>(mesh.mNumFaces) * 3);
-    for (unsigned i = 0; i < mesh.mNumFaces; ++i) {
-        const aiFace& face = mesh.mFaces[i];
-        out.indices.insert(out.indices.end(), face.mIndices, face.mIndices + face.mNumIndices);
-    }
-
-    for (unsigned b = 0; b < mesh.mNumBones; ++b) {
-        const aiBone& bone = *mesh.mBones[b];
-
-        const std::string boneName = bone.mName.C_Str();
-        auto [it, inserted] = model.m_bones.try_emplace(boneName,
-            BoneInfo{static_cast<int>(model.m_boneCount), toGlm(bone.mOffsetMatrix)});
-        if (inserted) {
-            ++model.m_boneCount;
-        }
-        const int boneId = it->second.id;
-
-        for (unsigned w = 0; w < bone.mNumWeights; ++w) {
-            const aiVertexWeight& weight = bone.mWeights[w];
-            addWeight(out.vertices[weight.mVertexId], boneId, weight.mWeight);
-        }
-    }
-
-    return out;
-}
-
-void Model::readMaterials(const aiScene& scene)
-{
-    m_materials.reserve(scene.mNumMaterials);
-    for (unsigned i = 0; i < scene.mNumMaterials; ++i) {
-        const aiMaterial& material = *scene.mMaterials[i];
-
-        const auto pickTexture = [&material](aiTextureType type) {
-            aiString path;
-            if (material.GetTexture(type, 0, &path) == aiReturn_SUCCESS) {
-                std::string value = path.C_Str();
-                // Drop URI/relative prefixes that collada/fbx sometimes carry.
-                const size_t scheme = value.find("://");
-                if (scheme != std::string::npos) {
-                    value = value.substr(scheme + 3);
-                }
-                return std::filesystem::path{value}.generic_string();
-            }
-            return std::string{};
-        };
-
-        Material out;
-        out.name = material.GetName().C_Str();
-        out.diffuse = pickTexture(aiTextureType_DIFFUSE);
-        out.normal = pickTexture(aiTextureType_NORMALS);
-        out.specular = pickTexture(aiTextureType_SPECULAR);
-        m_materials.push_back(std::move(out));
-    }
-}
-
-void Model::readAnimations(const aiScene& scene)
-{
-    m_animations.reserve(m_animations.size() + scene.mNumAnimations);
-    for (unsigned a = 0; a < scene.mNumAnimations; ++a) {
-        const aiAnimation& anim = *scene.mAnimations[a];
-
-        Animation out;
-        out.name = anim.mName.C_Str();
-        out.duration = static_cast<float>(anim.mDuration);
-        out.ticksPerSecond = anim.mTicksPerSecond != 0.0 ? static_cast<float>(anim.mTicksPerSecond) : 25.0F;
-        out.channels.reserve(anim.mNumChannels);
-
-        for (unsigned c = 0; c < anim.mNumChannels; ++c) {
-            const aiNodeAnim& channel = *anim.mChannels[c];
-
-            BoneChannel boneChannel;
-            boneChannel.boneName = stripMixamorigPrefix(channel.mNodeName.C_Str());
-
-            boneChannel.positions.reserve(channel.mNumPositionKeys);
-            for (unsigned k = 0; k < channel.mNumPositionKeys; ++k) {
-                boneChannel.positions.push_back({static_cast<float>(channel.mPositionKeys[k].mTime),
-                    toGlm(channel.mPositionKeys[k].mValue)});
-            }
-
-            boneChannel.rotations.reserve(channel.mNumRotationKeys);
-            for (unsigned k = 0; k < channel.mNumRotationKeys; ++k) {
-                boneChannel.rotations.push_back({static_cast<float>(channel.mRotationKeys[k].mTime),
-                    toGlm(channel.mRotationKeys[k].mValue)});
-            }
-
-            boneChannel.scalings.reserve(channel.mNumScalingKeys);
-            for (unsigned k = 0; k < channel.mNumScalingKeys; ++k) {
-                boneChannel.scalings.push_back({static_cast<float>(channel.mScalingKeys[k].mTime),
-                    toGlm(channel.mScalingKeys[k].mValue)});
-            }
-
-            out.channels.push_back(std::move(boneChannel));
-        }
-
-        m_animations.push_back(std::move(out));
-    }
-}
-
 } // namespace engine

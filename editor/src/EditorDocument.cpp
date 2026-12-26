@@ -245,6 +245,28 @@ namespace editor::detail
         }
     }
 
+    void EditorDocument::importModel(const std::string &path)
+    {
+        const std::filesystem::path source{std::u8string{path.begin(), path.end()}};
+        if (!source.is_absolute()) { throw std::runtime_error("Expected an absolute model path"); }
+        const auto id = m_world->registry.importModel(source);
+        message("Imported model: " + assets().find(id).path.string());
+    }
+
+    void EditorDocument::importAnimations(const engine::AssetId &model, const std::string &path)
+    {
+        const std::filesystem::path source{std::u8string{path.begin(), path.end()}};
+        if (!source.is_absolute()) { throw std::runtime_error("Expected an absolute animation path"); }
+        m_world->registry.importAnimations(model, source);
+        message("Imported animations for " + assets().find(model).path.string());
+    }
+
+    void EditorDocument::attachAnimation(const engine::AssetId &model, const engine::AssetId &clip)
+    {
+        m_world->registry.attachAnimation(model, clip);
+        message("Attached " + assets().find(clip).path.string());
+    }
+
     void EditorDocument::importTexture(const std::string &path, bool srgb)
     {
         const std::filesystem::path source{std::u8string{path.begin(), path.end()}};

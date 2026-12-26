@@ -6,7 +6,9 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
 
+#include <functional>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace JPH { class TempAllocator; }
@@ -36,6 +38,10 @@ struct PhysicsBodyDesc {
     glm::vec3 extents{};
     float mass = 1.0F;
     glm::vec3 initialVelocity{};
+    unsigned layer = 0;
+    unsigned mask = 255;
+    bool trigger = false;
+    glm::quat rotation{1.0F, 0.0F, 0.0F, 0.0F};
 };
 
 // Owns the simulation and prop bodies. Ragdolls own their bodies separately.
@@ -51,7 +57,21 @@ public:
     [[nodiscard]] JPH::BodyID spawnBody(const PhysicsBodyDesc& desc);
     // Body IDs carry a sequence number; stale IDs never release a new body.
     bool destroyBody(JPH::BodyID body);
-    void step(float deltaSeconds);
+    void step(float deltaSeconds, const std::function<void(float)>& beforeStep = {});
+    struct ContactEvent {
+        JPH::BodyID first, second;
+        bool entered, trigger;
+    };
+    // Read after step returns. IDs may refer to removed bodies on exit.
+    [[nodiscard]] const std::vector<ContactEvent>& contacts() const;
+    struct RayHit {
+        JPH::BodyID body;
+        glm::vec3 position, normal;
+        float fraction;
+        bool trigger;
+    };
+    [[nodiscard]] std::optional<RayHit> raycast(glm::vec3 from, glm::vec3 to,
+        unsigned mask = 255, bool includeTriggers = true) const;
     [[nodiscard]] static constexpr float fixedStepTime() { return 1.0F / 120.0F; }
 
     struct BodySnapshot {

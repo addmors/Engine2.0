@@ -5,6 +5,7 @@
 #include <engine/assets/AssetStore.hpp>
 #include <engine/project/ProjectContext.hpp>
 #include <optional>
+#include <engine/scene/RuntimeWorld.hpp>
 
 namespace editor::detail
 {
@@ -44,6 +45,10 @@ namespace editor::detail
         {
             return m_sceneFile;
         }
+        std::unique_ptr<engine::RuntimeWorld> play()
+        {
+            return std::make_unique<engine::RuntimeWorld>(data(), &m_world->assets);
+        }
         bool modified() const
         {
             return m_dirty;
@@ -66,6 +71,9 @@ namespace editor::detail
             return m_world->assets.primitive("sphere").get()->gpu;
         }
         engine::AssetId createMaterial(const std::string &name);
+        void importModel(const std::string &path);
+        void importAnimations(const engine::AssetId &model, const std::string &path);
+        void attachAnimation(const engine::AssetId &model, const engine::AssetId &clip);
         void importTexture(const std::string &path, bool srgb);
         void saveMaterial(const engine::AssetId &id, const engine::MaterialDefinition &definition);
         void addComponent(engine::EntityId id, engine::ComponentDescription component);

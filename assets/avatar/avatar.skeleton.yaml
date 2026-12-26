@@ -1,0 +1,508 @@
+version: 1
+root:
+  name: RootNode
+  transform: 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1
+  meshes:
+    []
+  children:
+    - name: Hips
+      transform: 1 0 0 0 0 1 0 0 0 0 1 0 0.006602 120.143875 0.295147 1
+      meshes:
+        []
+      children:
+        - name: Spine
+          transform: 1 0 0 0 0 1 0 0 0 0 1 0 -0.006554 10.822565 -0.430667 1
+          meshes:
+            []
+          children:
+            - name: Spine1
+              transform: 1 0 0 0 0 1 0 0 0 0 1 0 0 12.626317 -0.211154 1
+              meshes:
+                []
+              children:
+                - name: Spine2
+                  transform: 1 0 0 0 0 1 0 0 0 0 1 0 0 14.430097 0 1
+                  meshes:
+                    []
+                  children:
+                    - name: Neck
+                      transform: 1 0 0 0 0 1 0 0 0 0 1 0 0 16.233849 0 1
+                      meshes:
+                        []
+                      children:
+                        - name: Head
+                          transform: 1 0 0 0 0 1 0 0 0 0 1 0 0 6.761449 0 1
+                          meshes:
+                            []
+                          children:
+                            - name: HeadTop_End
+                              transform: 1 0 0 0 0 1 0 0 0 0 1 0 0 23.003704 2.445594 1
+                              meshes:
+                                []
+                              children:
+                                []
+                    - name: LeftShoulder
+                      transform: 0.99957 0.029306 0 0 -0.029306 0.99957 0 0 0 0 1 0 10.952675 13.317097 -1.443579 1
+                      meshes:
+                        []
+                      children:
+                        - name: LeftArm
+                          transform: 0.948477 0.253568 0.189984 0 -0.247521 0.967302 -0.055318 0 -0.197799 0.005443 0.980228 0 14.190178 -8.57264 0.135873 1
+                          meshes:
+                            []
+                          children:
+                            - name: LeftForeArm
+                              transform: 0.999269 -0.008291 -0.037329 0 0.008632 0.999922 0.008994 0 0.037251 -0.00931 0.999263 0 27.008448 -7.91792 -5.681536 1
+                              meshes:
+                                []
+                              children:
+                                - name: LeftHand
+                                  transform: 0.998576 0.023459 -0.047922 0 -0.03088 0.986549 -0.16052 0 0.043512 0.161771 0.985869 0 19.21309 -5.450568 -3.239611 1
+                                  meshes:
+                                    []
+                                  children:
+                                    - name: LeftHandThumb1
+                                      transform: 0.999998 -0.00163 -0.00136 0 0.001633 0.999996 0.002096 0 0.001356 -0.002099 0.999997 0 2.661788 -6.453822 2.12195 1
+                                      meshes:
+                                        []
+                                      children:
+                                        - name: LeftHandThumb2
+                                          transform: 1 2.3e-05 1e-05 0 -2.3e-05 1 -2e-05 0 -1e-05 2e-05 1 0 3.802462 -4.205527 1.388563 1
+                                          meshes:
+                                            []
+                                          children:
+                                            - name: LeftHandThumb3
+                                              transform: 1 -3.9e-05 0 0 3.9e-05 1 1.4e-05 0 0 -1.4e-05 1 0 4.334333 -4.793884 1.582701 1
+                                              meshes:
+                                                []
+                                              children:
+                                                - name: LeftHandThumb4
+                                                  transform: 1 0 0 0 0 1 0 0 0 0 1 0 3.8756351 -4.286159 1.4151781 1
+                                                  meshes:
+                                                    []
+                                                  children:
+                                                    []
+                                    - name: LeftHandIndex1
+                                      transform: 1 -7e-06 5e-06 0 7e-06 1 -2e-06 0 -5e-06 2e-06 1 0 15.08428 -6.447653 2.530455 1
+                                      meshes:
+                                        []
+                                      children:
+                                        - name: LeftHandIndex2
+                                          transform: 1 1.3e-05 3.2e-05 0 -1.3e-05 1 -7e-06 0 -3.2e-05 7e-06 1 0 5.228352 -1.483246 -0.881568 1
+                                          meshes:
+                                            []
+                                          children:
+                                            - name: LeftHandIndex3
+                                              transform: 1 -1.9e-05 -3e-06 0 1.9e-05 1 -2e-06 0 3e-06 2e-06 1 0 3.935934 -1.1165841 -0.663833 1
+                                              meshes:
+                                                []
+                                              children:
+                                                - name: LeftHandIndex4
+                                                  transform: 1 0 0 0 0 1 0 0 0 0 1 0 5.590865 -1.5859749 -0.942854 1
+                                                  meshes:
+                                                    []
+                                                  children:
+                                                    []
+                                    - name: LeftHandMiddle1
+                                      transform: 0.996949 -0.070325 0.03387 0 0.071031 0.997271 -0.02014 0 -0.032361 0.022484 0.999223 0 15.88855 -4.507379 -2.678992 1
+                                      meshes:
+                                        []
+                                      children:
+                                        - name: LeftHandMiddle2
+                                          transform: 0.996949 0.071021 -0.032377 0 -0.070314 0.997271 0.022485 0 0.033886 -0.02014 0.999223 0 5.668778 -1.168763 -1.1617 1
+                                          meshes:
+                                            []
+                                          children:
+                                            - name: LeftHandMiddle3
+                                              transform: 1 -1.7e-05 6e-06 0 1.7e-05 1 -4e-06 0 -6e-06 4e-06 1 0 4.320447 -1.22561 -0.728427 1
+                                              meshes:
+                                                []
+                                              children:
+                                                - name: LeftHandMiddle4
+                                                  transform: 1 0 0 0 0 1 0 0 0 0 1 0 6.262063 -1.7763419 -1.055784 1
+                                                  meshes:
+                                                    []
+                                                  children:
+                                                    []
+                                    - name: LeftHandRing1
+                                      transform: 1 -3e-06 3e-05 0 3e-06 1 -9e-06 0 -3e-05 9e-06 1 0 14.395723 -3.590616 -7.302363 1
+                                      meshes:
+                                        []
+                                      children:
+                                        - name: LeftHandRing2
+                                          transform: 1 -3.8e-05 -2e-06 0 3.8e-05 1 -6e-06 0 2e-06 6e-06 1 0 5.135645 -1.456864 -0.8661 1
+                                          meshes:
+                                            []
+                                          children:
+                                            - name: LeftHandRing3
+                                              transform: 0.996855 0.070797 0.035608 0 -0.070863 0.997486 0.000603 0 -0.035476 -0.003125 0.999366 0 3.733864 -1.059122 -0.629723 1
+                                              meshes:
+                                                []
+                                              children:
+                                                - name: LeftHandRing4
+                                                  transform: 1 0 0 0 0 1 0 0 0 0 1 0 5.039627 -1.8371661 -1.054496 1
+                                                  meshes:
+                                                    []
+                                                  children:
+                                                    []
+                                    - name: LeftHandPinky1
+                                      transform: 1 4.4e-05 -1.3e-05 0 -4.4e-05 1 1.1e-05 0 1.3e-05 -1.1e-05 1 0 12.491049 -3.122256 -10.893911 1
+                                      meshes:
+                                        []
+                                      children:
+                                        - name: LeftHandPinky2
+                                          transform: 1 -3e-05 1.2e-05 0 3e-05 1 -8e-06 0 -1.2e-05 8e-06 1 0 3.780627 -1.07269 -0.637361 1
+                                          meshes:
+                                            []
+                                          children:
+                                            - name: LeftHandPinky3
+                                              transform: 1 -5e-06 3.1e-05 0 5e-06 1 -1e-05 0 -3.1e-05 1e-05 1 0 2.666485 -0.756456 -0.449629 1
+                                              meshes:
+                                                []
+                                              children:
+                                                - name: LeftHandPinky4
+                                                  transform: 1 0 0 0 0 1 0 0 0 0 1 0 3.985857 -1.130849 -0.67217 1
+                                                  meshes:
+                                                    []
+                                                  children:
+                                                    []
+                    - name: RightShoulder
+                      transform: 0.999571 -0.029303 0 0 0.029303 0.999571 0 0 0 0 1 0 -10.952675 13.317097 -1.443579 1
+                      meshes:
+                        []
+                      children:
+                        - name: RightArm
+                          transform: 0.998174 0.006177 -0.060083 0 -0.006247 0.99998 -0.000978 0 0.060076 0.001351 0.998193 0 -14.190187 -8.572627 0.135873 1
+                          meshes:
+                            []
+                          children:
+                            - name: RightForeArm
+                              transform: 0.997927 0.023058 0.060083 0 -0.023058 0.999734 -0.000694 0 -0.060083 -0.000693 0.998193 0 -19.92546 -0.460382 -1.199832 1
+                              meshes:
+                                []
+                              children:
+                                - name: RightHand
+                                  transform: 1 -6e-06 7e-06 0 6e-06 1 0.000757 0 -7e-06 -0.000757 1 0 -28.78266 -2.6e-05 -0.000153 1
+                                  meshes:
+                                    []
+                                  children:
+                                    - name: RightHandIndex1
+                                      transform: 1 6e-06 3.3e-05 0 -6e-06 1 0 0 -3.3e-05 0 1 0 -16.20982 0.105027 3.715668 1
+                                      meshes:
+                                        []
+                                      children:
+                                        - name: RightHandIndex2
+                                          transform: 1 -3.6e-05 -6.9e-05 0 3.6e-05 1 0 0 6.9e-05 0 1 0 -3.055983 -4.2e-05 0.000112 1
+                                          meshes:
+                                            []
+                                          children:
+                                            - name: RightHandIndex3
+                                              transform: 1 6.4e-05 6.5e-05 0 -6.4e-05 1 0 0 -6.5e-05 0 1 0 -2.7518659 -6.4e-05 -8.1e-05 1
+                                              meshes:
+                                                []
+                                              children:
+                                                - name: RightHandIndex4
+                                                  transform: 1 0 0 0 0 1 0 0 0 0 1 0 -3.5448089 0.000118 9.4e-05 1
+                                                  meshes:
+                                                    []
+                                                  children:
+                                                    []
+                                    - name: RightHandMiddle1
+                                      transform: 1 6.6e-05 3e-05 0 -6.6e-05 1 0 0 -3e-05 0 1 0 -16.861078 -7.9e-05 -6e-06 1
+                                      meshes:
+                                        []
+                                      children:
+                                        - name: RightHandMiddle2
+                                          transform: 1 -0.000135 -0.000105 0 0.000135 1 0 0 0.000105 0 1 0 -3.312506 0.000162 7.3e-05 1
+                                          meshes:
+                                            []
+                                          children:
+                                            - name: RightHandMiddle3
+                                              transform: 1 0.000102 0.00013 0 -0.000102 1 0 0 -0.00013 0 1 0 -2.678566 -0.000151 -0.000169 1
+                                              meshes:
+                                                []
+                                              children:
+                                                - name: RightHandMiddle4
+                                                  transform: 1 0 0 0 0 1 0 0 0 0 1 0 -3.5865111 0.000106 0.000177 1
+                                                  meshes:
+                                                    []
+                                                  children:
+                                                    []
+                                    - name: RightHandRing1
+                                      transform: 1 6e-06 0 0 -6e-06 1 0 0 0 0 1 0 -16.2499 0.137007 -3.453514 1
+                                      meshes:
+                                        []
+                                      children:
+                                        - name: RightHandRing2
+                                          transform: 1 4.3e-05 4.3e-05 0 -4.3e-05 1 0 0 -4.3e-05 0 1 0 -2.885566 3.1e-05 2.3e-05 1
+                                          meshes:
+                                            []
+                                          children:
+                                            - name: RightHandRing3
+                                              transform: 1 -1.2e-05 -4.3e-05 0 1.2e-05 1 0 0 4.3e-05 0 1 0 -2.337548 0.00013 7.6e-05 1
+                                              meshes:
+                                                []
+                                              children:
+                                                - name: RightHandRing4
+                                                  transform: 1 0 0 0 0 1 0 0 0 0 1 0 -3.261989 5.7e-05 2.3e-05 1
+                                                  meshes:
+                                                    []
+                                                  children:
+                                                    []
+                                    - name: RightHandPinky1
+                                      transform: 1 6e-06 0 0 -6e-06 1 0 0 0 0 1 0 -14.537986 0.045298 -6.531813 1
+                                      meshes:
+                                        []
+                                      children:
+                                        - name: RightHandPinky2
+                                          transform: 1 0 -0.000108 0 0 1 0 0 0.000108 0 1 0 -2.276046 -1e-05 3e-05 1
+                                          meshes:
+                                            []
+                                          children:
+                                            - name: RightHandPinky3
+                                              transform: 1 0 0.000154 0 0 1 0 0 -0.000154 0 1 0 -1.843507 4.2e-05 -0.000159 1
+                                              meshes:
+                                                []
+                                              children:
+                                                - name: RightHandPinky4
+                                                  transform: 1 0 0 0 0 1 0 0 0 0 1 0 -2.178438 -3.9e-05 0.000127 1
+                                                  meshes:
+                                                    []
+                                                  children:
+                                                    []
+                                    - name: RightHandThumb1
+                                      transform: 1 -0.000174 -0.000167 0 0.000174 1 -0.000197 0 0.000167 0.000197 1 0 -3.932101 -2.014839 0.982919 1
+                                      meshes:
+                                        []
+                                      children:
+                                        - name: RightHandThumb2
+                                          transform: 1 -1.8e-05 4e-06 0 1.8e-05 1 -8e-06 0 -4e-06 8e-06 1 0 -3.66848 -2.118068 2.118034 1
+                                          meshes:
+                                            []
+                                          children:
+                                            - name: RightHandThumb3
+                                              transform: 1 5.6e-05 1.1e-05 0 -5.6e-05 1 3.8e-05 0 -1.1e-05 -3.8e-05 1 0 -3.972608 -2.293763 2.293568 1
+                                              meshes:
+                                                []
+                                              children:
+                                                - name: RightHandThumb4
+                                                  transform: 1 0 0 0 0 1 0 0 0 0 1 0 -3.299597 -1.90495 1.905124 1
+                                                  meshes:
+                                                    []
+                                                  children:
+                                                    []
+        - name: LeftUpLeg
+          transform: 1 -0.000153 0 0 0.000153 0.999999 -0.001204 0 0 0.001204 0.999999 0 13.280545 -6.012542 -0.531384 1
+          meshes:
+            []
+          children:
+            - name: LeftLeg
+              transform: 1 0 1e-06 0 0 0.999998 0.001767 0 -1e-06 -0.001767 0.999998 0 0.104946 -52.039593 1.581526 1
+              meshes:
+                []
+              children:
+                - name: LeftFoot
+                  transform: 1 0.000153 -1e-06 0 -0.000153 1 -0.000562 0 1e-06 0.000562 1 0 -0.089197 -50.772137 -4.752216 1
+                  meshes:
+                    []
+                  children:
+                    - name: LeftToeBase
+                      transform: 1 0 0 0 0 1 0 0 0 0 1 0 2.825733 -10.273078 19.296669 1
+                      meshes:
+                        []
+                      children:
+                        - name: LeftToe_End
+                          transform: 1 0 0 0 0 1 0 0 0 0 1 0 0.853633 0.335491 9.083217 1
+                          meshes:
+                            []
+                          children:
+                            []
+        - name: RightUpLeg
+          transform: 1 -0.000148 0 0 0.000148 0.999999 -0.001203 0 0 0.001203 0.999999 0 -13.2936535 -6.012542 -0.531384 1
+          meshes:
+            []
+          children:
+            - name: RightLeg
+              transform: 1 0 -1e-06 0 0 0.999998 0.001767 0 1e-06 -0.001767 0.999998 0 -0.089286 -52.039608 1.581986 1
+              meshes:
+                []
+              children:
+                - name: RightFoot
+                  transform: 1 0.000148 1e-06 0 -0.000148 1 -0.000563 0 -1e-06 0.000563 1 0 0.104533 -50.772064 -4.752675 1
+                  meshes:
+                    []
+                  children:
+                    - name: RightToeBase
+                      transform: 1 0 0 0 0 1 0 0 0 0 1 0 -2.8257341 -10.273079 19.296669 1
+                      meshes:
+                        []
+                      children:
+                        - name: RightToe_End
+                          transform: 1 0 0 0 0 1 0 0 0 0 1 0 -0.853633 0.33549 9.083217 1
+                          meshes:
+                            []
+                          children:
+                            []
+    - name: Ganfaul
+      transform: 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1
+      meshes:
+        - 0
+      children:
+        []
+bones:
+  - name: RightToeBase
+    id: 0
+    inverseBind: 1 0 0 0 0 1 0 0 0 0 1 0 16.102251 -1.051166 -15.77967 1
+  - name: RightHandThumb3
+    id: 8
+    inverseBind: 1 0 0 0 0 1 0 0 0 0 1 0 85.42883 -155.88483 -2.430083 1
+  - name: RightFoot
+    id: 1
+    inverseBind: 1 0 0 0 0 1 0 0 0 0 1 0 13.276517 -11.324245 3.516998 1
+  - name: LeftToeBase
+    id: 4
+    inverseBind: 1 0 0 0 0 1 0 0 0 0 1 0 -16.123917 -1.051111 -15.779669 1
+  - name: RightLeg
+    id: 2
+    inverseBind: 1 0 0 0 0 1 0 0 0 0 1 0 13.381049 -62.09631 -1.235676 1
+  - name: LeftUpLeg
+    id: 7
+    inverseBind: 1 0 0 0 0 1 0 0 0 0 1 0 -13.282435 -114.13592 0.346309 1
+  - name: LeftHandRing3
+    id: 30
+    inverseBind: 1 0 0 0 0 1 0 0 0 0 1 0 -94.62496 -143.2968 19.483788 1
+  - name: LeftLeg
+    id: 6
+    inverseBind: 1 0 0 0 0 1 0 0 0 0 1 0 -13.38738 -62.096325 -1.235217 1
+  - name: LeftFoot
+    id: 5
+    inverseBind: 1 0 0 0 0 1 0 0 0 0 1 0 -13.298184 -11.324188 3.517 1
+  - name: RightUpLeg
+    id: 3
+    inverseBind: 1 0 0 0 0 1 0 0 0 0 1 0 13.291764 -114.13592 0.346309 1
+  - name: RightHandMiddle1
+    id: 19
+    inverseBind: 1 0 0 0 0 1 0 0 0 0 1 0 90.71672 -162.31142 2.964444 1
+  - name: RightHandThumb2
+    id: 9
+    inverseBind: 1 0 0 0 0 1 0 0 0 0 1 0 81.45623 -158.17859 -0.136514 1
+  - name: RightHandThumb1
+    id: 10
+    inverseBind: 1 0 0 0 0 1 0 0 0 0 1 0 77.78775 -160.29666 1.9815199 1
+  - name: RightHandPinky3
+    id: 11
+    inverseBind: 1 0 0 0 0 1 0 0 0 0 1 0 92.51318 -162.35683 9.49638 1
+  - name: Spine
+    id: 50
+    inverseBind: 1 0 0 0 0 1 0 0 0 0 1 0 0.004664 -130.97102 0.245593 1
+  - name: RightHandPinky2
+    id: 12
+    inverseBind: 1 0 0 0 0 1 0 0 0 0 1 0 90.66968 -162.35678 9.496221 1
+  - name: LeftHandMiddle1
+    id: 35
+    inverseBind: 1 0 0 0 0 1 0 0 0 0 1 0 -87.248276 -144.89603 13.364592 1
+  - name: RightHandPinky1
+    id: 13
+    inverseBind: 1 0 0 0 0 1 0 0 0 0 1 0 88.39363 -162.3568 9.496251 1
+  - name: LeftHandMiddle2
+    id: 34
+    inverseBind: 1 0 0 0 0 1 0 0 0 0 1 0 -92.91705 -143.72726 14.526293 1
+  - name: RightHandRing3
+    id: 14
+    inverseBind: 1 0 0 0 0 1 0 0 0 0 1 0 95.32866 -162.44867 6.417854 1
+  - name: RightHandRing2
+    id: 15
+    inverseBind: 1 0 0 0 0 1 0 0 0 0 1 0 92.99111 -162.44853 6.41793 1
+  - name: RightHandRing1
+    id: 16
+    inverseBind: 1 0 0 0 0 1 0 0 0 0 1 0 90.105545 -162.4485 6.417952 1
+  - name: RightHandMiddle3
+    id: 17
+    inverseBind: 1 0 0 0 0 1 0 0 0 0 1 0 96.707794 -162.31143 2.96454 1
+  - name: RightHandMiddle2
+    id: 18
+    inverseBind: 1 0 0 0 0 1 0 0 0 0 1 0 94.02923 -162.31158 2.964371 1
+  - name: RightHandIndex3
+    id: 20
+    inverseBind: 1 0 0 0 0 1 0 0 0 0 1 0 95.873314 -162.41643 -0.751261 1
+  - name: RightHandIndex2
+    id: 21
+    inverseBind: 1 0 0 0 0 1 0 0 0 0 1 0 93.12145 -162.41649 -0.751342 1
+  - name: LeftHandThumb1
+    id: 41
+    inverseBind: 1 0 0 0 0 1 0 0 0 0 1 0 -74.021515 -142.94958 8.56365 1
+  - name: LeftArm
+    id: 44
+    inverseBind: 1 0 0 0 0 1 0 0 0 0 1 0 -25.138187 -162.7719 1.764454 1
+  - name: RightHandIndex1
+    id: 22
+    inverseBind: 1 0 0 0 0 1 0 0 0 0 1 0 90.06547 -162.41653 -0.75123 1
+  - name: LeftHandThumb2
+    id: 40
+    inverseBind: 1 0 0 0 0 1 0 0 0 0 1 0 -77.823975 -138.74406 7.175088 1
+  - name: Hips
+    id: 51
+    inverseBind: 1 0 0 0 0 1 0 0 0 0 1 0 -0.00189 -120.14846 -0.185074 1
+  - name: RightHand
+    id: 23
+    inverseBind: 1 0 0 0 0 1 0 0 0 0 1 0 73.855644 -162.3115 2.964438 1
+  - name: RightForeArm
+    id: 24
+    inverseBind: 1 0 0 0 0 1 0 0 0 0 1 0 45.072987 -162.31152 2.964286 1
+  - name: LeftHandRing2
+    id: 31
+    inverseBind: 1 0 0 0 0 1 0 0 0 0 1 0 -90.8911 -144.35593 18.854063 1
+  - name: RightArm
+    id: 25
+    inverseBind: 1 0 0 0 0 1 0 0 0 0 1 0 25.147526 -162.77191 1.764454 1
+  - name: RightShoulder
+    id: 26
+    inverseBind: 1 0 0 0 0 1 0 0 0 0 1 0 10.957339 -171.34453 1.900327 1
+  - name: LeftHandPinky3
+    id: 27
+    inverseBind: 1 0 0 0 0 1 0 0 0 0 1 0 -90.29789 -144.45201 22.666502 1
+  - name: LeftHand
+    id: 42
+    inverseBind: 1 0 0 0 0 1 0 0 0 0 1 0 -71.359726 -149.40341 10.6856 1
+  - name: LeftHandPinky2
+    id: 28
+    inverseBind: 1 0 0 0 0 1 0 0 0 0 1 0 -87.6314 -145.20847 22.216871 1
+  - name: LeftHandPinky1
+    id: 29
+    inverseBind: 1 0 0 0 0 1 0 0 0 0 1 0 -83.85078 -146.28116 21.579512 1
+  - name: LeftHandRing1
+    id: 32
+    inverseBind: 1 0 0 0 0 1 0 0 0 0 1 0 -85.75545 -145.81279 17.987963 1
+  - name: Neck
+    id: 47
+    inverseBind: 1 0 0 0 0 1 0 0 0 0 1 0 0.004664 -174.26129 0.456748 1
+  - name: LeftHandMiddle3
+    id: 33
+    inverseBind: 1 0 0 0 0 1 0 0 0 0 1 0 -97.2375 -142.50166 15.254719 1
+  - name: LeftHandIndex3
+    id: 36
+    inverseBind: 1 0 0 0 0 1 0 0 0 0 1 0 -95.60829 -140.35593 9.700546 1
+  - name: LeftHandIndex2
+    id: 37
+    inverseBind: 1 0 0 0 0 1 0 0 0 0 1 0 -91.67236 -141.4725 9.036713 1
+  - name: Spine1
+    id: 49
+    inverseBind: 1 0 0 0 0 1 0 0 0 0 1 0 0.004664 -143.59734 0.456747 1
+  - name: LeftHandIndex1
+    id: 38
+    inverseBind: 1 0 0 0 0 1 0 0 0 0 1 0 -86.44401 -142.95575 8.155145 1
+  - name: Spine2
+    id: 48
+    inverseBind: 1 0 0 0 0 1 0 0 0 0 1 0 0.004664 -158.02744 0.456747 1
+  - name: LeftHandThumb3
+    id: 39
+    inverseBind: 1 0 0 0 0 1 0 0 0 0 1 0 -82.15831 -133.95018 5.5923862 1
+  - name: LeftForeArm
+    id: 43
+    inverseBind: 1 0 0 0 0 1 0 0 0 0 1 0 -52.146637 -154.85397 7.445989 1
+  - name: LeftShoulder
+    id: 45
+    inverseBind: 1 0 0 0 0 1 0 0 0 0 1 0 -10.94801 -171.34453 1.900327 1
+  - name: Head
+    id: 46
+    inverseBind: 1 0 0 0 0 1 0 0 0 0 1 0 0.004664 -181.02274 0.456748 1

@@ -1,6 +1,7 @@
 #include "Editor.hpp"
 #include "EditorStyle.hpp"
 #include <engine/core/Log.hpp>
+#include <utility>
 
 namespace editor
 {
@@ -17,7 +18,8 @@ namespace editor
                        [this] { m_document.undo(); }, [this] { m_document.redo(); },
                        [this](const std::string &shape) { m_document.create(m_selection, shape); },
                        [this] { m_document.duplicateSelection(m_selection); },
-                       [this] { m_document.deleteSelection(m_selection); }}),
+                       [this] { m_document.deleteSelection(m_selection); },
+                       [this] { m_playRequested = true; }}),
           m_dialogs({[this] { m_document.save(); }, [this] { m_document.newScene(); }, [this] { m_quitting = true; },
                      [this](const auto &file) { m_document.saveAs(file); },
                      [this](const auto &file) { m_document.openScene(file); },
@@ -99,10 +101,44 @@ namespace editor
         m_dialogs.execute(dialogContext());
     }
 
+    void Editor::stopGame()
+    {
+        m_game.reset();
+        m_host.input().resetState();
+    }
+
+    void Editor::gameFrame()
+    {
+        bool stop = ImGui::IsKeyPressed(ImGuiKey_Escape, false);
+        if (ImGui::BeginMainMenuBar())
+        {
+            ImGui::TextUnformatted("GAME");
+            if (ImGui::Button(m_game->paused() ? "Resume" : "Pause"))
+            {
+                m_game->pause(!m_game->paused());
+                m_host.input().resetState();
+            }
+            ImGui::BeginDisabled(!m_game->paused());
+            if (ImGui::Button("Step")) { m_game->step(); }
+            ImGui::EndDisabled();
+            if (ImGui::Button("Stop")) { stop = true; }
+            ImGui::TextDisabled("Esc to stop  |  Editing and Undo locked");
+            ImGui::EndMainMenuBar();
+        }
+        ImGui::DockSpaceOverViewport(ImGui::GetID("CandyWorkspace"), ImGui::GetMainViewport(),
+                                     ImGuiDockNodeFlags_KeepAliveOnly);
+        m_viewport.drawGame(m_host.input(), m_game->paused());
+        if (!stop) { m_game->advance(ImGui::GetIO().DeltaTime); }
+        m_viewport.render(m_game->instance(), {}, nullptr, true);
+        m_renderer.renderUi(m_ui);
+        if (stop) { stopGame(); }
+    }
+
     void Editor::frame()
     {
         m_selection.prune(m_document.data());
         m_ui.beginFrame();
+        if (m_game) { gameFrame(); return; }
         m_viewport.beginFrame();
         m_workspace.draw(workspaceState());
         auto &visible = m_workspace.settings().visible;
@@ -133,10 +169,20 @@ namespace editor
     int Editor::run(unsigned frameLimit)
     {
         const auto frames = m_host.run({
-            .closeRequested = [this] { request(Command::Exit); },
+            .closeRequested = [this] { stopGame(); request(Command::Exit); },
             .update = [this] { execute(); return !m_quitting; },
-            .suspended = [this] { m_viewport.cancelCameraDrag(); },
-            .frame = [this] { frame(); }
+            .suspended = [this] { m_viewport.cancelCameraDrag(); m_host.input().resetState(); },
+            .frame = [this] { frame(); },
+            .afterPresent = [this] {
+                if (!std::exchange(m_playRequested, false)) { return; }
+                try
+                {
+                    m_game = m_document.play();
+                    m_host.input().resetState();
+                    m_viewport.startGame();
+                }
+                catch (const std::exception &error) { message(error.what()); }
+            }
         }, frameLimit);
         try
         {

@@ -19,14 +19,14 @@ namespace editor::detail
         const engine::AssetId &selectedMaterial() const { return m_selected; }
         void closeMaterial() { m_selected = {}; }
         engine::MeshDraw materialPreview(EditorDocument &document) const;
-        void reset() { m_selected = {}; m_name.fill(0); m_texturePath.fill(0); m_textureFilter.Clear(); }
+        void reset() { m_selected = {}; m_name.fill(0); m_texturePath.fill(0); m_modelPath.fill(0); m_clipPath.fill(0); m_target = {}; m_clip = {}; m_textureFilter.Clear(); }
 
     private:
         std::array<char, 80> m_name{};
-        std::array<char, 512> m_texturePath{};
+        std::array<char, 512> m_texturePath{}, m_modelPath{}, m_clipPath{};
         ImGuiTextFilter m_textureFilter;
         bool m_textureSrgb = true;
-        engine::AssetId m_selected;
+        engine::AssetId m_selected, m_target, m_clip;
         engine::MaterialDefinition m_draft;
     };
 }

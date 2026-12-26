@@ -18,12 +18,16 @@ add_library(engine SHARED
     src/assets/AssetRegistry.cpp
     src/assets/AssetStore.cpp
     src/assets/Model.cpp
+    src/assets/ModelBinary.cpp
+    src/assets/ModelImport.cpp
+    src/assets/AssimpImport.cpp
     src/animation/Animator.cpp
     src/animation/IkSolver.cpp
     src/assets/Terrain.cpp
     src/assets/TerrainAsset.cpp
     src/geometry/Primitives.cpp
     src/scene/SceneDocument.cpp
+    src/scene/RuntimeWorld.cpp
     src/scene/Descriptions.cpp
     src/scene/SceneUpdates.cpp
     src/scene/Scene.cpp

@@ -65,6 +65,70 @@ namespace editor::detail
                 }
                 catch (const std::exception &error) { message(error.what()); }
             }
+            if (ImGui::Button("Import model")) { ImGui::OpenPopup("Import model"); }
+            if (ImGui::BeginPopup("Import model"))
+            {
+                ImGui::TextUnformatted("Convert a model or import recipe to Candy YAML");
+                ImGui::InputTextWithHint("##ModelPath", "Absolute path", m_modelPath.data(), m_modelPath.size());
+                if (ImGui::Button("Import"))
+                {
+                    try
+                    {
+                        document.importModel(m_modelPath.data());
+                        m_modelPath.fill(0);
+                        ImGui::CloseCurrentPopup();
+                    }
+                    catch (const std::exception &error) { message(error.what()); }
+                }
+                ImGui::EndPopup();
+            }
+            if (ImGui::Button("Add animation")) { ImGui::OpenPopup("Add animation"); }
+            if (ImGui::BeginPopup("Add animation"))
+            {
+                const auto choose = [&](const char *label, engine::AssetType type, engine::AssetId &selected)
+                {
+                    const auto &records = assets.records();
+                    if (!records.contains(selected)) { selected = {}; }
+                    const auto preview = selected ? records.at(selected).path.generic_string() : "Select...";
+                    if (ImGui::BeginCombo(label, preview.c_str()))
+                    {
+                        for (const auto &[id, record] : records)
+                        {
+                            if (record.type != type) { continue; }
+                            if (ImGui::Selectable(record.path.generic_string().c_str(), id == selected)) { selected = id; }
+                        }
+                        ImGui::EndCombo();
+                    }
+                };
+                choose("Model", engine::AssetType::Model, m_target);
+                ImGui::BeginDisabled(!m_target);
+                ImGui::InputTextWithHint("##AnimationPath", "Absolute path to animation", m_clipPath.data(), m_clipPath.size());
+                if (ImGui::Button("Import and attach"))
+                {
+                    try
+                    {
+                        document.importAnimations(m_target, m_clipPath.data());
+                        m_clipPath.fill(0);
+                        ImGui::CloseCurrentPopup();
+                    }
+                    catch (const std::exception &error) { message(error.what()); }
+                }
+                ImGui::Separator();
+                choose("Existing clip", engine::AssetType::Animation, m_clip);
+                ImGui::BeginDisabled(!m_clip);
+                if (ImGui::Button("Attach"))
+                {
+                    try
+                    {
+                        document.attachAnimation(m_target, m_clip);
+                        ImGui::CloseCurrentPopup();
+                    }
+                    catch (const std::exception &error) { message(error.what()); }
+                }
+                ImGui::EndDisabled();
+                ImGui::EndDisabled();
+                ImGui::EndPopup();
+            }
             if (ImGui::Button("Import texture")) { ImGui::OpenPopup("Import texture"); }
             if (ImGui::BeginPopup("Import texture"))
             {
@@ -110,6 +174,10 @@ namespace editor::detail
                     else
                     {
                         const char *type = record.type == engine::AssetType::Texture ? "TEXTURE"
+                            : record.type == engine::AssetType::Animation ? "ANIMATION"
+                            : record.type == engine::AssetType::Mesh ? "MESH"
+                            : record.type == engine::AssetType::Skeleton ? "SKELETON"
+                            : record.type == engine::AssetType::Keyframes ? "KEYFRAMES"
                             : record.type == engine::AssetType::Terrain ? "TERRAIN" : "MODEL";
                         ImGui::TextColored(mint, "%s", type);
                     }
@@ -130,13 +198,14 @@ namespace editor::detail
             ImGui::Separator();
             const auto ref = document.material(m_selected);
             if (!ref.get()) { ImGui::TextWrapped("%s", ref.error().c_str()); }
+            if (!m_draft.m_name.empty()) { ImGui::TextUnformatted(m_draft.m_name.c_str()); }
             ImGui::ColorEdit3("Base color", &m_draft.m_color.r);
             ImGui::SliderFloat("Metallic factor", &m_draft.m_pbr.metallic, 0, 1, "%.2f", ImGuiSliderFlags_AlwaysClamp);
             ImGui::SliderFloat("Roughness factor", &m_draft.m_pbr.roughness, 0, 1, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-            static constexpr std::array labels{"Albedo", "Normal", "Metallic map", "Roughness map", "Ambient occlusion"};
+            static constexpr std::array labels{"Albedo", "Normal", "Metallic map", "Roughness map", "Ambient occlusion", "Specular (skin)"};
             for (size_t i = 0; i < labels.size(); ++i)
             {
-                auto &id = m_draft.m_maps[i];
+                auto &id = i == engine::materialMapCount ? m_draft.m_specular : m_draft.m_maps[i];
                 const bool linear = i != static_cast<size_t>(engine::MaterialMap::Albedo);
                 const auto current = assets.records().find(id);
                 const auto label = !id ? std::string{"None"} : current != assets.records().end()

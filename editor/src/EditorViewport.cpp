@@ -1,4 +1,5 @@
 #include "EditorViewport.hpp"
+#include <engine/core/Input.hpp>
 #include "EditorAssets.hpp"
 #include "EditorDocument.hpp"
 #include "GizmoEdits.hpp"
@@ -32,10 +33,10 @@ namespace editor::detail
     }
 
     void EditorViewport::render(const engine::SceneInstance &scene, const Selection &selection,
-                                const engine::MeshDraw *material)
+                                const engine::MeshDraw *material, bool game)
     {
-        auto &camera = material ? m_materialCamera : m_camera;
-        camera.update(ImGui::GetIO().DeltaTime);
+        auto &camera = material ? m_materialCamera : game ? m_gameCamera : m_camera;
+        if (!game) { camera.update(ImGui::GetIO().DeltaTime); }
         engine::Environment environment;
         environment.view = camera.viewMatrix();
         const float aspect = m_viewportWidth > 0 && m_viewportHeight > 0
@@ -67,14 +68,15 @@ namespace editor::detail
             return;
         }
         const auto &registry = scene.runtime->registry();
-        const bool preview = m_previewCamera && engine::applySceneCamera(environment, registry, aspect, m_previewCamera);
+        const bool preview = (game || m_previewCamera) &&
+            engine::applySceneCamera(environment, registry, aspect, game ? engine::EntityId{} : m_previewCamera);
         engine::applySceneLighting(environment, registry);
         m_renderer.beginFrame(environment);
         if (m_viewportWidth > 0 && m_viewportHeight > 0)
         {
             const auto light = glm::ortho(-40.0F, 40.0F, -40.0F, 40.0F, 1.0F, 300.0F) *
                                engine::sceneLightView(environment.sunDirection,
-                                   preview ? environment.cameraPosition : m_camera.m_target);
+                                   preview ? environment.cameraPosition : camera.m_target);
             m_renderer.beginShadowPass(light);
             engine::drawSceneResources(m_renderer, scene.runtime->registry(), environment.cameraPosition);
             m_renderer.endShadowPass();
@@ -82,12 +84,49 @@ namespace editor::detail
             m_renderer.drawSky();
             engine::drawSceneResources(m_renderer, scene.runtime->registry(), environment.cameraPosition);
             m_renderer.endMainPass();
-            m_pickingIds = engine::drawSceneSelection(m_renderer, scene.runtime->registry(),
-                                                    std::span<const engine::EntityId>{selection.ids}, m_hoveredObject,
-                                                    environment.cameraPosition);
+            if (!game)
+            {
+                m_pickingIds = engine::drawSceneSelection(m_renderer, registry,
+                    std::span<const engine::EntityId>{selection.ids}, m_hoveredObject, environment.cameraPosition);
+            }
         }
         m_renderer.beginOverlayPass();
         m_renderer.endOverlayPass();
+    }
+
+    void EditorViewport::drawGame(engine::Input &input, bool paused)
+    {
+        const auto *viewport = ImGui::GetMainViewport();
+        ImGui::SetNextWindowPos(viewport->WorkPos);
+        ImGui::SetNextWindowSize(viewport->WorkSize);
+        ImGui::Begin("##Game", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoDocking |
+            ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove);
+        const auto size = ImGui::GetContentRegionAvail();
+        const auto scale = ImGui::GetIO().DisplayFramebufferScale;
+        m_viewportWidth = std::clamp(static_cast<int>(size.x * scale.x), 0, 8192);
+        m_viewportHeight = std::clamp(static_cast<int>(size.y * scale.y), 0, 8192);
+        m_renderer.setViewportSize(m_viewportWidth, m_viewportHeight);
+        if (m_renderer.viewportTexture())
+        {
+            const bool flip = m_renderer.viewportFlipped();
+            ImGui::Image(static_cast<ImTextureID>(m_renderer.viewportTexture()), size,
+                flip ? ImVec2{0, 1} : ImVec2{0, 0}, flip ? ImVec2{1, 0} : ImVec2{1, 1});
+            if (paused || !ImGui::IsItemHovered() || !glfwGetWindowAttrib(m_window.handle(), GLFW_FOCUSED))
+            {
+                input.resetState();
+            }
+            else
+            {
+                const auto [dx, dy] = input.mouseDelta();
+                if (input.mouseDown(GLFW_MOUSE_BUTTON_RIGHT))
+                {
+                    m_gameCamera.orbitDrag(static_cast<float>(dx), static_cast<float>(dy));
+                }
+                m_gameCamera.zoomStep(static_cast<float>(input.scrollDelta().second));
+                m_gameCamera.update(ImGui::GetIO().DeltaTime);
+            }
+        }
+        ImGui::End();
     }
 
     void EditorViewport::draw(bool &visible, EditorDocument &editorDocument, const Selection &selection,

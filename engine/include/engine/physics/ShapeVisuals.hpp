@@ -5,7 +5,7 @@
 
 #include <engine/physics/PhysicsWorld.hpp> // PhysicsBodyDesc::Shape
 
-namespace game {
+namespace engine {
 
 // Instance scale matrix mapping a body's collider dimensions (snapshot
 // extents, PhysicsBodyDesc terms) onto the shared unit-template meshes:
@@ -28,4 +28,4 @@ namespace game {
     return glm::mat4{1.0F};
 }
 
-} // namespace game
+} // namespace engine

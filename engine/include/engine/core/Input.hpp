@@ -33,6 +33,7 @@ public:
     void addActionOnRelease(int key, ActionCallback callback);
     // Drops every subscribed handler and the pending edge queue.
     void clearActions();
+    void resetState();
     // Fires the key edges queued since the previous call, then clears the
     // queue. Call exactly once per tick, AFTER Window::pollEvents().
     void dispatchActions();

@@ -27,6 +27,8 @@ namespace editor
         void request(detail::Command command);
         void execute();
         void frame();
+        void gameFrame();
+        void stopGame();
         void message(const std::string &text);
 
         engine::ApplicationHost &m_host;
@@ -36,6 +38,8 @@ namespace editor
         detail::Selection m_selection;
         detail::EditorDocument m_document;
         detail::EditorViewport m_viewport;
+        std::unique_ptr<engine::RuntimeWorld> m_game;
+        bool m_playRequested = false;
         detail::EditorWorkspace m_workspace;
         detail::EditorDialogs m_dialogs;
         detail::EditorHierarchy m_hierarchy;

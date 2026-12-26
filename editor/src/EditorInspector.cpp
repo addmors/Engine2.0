@@ -85,7 +85,20 @@ namespace editor::detail
                                 using T = std::decay_t<decltype(item)>;
                                 if constexpr (std::is_same_v<T, float>)
                                 {
-                                    changed = ImGui::DragFloat(field.name.c_str(), &item, 0.02F);
+                                    if (name == "Collider" && field.name == "trigger")
+                                    {
+                                        bool enabled = item != 0;
+                                        changed = ImGui::Checkbox("trigger", &enabled);
+                                        item = enabled ? 1.0F : 0.0F;
+                                    }
+                                    else if (name == "Collider")
+                                    {
+                                        int bits = static_cast<int>(item);
+                                        changed = ImGui::DragInt(field.name.c_str(), &bits, 1, 0,
+                                            field.name == "layer" ? 7 : 255, "%d", ImGuiSliderFlags_AlwaysClamp);
+                                        item = static_cast<float>(bits);
+                                    }
+                                    else { changed = ImGui::DragFloat(field.name.c_str(), &item, 0.02F); }
                                 }
                                 else if constexpr (std::is_same_v<T, glm::vec3>)
                                 {

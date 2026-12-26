@@ -3,8 +3,7 @@
 #include "engine/animation/Components.hpp"
 #include "DemoSession.hpp"
 #include "RenderAssets.hpp"
-#include "ShapeVisuals.hpp"
-#include "components/GameplayTags.hpp"
+#include <engine/physics/ShapeVisuals.hpp>
 #include "components/AvatarComponents.hpp"
 #include "systems/DebugSettings.hpp"
 #include <engine/animation/Animator.hpp>
@@ -28,8 +27,6 @@ void DemoSession::render()
         std::span<const glm::mat4> instances, const glm::vec3& color, float alpha) {
         overlays.push_back(engine::ColliderDraw{mesh, {instances.begin(), instances.end()}, color, alpha});
     };
-    const auto [framebufferWidth, framebufferHeight] = m_window.framebufferSize();
-    m_renderer.resize(framebufferWidth, framebufferHeight);
 
     engine::Environment environment{
         .view = m_camera.viewMatrix(),
@@ -56,8 +53,7 @@ void DemoSession::render()
         const auto view = m_registry.view<const engine::RigidBody, const engine::WorldTransform>();
         for (const auto [entity, body, world] : view.each()) {
             if (body.shape == shape && !body.body.IsInvalid()) {
-                matrices.push_back(m_registry.all_of<PropTag>(entity)
-                    ? world.matrix : world.matrix * shapeInstanceScale(body.shape, body.extents));
+                matrices.push_back(world.matrix * engine::shapeInstanceScale(body.shape, body.extents));
             }
         }
         return matrices;

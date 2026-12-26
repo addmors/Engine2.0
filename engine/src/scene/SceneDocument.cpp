@@ -86,7 +86,12 @@ SceneDocument SceneDocument::load(const std::filesystem::path& file, const Asset
                     check(component.properties.contains(key), "Unknown property: " + key);
                     component.properties.at(key) = read(field.second, component.properties.at(key));
                 }
-                check(seen.size() == component.properties.size(), "Missing component property");
+                if (type == "Collider" && component.version == 1) {
+                    check(seen == std::set<std::string>{"shape", "extents"}, "Malformed v1 collider");
+                    component.version = 2;
+                } else {
+                    check(seen.size() == component.properties.size(), "Missing component property");
+                }
                 validate(component);
                 entity.components.emplace(type, std::move(component));
             }

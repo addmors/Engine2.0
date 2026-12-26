@@ -1,4 +1,5 @@
 #include "AssetSelfTest.hpp"
+#include <engine/scene/RuntimeWorld.hpp>
 #include "TerrainSelfTest.hpp"
 #include "systems/PropSystem.hpp"
 #include <engine/scene/systems/TransformSystem.hpp>
@@ -78,6 +79,15 @@ void checkAuthoredRendering(engine::Window& window, engine::SceneRenderer& rende
         return std::move(image->pixels);
     };
 
+    RuntimeWorld drop(SceneDocument::load(source.parent_path() / "drop.scene.yaml", &registry), &store);
+    const auto before = capture(drop.scene(), "play-start.png");
+    drop.pause(true);
+    drop.advance(1);
+    require(capture(drop.scene(), "play-paused.png") == before, "Pause changed the rendered scene");
+    drop.pause(false);
+    for (int i = 0; i < 120; ++i) { drop.advance(1.0F / 60); }
+    require(capture(drop.scene(), "play-landed.png") != before, "Physics pose missing from render");
+
     auto runtime = instantiate(scene.entities, &store);
     const auto original = capture(*runtime, "original.png");
     const auto textured = std::ranges::find_if(scene.entities, [](const auto& entity) {
@@ -87,6 +97,17 @@ void checkAuthoredRendering(engine::Window& window, engine::SceneRenderer& rende
     const auto id = std::get<AssetId>(property(textured->components.at("SharedMaterial"), "asset"));
     const auto ref = store.material(id);
     require(ref.get() && ref.get()->m_maps[0].get(), "Expected a shared albedo texture");
+    const auto mesh = runtime->registry().get<AssetRef<PrimitiveAsset>>(runtime->findEntity(textured->id));
+    for (int cycle = 0; cycle < 3; ++cycle) {
+        RuntimeWorld play(scene, &store);
+        const auto entity = play.scene().findEntity(textured->id);
+        const auto shared = play.scene().registry().get<AssetRef<PrimitiveAsset>>(entity);
+        require(shared.get() && shared.get() == mesh.get() && shared.get()->gpu &&
+            store.material(id).get() == ref.get(), "Play duplicated GPU resources");
+        play.pause(true);
+        play.step();
+    }
+    require(capture(*runtime, "after-stop.png") == original, "Play changed editor rendering");
     auto replacement = ref.get()->m_definition;
     // Keep the same geometry, lighting, camera and PBR scalars to test albedo sampling.
     replacement.m_maps[0] = {};
@@ -117,7 +138,7 @@ void checkAuthoredRendering(engine::Window& window, engine::SceneRenderer& rende
     const glm::vec3 behindTerrain = environment.cameraPosition - 28.0F * glm::vec3{glm::inverse(environment.view)[2]};
     const auto prop = game::spawnProp(*reopened.runtime, store,
         {PhysicsBodyDesc::Shape::Cylinder, behindTerrain, {0.8F, 1.3F, 0.0F}, 1.0F});
-    game::syncPropTransforms(*reopened.runtime);
+    engine::syncBodyTransforms(*reopened.runtime);
     const auto& entities = reopened.runtime->registry();
     const auto& primitive = entities.get<AssetRef<PrimitiveAsset>>(prop);
     require(primitive.get() && primitive.get()->gpu, "Spawned prop has no shared mesh");
@@ -143,6 +164,8 @@ void checkAuthoredRendering(engine::Window& window, engine::SceneRenderer& rende
     Log::info("Authored camera, lighting, static models and materials checked in {}", folder.string());
 }
 }
+void modelImportSelfTest();
+
 bool runAssetStore()
 {
     const auto directory = fs::temp_directory_path() / ("candy-assets-"
@@ -152,11 +175,12 @@ bool runAssetStore()
         ~Cleanup() { std::error_code ignored; fs::remove_all(path, ignored); }
     } cleanup{directory};
     try {
+        modelImportSelfTest();
         fs::create_directories(directory);
-        fs::copy_file(fixtures / "triangle.ply", directory / "triangle.ply");
+        fs::copy(fixtures / "triangle", directory / "triangle", fs::copy_options::recursive);
         fs::copy_file(fixtures / "checker.png", directory / "checker.png");
         engine::AssetRegistry registry{directory};
-        const auto meshId = registry.import("triangle.ply", engine::AssetType::Model);
+        const auto meshId = registry.import("triangle/triangle.model.yaml", engine::AssetType::Model);
         const auto imageId = registry.import("checker.png", engine::AssetType::Texture, true);
         require(meshId && imageId && meshId != imageId, "Generated IDs must be distinct and nonzero");
         require(engine::AssetId::parse(imageId.string()) == imageId, "ID round trip");
@@ -247,8 +271,8 @@ bool runAssetStore()
             "version: 1\nid: \"00000000000000000000000000000000\"\ntype: texture\nsrgb: true\n");
         rejects([&] { registry.scan(); }, "Zero asset ID");
         fs::remove(engine::AssetRegistry::metadata(directory / "moved.png"));
-        write(directory / "broken.ply", "this is not a model\n");
-        const auto broken = registry.import("broken.ply", engine::AssetType::Model);
+        write(directory / "broken.model.yaml", "this is not a model\n");
+        const auto broken = registry.import("broken.model.yaml", engine::AssetType::Model);
         require(store.model(broken).state() == engine::AssetState::Failed, "Malformed model must fail");
         write(directory / "broken.png", "not an image\n");
         const auto brokenImage = registry.import("broken.png", engine::AssetType::Texture);
@@ -275,7 +299,7 @@ bool runAssetGpu(engine::Window& window, engine::SceneRenderer& renderer)
         engine::AssetRegistry registry{fixtures};
         registry.scan();
         const auto imageId = engine::AssetId::parse("10000000000000000000000000000002");
-        const auto meshId = engine::AssetId::parse("10000000000000000000000000000001");
+        const auto meshId = engine::AssetId::parse("8324f8ea17187fbb0bc4b43864079e98");
         engine::TextureHandle previousTexture;
         engine::MeshHandle previousMesh;
         for (int cycle = 0; cycle < 3; ++cycle) {

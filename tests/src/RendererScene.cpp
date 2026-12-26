@@ -1,3 +1,4 @@
+#include "AvatarFixture.hpp"
 #include "TestRuntime.hpp"
 #include "UiPanels.hpp"
 #include <engine/core/Log.hpp>
@@ -43,7 +44,7 @@ int selftest::runRendererScene(const engine::application::LaunchOptions& options
     }
     std::unique_ptr<engine::SkinnedSceneFixture> skin;
     engine::StaticSceneFixture fixture;
-    if (skinnedScene || passesScene) { skin = std::make_unique<engine::SkinnedSceneFixture>(*graphics); }
+    if (skinnedScene || passesScene) { skin = std::make_unique<engine::SkinnedSceneFixture>(*graphics, selftest::avatarFixture()); }
     if (!skin || passesScene) { fixture = engine::uploadStaticSceneFixture(*graphics); }
     if (skin && selftest && renderer == "vulkan") { skin->validateRejectedDraws(*graphics); }
     unsigned frame = 0;

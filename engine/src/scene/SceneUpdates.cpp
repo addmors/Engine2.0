@@ -178,16 +178,7 @@ namespace engine
                 body.changed = changed("Collider") || changed("Rigidbody");
                 if (body.changed && c.contains("Collider"))
                 {
-                    const auto &collider = c.at("Collider");
-                    const auto &shape = field<std::string>(collider, "shape");
-                    PhysicsBodyDesc next;
-                    next.shape = shape == "box"      ? PhysicsBodyDesc::Shape::Box
-                                 : shape == "sphere" ? PhysicsBodyDesc::Shape::Sphere
-                                                     : PhysicsBodyDesc::Shape::Cylinder;
-                    next.position = transform.position();
-                    next.extents = field<glm::vec3>(collider, "extents");
-                    next.mass = c.contains("Rigidbody") ? field<float>(c.at("Rigidbody"), "mass") : 0;
-                    next.initialVelocity = c.contains("Rigidbody") ? field<glm::vec3>(c.at("Rigidbody"), "velocity") : glm::vec3{0};
+                    auto next = describeBody(description);
                     const auto *old = registry.try_get<RigidBody>(entity);
                     auto &physics = scene.ensurePhysics();
                     auto &bodies = physics.world()->GetBodyInterface();
@@ -196,6 +187,7 @@ namespace engine
                         if (!transformChanged)
                         {
                             next.position = physicsToGlm(bodies.GetPosition(old->body));
+                            next.rotation = physicsToGlm(bodies.GetRotation(old->body));
                         }
                         const bool velocityChanged = !previous.components.contains("Rigidbody") || !c.contains("Rigidbody") || property(previous.components.at("Rigidbody"), "velocity") != property(c.at("Rigidbody"), "velocity");
                         if (!velocityChanged)
@@ -208,14 +200,9 @@ namespace engine
                     body.value->extents = next.extents;
                     body.value->body = physics.spawnBody(next);
                     require(!body.value->body.IsInvalid(), "Physics allocation failed");
-                    if (old && !old->body.IsInvalid() && !transformChanged)
+                    if (old && !old->body.IsInvalid() && !transformChanged && next.mass > 0)
                     {
-                        bodies.SetPositionAndRotation(body.value->body, bodies.GetPosition(old->body),
-                                                      bodies.GetRotation(old->body), JPH::EActivation::Activate);
-                        if (next.mass > 0)
-                        {
-                            bodies.SetAngularVelocity(body.value->body, bodies.GetAngularVelocity(old->body));
-                        }
+                        bodies.SetAngularVelocity(body.value->body, bodies.GetAngularVelocity(old->body));
                     }
                 }
                 name.allocate(registry, entity);
@@ -241,12 +228,15 @@ namespace engine
                 body.commit(registry, entity);
                 terrainBody.commit(registry, entity);
                 localTransform.commit(registry, entity);
-                if (transformChanged && !body.changed)
+                if (transformChanged)
                 {
                     if (const auto *currentBody = registry.try_get<RigidBody>(entity))
                     {
-                        scene.physics()->world()->GetBodyInterface().SetPositionAndRotation(currentBody->body,
-                                                                                            toPhysics(transform.position()), JPH::Quat::sIdentity(), JPH::EActivation::Activate);
+                        if (!body.changed)
+                        {
+                            scene.physics()->world()->GetBodyInterface().SetPositionAndRotation(currentBody->body,
+                                toPhysics(transform.position()), toPhysics(transform.rotation()), JPH::EActivation::Activate);
+                        }
                         registry.get<WorldTransform>(entity).matrix = transform.modelMatrix();
                     }
                 }

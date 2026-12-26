@@ -21,7 +21,9 @@ namespace editor::detail
         EditorViewport(engine::Window &window, engine::SceneRenderer &renderer, Callbacks callbacks);
         void beginFrame();
         void draw(bool &visible, EditorDocument &document, const Selection &selection, EditorAssets &assets);
-        void render(const engine::SceneInstance &scene, const Selection &selection, const engine::MeshDraw *material);
+        void render(const engine::SceneInstance &scene, const Selection &selection, const engine::MeshDraw *material, bool game = false);
+        void startGame() { m_gameCamera = m_camera; cancelCameraDrag(); }
+        void drawGame(engine::Input &input, bool paused);
         void stop();
         void cancelCameraDrag()
         {
@@ -44,7 +46,7 @@ namespace editor::detail
         engine::Window &m_window;
         engine::SceneRenderer &m_renderer;
         Callbacks m_callbacks;
-        engine::Camera m_camera;
+        engine::Camera m_camera, m_gameCamera;
         engine::Camera m_materialCamera;
         float m_lightAngle = -35.0F;
         ViewportTools m_tools;

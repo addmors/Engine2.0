@@ -21,7 +21,7 @@ namespace editor::detail
             std::function<void(Command)> command;
             std::function<void()> undo, redo;
             std::function<void(const std::string &)> create;
-            std::function<void()> duplicate, erase;
+            std::function<void()> duplicate, erase, play;
         };
         explicit EditorWorkspace(Callbacks callbacks) : m_callbacks(std::move(callbacks))
         {

@@ -1,3 +1,4 @@
+#include "AvatarFixture.hpp"
 #include "TerrainSelfTest.hpp"
 #include "EditorSelfTest.hpp"
 #include "engine/renderers/Components.hpp"
@@ -47,7 +48,7 @@
 #include "DescriptionSelfTest.hpp"
 #include "SceneSelfTest.hpp"
 #include "RendererContractTest.hpp"
-#include "ShapeVisuals.hpp"
+#include <engine/physics/ShapeVisuals.hpp>
 #include "systems/AvatarSystem.hpp"
 #include "systems/DebugSettings.hpp"
 
@@ -67,72 +68,28 @@ bool testAvatarEcs();
 bool testRagdoll();
 
 // Headless suites: everything but the GL renderer. True = all passed.
+void contactSelfTest();
+void runtimeSelfTest();
+
 bool runHeadless()
 {
+    contactSelfTest();
+    runtimeSelfTest();
     return runRhi() && runEditorSettings() && runTerrainAssets() && runScenes() && runDescriptions() && runAssetStore() && testAssets() && testAnimation() && testIk() && testFootIk() && testPhysics()
         && testPlayer() && testSceneGraph() && testAvatarEcs() && testRagdoll();
 }
-// M1a asset-layer check: parse the models from the 2017 project and log stats.
-// Returns false on failure so the selftest exits with code 1.
 bool testAssets()
 {
-    namespace fs = std::filesystem;
-    const fs::path assetsDir{CANDY_ASSETS_DIR};
-
-    bool ok = true;
-
-    auto dragon = engine::Model::loadFromFile((assetsDir / "objects/dragon/ganfaul_m_aure.dae").generic_string());
-    if (!dragon) {
-        engine::Log::error("dragon load failed: {}", dragon.error().message);
-        ok = false;
-    } else {
-        auto& model = *dragon;
-        for (const char* clip : {"Idle.dae", "Walking.dae", "Walking Backwards.dae"}) {
-            if (auto r = model.loadAnimations((assetsDir / "objects/dragon" / clip).generic_string()); !r) {
-                engine::Log::error("{} failed: {}", clip, r.error().message);
-                ok = false;
-            }
-        }
-        for (const auto& a : model.animations()) {
-            engine::Log::info("anim '{}': {:.1f} ticks, {:.1f} tps, {} channels",
-                a.name, a.duration, a.ticksPerSecond, a.channels.size());
-        }
-    }
-
-    auto tree = engine::Model::loadFromFile((assetsDir / "objects/tree/conifer_macedonian_pine.fbx").generic_string());
-    if (!tree) {
-        engine::Log::error("tree load failed: {}", tree.error().message);
-        ok = false;
-    } else {
-        const auto& firstMesh = tree->meshes().front();
-        engine::Log::info("tree mesh '{}': {} vertices, {} indices, aabb x[{:.2f}..{:.2f}] y[{:.2f}..{:.2f}] z[{:.2f}..{:.2f}]",
-            firstMesh.name, firstMesh.vertices.size(), firstMesh.indices.size(),
-            firstMesh.aabb.min.x, firstMesh.aabb.max.x,
-            firstMesh.aabb.min.y, firstMesh.aabb.max.y,
-            firstMesh.aabb.min.z, firstMesh.aabb.max.z);
-    }
-
-    return ok;
+    const auto& asset = avatarFixture();
+    return !asset->cpu.meshes().empty() && asset->cpu.boneCount() > 0
+        && asset->cpu.animations().size() == 4 && !asset->m_materials.empty();
 }
 
 // M1b checks: animation evaluation and physics simulation.
 // Each returns false on failure so the selftest exits with 1.
 bool testAnimation()
 {
-    namespace fs = std::filesystem;
-    const fs::path assetsDir{CANDY_ASSETS_DIR};
-
-    auto dragon = engine::Model::loadFromFile((assetsDir / "objects/dragon/ganfaul_m_aure.dae").generic_string());
-    if (!dragon) {
-        engine::Log::error("testAnimation: dragon load failed: {}", dragon.error().message);
-        return false;
-    }
-    for (const char* clip : {"Idle.dae", "Walking.dae", "Walking Backwards.dae"}) {
-        if (auto r = dragon->loadAnimations((assetsDir / "objects/dragon" / clip).generic_string()); !r) {
-            engine::Log::error("testAnimation: {} failed: {}", clip, r.error().message);
-            return false;
-        }
-    }
+    const auto* dragon = &avatarFixture()->cpu;
 
     engine::Animator animator{*dragon};
     if (animator.clipCount() != 4) {
@@ -237,21 +194,10 @@ bool testAnimation()
 // identification, terrain heightfield, already-inside fallback). Pure CPU.
 bool testIk()
 {
-    namespace fs = std::filesystem;
-    const fs::path assetsDir{CANDY_ASSETS_DIR};
-
-    auto dragon = engine::Model::loadFromFile((assetsDir / "objects/dragon/ganfaul_m_aure.dae").generic_string());
-    if (!dragon) {
-        engine::Log::error("testIk: dragon load failed: {}", dragon.error().message);
-        return false;
-    }
-    if (auto r = dragon->loadAnimations((assetsDir / "objects/dragon/Walking.dae").generic_string()); !r) {
-        engine::Log::error("testIk: Walking.dae failed: {}", r.error().message);
-        return false;
-    }
+    const auto* dragon = &avatarFixture()->cpu;
 
     engine::Animator animator{*dragon};
-    animator.play(1); // Walking — visibly bent arms give the solver real pole data
+    animator.play(2); // Walking — visibly bent arms give the solver real pole data
     for (int i = 0; i < 30; ++i) {
         animator.update(1.0F / 60.0F);
     }
@@ -408,23 +354,7 @@ bool testIk()
 // engage.
 bool testFootIk()
 {
-    namespace fs = std::filesystem;
-    const fs::path assetsDir{CANDY_ASSETS_DIR};
-
-    auto dragon = engine::Model::loadFromFile((assetsDir / "objects/dragon/ganfaul_m_aure.dae").generic_string());
-    if (!dragon) {
-        engine::Log::error("testFootIk: dragon load failed: {}", dragon.error().message);
-        return false;
-    }
-    if (auto r = dragon->loadAnimations((assetsDir / "objects/dragon/Walking.dae").generic_string()); !r) {
-        engine::Log::error("testFootIk: Walking.dae failed: {}", r.error().message);
-        return false;
-    }
-
-    if (auto r = dragon->loadAnimations((assetsDir / "objects/dragon/Idle.dae").generic_string()); !r) {
-        return false;
-    }
-
+    const auto* dragon = &avatarFixture()->cpu;
     // Same fit as the game loop: 1.8 m tall, XZ-centered, walking sole anchored.
     const engine::Aabb bind = engine::generateAabb(*dragon);
     const float scale = 1.8F / glm::max(2.0F * bind.halfExtents.y, 1e-3F);
@@ -432,8 +362,8 @@ bool testFootIk()
 
     engine::Animator animator{*dragon};  // grounded by the foot pass
     engine::Animator reference{*dragon}; // the clips alone — the yardstick
-    animator.play(1);
-    reference.play(1);
+    animator.play(2);
+    reference.play(2);
     for (int i = 0; i < 30; ++i) { // into the stride
         animator.update(1.0F / 60.0F);
         reference.update(1.0F / 60.0F);
@@ -453,7 +383,7 @@ bool testFootIk()
         return glm::vec3{m2w * of.nodeGlobalTransform(chain.chain().end)[3]};
     };
 
-    const float anchorY = animator.clipLowestPoint(1); // the game loop's walking anchor
+    const float anchorY = animator.clipLowestPoint(2); // the game loop's walking anchor
     const glm::mat4 fit = glm::scale(glm::mat4{1.0F}, glm::vec3{scale})
         * glm::translate(glm::mat4{1.0F}, glm::vec3{-bind.center.x, -anchorY, -bind.center.z});
 
@@ -894,8 +824,8 @@ bool testFootIk()
         const engine::Terrain terrain = engine::Terrain::makeHills();
         engine::PhysicsWorld world;
         world.addStaticTerrain(terrain);
-        animator.play(2);
-        reference.play(2);
+        animator.play(1);
+        reference.play(1);
         engine::PlayerController idlePlayer(world,
             {87.0F, terrain.heightAt(87.0F, -70.0F), -70.0F},
             engine::capsuleFitFromRig(*dragon, scale, 0.4F));
@@ -1105,7 +1035,7 @@ bool testPhysics()
         const auto lowestVisualGap = [&terrain](const engine::PhysicsWorld::BodySnapshot& s) {
             const glm::mat4 instance = glm::translate(glm::mat4{1.0F}, s.position)
                 * glm::mat4_cast(s.rotation)
-                * game::shapeInstanceScale(s.shape, s.extents);
+                * engine::shapeInstanceScale(s.shape, s.extents);
             float lowest = 1e9F;
             if (s.shape == engine::PhysicsBodyDesc::Shape::Box) {
                 for (int c = 0; c < 8; ++c) { // template cube corners (±0.5)
@@ -1211,7 +1141,7 @@ bool testPhysics()
         for (const auto& snapshot : hillWorld.snapshots()) {
             const glm::mat4 instance = glm::translate(glm::mat4{1.0F}, snapshot.position)
                 * glm::mat4_cast(snapshot.rotation)
-                * game::shapeInstanceScale(engine::PhysicsBodyDesc::Shape::Box, snapshot.extents);
+                * engine::shapeInstanceScale(engine::PhysicsBodyDesc::Shape::Box, snapshot.extents);
             float lowest = 1e9F;
             for (int c = 0; c < 8; ++c) {
                 const glm::vec4 corner = instance * glm::vec4{
@@ -1428,14 +1358,7 @@ bool testPlayer()
 
 bool testSceneGraph()
 {
-    namespace fs = std::filesystem;
-    const fs::path assetsDir{CANDY_ASSETS_DIR};
-
-    auto dragon = engine::Model::loadFromFile((assetsDir / "objects/dragon/ganfaul_m_aure.dae").generic_string());
-    if (!dragon) {
-        engine::Log::error("testSceneGraph: dragon load failed: {}", dragon.error().message);
-        return false;
-    }
+    const auto* dragon = &avatarFixture()->cpu;
 
     engine::Scene scene;
     entt::registry& registry = scene.registry();
@@ -1495,15 +1418,6 @@ bool testSceneGraph()
 // hand the capsule back — no caller doing half of it by hand.
 bool testAvatarEcs()
 {
-    namespace fs = std::filesystem;
-    const fs::path assetsDir{CANDY_ASSETS_DIR};
-
-    auto loaded = engine::Model::loadFromFile((assetsDir / "objects/dragon/ganfaul_m_aure.dae").generic_string());
-    if (!loaded) {
-        engine::Log::error("testAvatarEcs: dragon load failed: {}", loaded.error().message);
-        return false;
-    }
-    loaded->loadAnimations((assetsDir / "objects/dragon/Idle.dae").generic_string());
 
     engine::Scene scene;
     entt::registry& registry = scene.registry();
@@ -1511,7 +1425,7 @@ bool testAvatarEcs()
     game::installAvatarHooks(scene);
     (void)scene.ensurePhysics();
 
-    auto model = std::make_shared<engine::Model>(std::move(*loaded));
+    const std::shared_ptr<const engine::Model> model{avatarFixture(), &avatarFixture()->cpu};
     const entt::entity avatar = scene.createEntity("avatar");
     registry.emplace<engine::WorldTransform>(avatar);
     registry.emplace<engine::ModelHandle>(avatar, engine::ModelHandle{model});
@@ -1562,22 +1476,7 @@ bool testAvatarEcs()
 // failed classic fall) fail the test. Headless: no GL needed.
 bool testRagdoll()
 {
-    namespace fs = std::filesystem;
-    const fs::path assetsDir{CANDY_ASSETS_DIR};
-
-    auto dragon = engine::Model::loadFromFile((assetsDir / "objects/dragon/ganfaul_m_aure.dae").generic_string());
-    if (!dragon) {
-        engine::Log::error("testRagdoll: dragon failed: {}", dragon.error().message);
-        return false;
-    }
-    if (auto loaded = dragon->loadAnimations((assetsDir / "objects/dragon/Idle.dae").generic_string()); !loaded) {
-        engine::Log::error("testRagdoll: Idle failed: {}", loaded.error().message);
-        return false;
-    }
-    if (auto loaded = dragon->loadAnimations((assetsDir / "objects/dragon/Walking.dae").generic_string()); !loaded) {
-        engine::Log::error("testRagdoll: Walking failed: {}", loaded.error().message);
-        return false;
-    }
+    const auto* dragon = &avatarFixture()->cpu;
 
     // Same 1.8 m avatar fit as the game loop, spawned mid-air over the plain.
     const engine::Aabb dragonAabb = engine::generateAabb(*dragon);
@@ -1941,14 +1840,7 @@ bool runRenderer(engine::Window& window, engine::SceneRenderer* graphics, const 
         renderer.createTextureFromFile((assetsDir / "terrain/bTexture.png").string(), true),
     };
 
-    // CONTROL RIG: back to the 2017 hero (ganfaul) with the Walking clip.
-    auto dragon = engine::Model::loadFromFile((assetsDir / "objects/dragon/ganfaul_m_aure.dae").generic_string());
-    if (!dragon) {
-        engine::Log::error("runRenderer: dragon failed: {}", dragon.error().message);
-        return false;
-    }
-    dragon->loadAnimations((assetsDir / "objects/dragon/Idle.dae").generic_string());
-    dragon->loadAnimations((assetsDir / "objects/dragon/Walking.dae").generic_string());
+    const auto* dragon = &avatarFixture()->cpu;
 
     engine::Animator animator{*dragon};
     animator.play(2); // Walking: compare limbs against the bind pose
@@ -1962,35 +1854,11 @@ bool runRenderer(engine::Window& window, engine::SceneRenderer* graphics, const 
         * glm::scale(glm::mat4{1.0F}, glm::vec3{dragonScale})
         * glm::translate(glm::mat4{1.0F}, -dragonAabb.center);
 
-    const auto& material = dragon->materials().empty() ? engine::Model::Material{} : dragon->materials().front();
-    // The DAE references textures relative to its own folder; resolve against
-    // sourceDirectory() and pass the JOINED path down — the raw "textures/…"
-    // string only resolves when the process CWD happens to be that folder.
-    const auto resolved = [&dragon](const std::string& file) {
-        if (file.empty() || !fs::exists(fs::path{dragon->sourceDirectory()} / file)) {
-            return file; // fall through to the assetsDir fallback below
-        }
-        return (fs::path{dragon->sourceDirectory()} / file).generic_string();
-    };
-    const auto fallback = [&assetsDir](const char* file) {
-        return (assetsDir / "objects/dragon/textures" / file).generic_string();
-    };
-    std::string diffuseFile = resolved(material.diffuse);
-    if (!fs::exists(diffuseFile)) {
-        diffuseFile = fallback("Ganfaul_diffuse.png");
-    }
-    std::string normalFile = resolved(material.normal);
-    if (!fs::exists(normalFile)) {
-        normalFile = fallback("Ganfaul_normal.png");
-    }
-    std::string specularFile = resolved(material.specular);
-    if (!fs::exists(specularFile)) {
-        specularFile = fallback("Ganfaul_specular.png");
-    }
+    const auto& maps = avatarFixture()->skinMaps(dragon->meshes().front().materialIndex);
     const std::array<engine::TextureHandle, 3> dragonTextures = {
-        renderer.createTextureFromFile(diffuseFile, true),
-        renderer.createTextureFromFile(normalFile),
-        renderer.createTextureFromFile(specularFile),
+        renderer.createTexture(maps[0]->cpu, true),
+        renderer.createTexture(maps[1]->cpu),
+        renderer.createTexture(maps[2]->cpu),
     };
     // GPU skinning (the palette formula handles the unit compensation).
     std::vector<engine::MeshHandle> dragonMeshHandles;
@@ -2059,7 +1927,7 @@ bool continueRendererTest(engine::Window& window, engine::SceneRenderer& rendere
             }
             matrices.push_back(glm::translate(glm::mat4{1.0F}, snapshot.position)
                 * glm::mat4_cast(snapshot.rotation)
-                * game::shapeInstanceScale(shape, snapshot.extents));
+                * engine::shapeInstanceScale(shape, snapshot.extents));
         }
         return matrices;
     };
