@@ -1,0 +1,22 @@
+version: 1
+files:
+  bTexture.png:
+    id: "1903126b5c88ba013b06bfa586ad7665"
+    type: texture
+    srgb: true
+  blendMap.png:
+    id: "a11c375335cca85e809b4060c9ddc34c"
+    type: texture
+    srgb: true
+  gTexture.png:
+    id: "9829d85e7c69e901dd4f671311ead86c"
+    type: texture
+    srgb: true
+  grass.png:
+    id: "6ef2a9b58672ccea2ebfa3556fbff73d"
+    type: texture
+    srgb: true
+  rTexture.png:
+    id: "08c16758fed9b7245b5814f8493ccdae"
+    type: texture
+    srgb: true

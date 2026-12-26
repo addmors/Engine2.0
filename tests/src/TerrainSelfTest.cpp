@@ -130,6 +130,7 @@ bool runTerrainAssets(engine::SceneRenderer* renderer, engine::Window* window) t
         "Unrelated edits must preserve terrain bodies and physics world");
     write(directory / "other.terrain.yaml", yaml);
     const auto otherTerrain = registry.import("other.terrain.yaml", AssetType::Terrain);
+    yaml += "id: " + id.string() + "\n";
     setProperty(firstDescription.components.at("Terrain"), "asset", otherTerrain);
     runtime->setComponent(firstDescription.id, firstDescription.components.at("Terrain"), &store);
     require(runtime->findEntity(firstDescription.id) == first && physics->bodyCount() == 2

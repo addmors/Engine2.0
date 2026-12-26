@@ -113,13 +113,12 @@ animations: []
                 throw std::runtime_error("Exchange file copied into project");
             }
         }
-        // Relocation must only require moving the resource and its metadata together.
+        // Move YAML alone and texture folders with their local catalogs.
         for (const auto& [key, record] : registry.records()) {
             if (key != clip && record.type != engine::AssetType::Texture) { continue; }
             const auto original = registry.source(key);
-            const auto moved = project / (key.string() + (key == clip ? ".animation.yaml" : ".png"));
-            fs::rename(original, moved);
-            fs::rename(registry.metadata(original), registry.metadata(moved));
+            if (key == clip) { fs::rename(original, project / "moved.animation.yaml"); }
+            else if (fs::exists(original.parent_path())) { fs::rename(original.parent_path(), project / key.string()); }
         }
         fs::remove_all(external);
         registry.scan();

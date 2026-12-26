@@ -22,7 +22,7 @@ TerrainDefinition TerrainDefinition::load(const std::filesystem::path& file)
         check(documents.size() == 1, "expected one YAML document");
         const auto root = documents.front();
         check(root.IsMap(), "expected mapping");
-        const std::set<std::string> allowed{"version", "generator", "resolution", "world_size",
+        const std::set<std::string> allowed{"id", "version", "generator", "resolution", "world_size",
             "plateau_height", "ramp_start_z", "ramp_end_z", "heightmap", "min_height", "max_height", "textures"};
         std::set<std::string> seen;
         for (const auto& field : root) {

@@ -38,7 +38,7 @@ namespace engine
             throw std::runtime_error("Expected one material mapping");
         }
         const auto root = documents.front();
-        auto fields = std::set<std::string>{"version", "color", "metallic", "roughness", "name", "specular"};
+        auto fields = std::set<std::string>{"id", "version", "color", "metallic", "roughness", "name", "specular"};
         for (const auto key : materialMapKeys)
         {
             fields.emplace(key);
@@ -77,7 +77,13 @@ namespace engine
         validateMaterial(*this);
         YAML::Emitter out;
         out.SetFloatPrecision(std::numeric_limits<float>::max_digits10);
-        out << YAML::BeginMap << YAML::Key << "version" << YAML::Value << 1
+        out << YAML::BeginMap;
+        if (std::filesystem::exists(file))
+        {
+            const auto previous = YAML::LoadFile(file.string());
+            if (previous["id"]) { out << YAML::Key << "id" << YAML::Value << previous["id"]; }
+        }
+        out << YAML::Key << "version" << YAML::Value << 1
             << YAML::Key << "color" << YAML::Value << YAML::Flow
             << YAML::BeginSeq << m_color.r << m_color.g << m_color.b << YAML::EndSeq
             << YAML::Key << "metallic" << YAML::Value << m_pbr.metallic

@@ -1,0 +1,22 @@
+version: 1
+files:
+  avatar.mesh:
+    id: "452a349ed2543123a97465f5b44e9d81"
+    type: mesh
+    srgb: false
+  bind.anim:
+    id: "d65487a1b41f68c9518e12714a953ead"
+    type: keyframes
+    srgb: false
+  idle.anim:
+    id: "514927eb9c0df306aa20e7bee10e9729"
+    type: keyframes
+    srgb: false
+  walk-backwards.anim:
+    id: "53cd8ed2e462cd238b42b3b639ee443c"
+    type: keyframes
+    srgb: false
+  walk.anim:
+    id: "e97d80926c04dca37df07ff63f5f805f"
+    type: keyframes
+    srgb: false

@@ -1,0 +1,14 @@
+version: 1
+files:
+  diffuse.png:
+    id: "1866d8895ea0956a4464f5650ce7e67c"
+    type: texture
+    srgb: true
+  normal.png:
+    id: "355e311d373b042896df9313d4c7aff3"
+    type: texture
+    srgb: false
+  specular.png:
+    id: "ad7694afcd8de888d4f7dd16b599d756"
+    type: texture
+    srgb: false

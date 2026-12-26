@@ -238,19 +238,27 @@ bool runAssetStore()
         require(!shared.get(), "Project close invalidates material references");
 
         fs::rename(directory / "checker.png", directory / "moved.png");
-        fs::rename(engine::AssetRegistry::metadata(directory / "checker.png"),
-            engine::AssetRegistry::metadata(directory / "moved.png"));
+        const auto catalog = directory / "candy-assets.yaml";
+        const auto readCatalog = [&] {
+            std::ifstream input{catalog};
+            return std::string{std::istreambuf_iterator<char>{input}, {}};
+        };
+        auto moved = readCatalog();
+        moved.replace(moved.find("checker.png"), 11, "moved.png");
+        write(catalog, moved);
         registry.scan();
+        require(registry.source(materialId) == materialFile, "Material save lost asset ID");
         require(registry.find(imageId).path == "moved.png", "Move with metadata preserves ID");
         require(store.texture(imageId).get(), "Moved source can be loaded");
         fs::copy_file(directory / "moved.png", directory / "copy.png");
         const auto copiedId = registry.import("copy.png", engine::AssetType::Texture, true);
         require(copiedId != imageId, "Copy without metadata gets new ID");
-        fs::copy_file(engine::AssetRegistry::metadata(directory / "moved.png"),
-            engine::AssetRegistry::metadata(directory / "copy.png"), fs::copy_options::overwrite_existing);
+        auto duplicate = readCatalog();
+        duplicate.replace(duplicate.find(copiedId.string()), 32, imageId.string());
+        write(catalog, duplicate);
         rejects([&] { registry.scan(); }, "Duplicate AssetId");
         require(registry.find(copiedId).path == "copy.png", "Failed scan preserves previous registry");
-        fs::remove(engine::AssetRegistry::metadata(directory / "copy.png"));
+        write(catalog, moved);
         fs::remove(directory / "copy.png");
         registry.scan();
         rejects([&] { (void)registry.find(copiedId); }, "Unknown AssetId");
@@ -263,15 +271,15 @@ bool runAssetStore()
         require(store.texture(imageId).state() == engine::AssetState::Failed, "Failed state is cached");
         store.release(imageId);
         require(store.texture(imageId).get(), "Retry restored file");
-        write(engine::AssetRegistry::metadata(directory / "moved.png"), "version: 99\n");
+        write(catalog, "version: 99\n");
         rejects([&] { registry.scan(); }, "Unsupported metadata version");
-        write(engine::AssetRegistry::metadata(directory / "moved.png"), "version: [broken");
+        write(catalog, "version: [broken");
         rejects([&] { registry.scan(); }, "Asset metadata");
-        write(engine::AssetRegistry::metadata(directory / "moved.png"),
-            "version: 1\nid: \"00000000000000000000000000000000\"\ntype: texture\nsrgb: true\n");
+        write(catalog, "version: 1\nfiles:\n  moved.png:\n    id: \"00000000000000000000000000000000\"\n"
+            "    type: texture\n    srgb: true\n");
         rejects([&] { registry.scan(); }, "Zero asset ID");
-        fs::remove(engine::AssetRegistry::metadata(directory / "moved.png"));
-        write(directory / "broken.model.yaml", "this is not a model\n");
+        write(catalog, moved);
+        write(directory / "broken.model.yaml", "version: 3\n");
         const auto broken = registry.import("broken.model.yaml", engine::AssetType::Model);
         require(store.model(broken).state() == engine::AssetState::Failed, "Malformed model must fail");
         write(directory / "broken.png", "not an image\n");

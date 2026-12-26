@@ -2,7 +2,9 @@
 #include <yaml-cpp/yaml.h>
 #include <algorithm>
 #include <array>
-#include <fstream>
+#include "../core/AtomicFile.hpp"
+#include <optional>
+#include <set>
 #include <random>
 #include <stdexcept>
 #include <string_view>
@@ -12,6 +14,15 @@ namespace fs = std::filesystem;
 namespace {
 constexpr std::array typeNames{"texture", "model", "terrain", "material", "animation", "mesh", "skeleton", "keyframes"};
 constexpr std::string_view suffix = ".candy-meta.yaml";
+constexpr auto catalog = "candy-assets.yaml";
+std::optional<AssetType> nativeType(const fs::path& path)
+{
+    const auto name = path.filename().string();
+    for (auto type : {AssetType::Model, AssetType::Terrain, AssetType::Material, AssetType::Animation, AssetType::Skeleton}) {
+        if (name.ends_with("." + std::string{typeNames[static_cast<size_t>(type)]} + ".yaml")) { return type; }
+    }
+    return {};
+}
 void require(bool value, const std::string& message)
 {
     if (!value) { throw std::runtime_error(message); }
@@ -23,25 +34,23 @@ fs::path checked(const fs::path& relative)
     for (const auto& part : path) {
         require(part != "..", "Asset path escapes root");
     }
-    require(path != "." && !path.generic_string().ends_with(suffix), "Invalid asset source path");
+    require(path != "." && path.filename() != catalog && !path.generic_string().ends_with(suffix), "Invalid asset source path");
     return path;
 }
-AssetRecord read(const fs::path& file, const fs::path& relative)
+AssetId readId(const YAML::Node& yaml)
 {
-    try {
-        const auto yaml = YAML::LoadFile(file.string());
-        require(yaml.IsMap() && yaml["version"].as<int>() == 1, "Unsupported metadata version");
-        const auto id = AssetId::parse(yaml["id"].as<std::string>());
-        require(bool(id), "Zero asset ID is reserved");
-        const auto type = yaml["type"].as<std::string>();
-        const auto found = std::ranges::find(typeNames, type);
-        require(found != typeNames.end(), "Unsupported asset type");
-        const bool srgb = yaml["srgb"].as<bool>();
-        require(type == "texture" || !srgb, "sRGB applies only to textures");
-        return {id, relative, static_cast<AssetType>(found - typeNames.begin()), srgb};
-    } catch (const std::exception& error) {
-        throw std::runtime_error("Asset metadata '" + file.string() + "': " + error.what());
-    }
+    const auto id = AssetId::parse(yaml["id"].as<std::string>());
+    require(bool(id), "Zero asset ID is reserved");
+    return id;
+}
+AssetRecord read(const YAML::Node& yaml, const fs::path& relative)
+{
+    const auto type = yaml["type"].as<std::string>();
+    const auto found = std::ranges::find(typeNames, type);
+    require(found != typeNames.end(), "Unsupported asset type");
+    const bool srgb = yaml["srgb"].as<bool>();
+    require(type == "texture" || !srgb, "sRGB applies only to textures");
+    return {readId(yaml), relative, static_cast<AssetType>(found - typeNames.begin()), srgb};
 }
 }
 
@@ -75,17 +84,43 @@ void AssetRegistry::scan(bool allowMissingSources)
 {
     std::map<AssetId, AssetRecord> next;
     require(fs::is_directory(m_root), "Missing asset root: " + m_root.string());
-    for (const auto& entry : fs::recursive_directory_iterator(m_root)) {
-        if (!entry.is_regular_file() || !entry.path().generic_string().ends_with(suffix)) { continue; }
-        auto sourcePath = entry.path().native();
-        sourcePath.resize(sourcePath.size() - suffix.size());
-        const fs::path source{sourcePath};
+    std::set<fs::path> paths;
+    const auto add = [&](const AssetRecord& record) {
+        const auto source = m_root / record.path;
         require(allowMissingSources || fs::is_regular_file(source), "Missing asset source: " + source.string());
-        const auto relative = checked(source.lexically_relative(m_root));
-        const auto record = read(entry.path(), relative);
         const auto [it, inserted] = next.emplace(record.id, record);
         require(inserted, "Duplicate AssetId " + record.id.string() + ": "
-            + it->second.path.string() + " and " + relative.string());
+            + it->second.path.string() + " and " + record.path.string());
+        require(paths.insert(record.path).second, "Duplicate asset path: " + record.path.string());
+    };
+    for (const auto& entry : fs::recursive_directory_iterator(m_root)) {
+        if (!entry.is_regular_file() || entry.path().extension() != ".yaml") { continue; }
+        const auto relative = entry.path().lexically_relative(m_root);
+        const auto type = nativeType(relative);
+        const bool legacy = relative.generic_string().ends_with(suffix);
+        if (!type && !legacy && relative.filename() != catalog) { continue; }
+        try {
+            const auto yaml = YAML::LoadFile(entry.path().string());
+            if (type) {
+                if (yaml.IsMap() && yaml["id"]) { add({readId(yaml), relative, *type}); }
+                continue;
+            }
+            require(yaml.IsMap() && yaml["version"].as<int>() == 1, "Unsupported metadata version");
+            if (legacy) {
+                auto name = relative.native();
+                name.resize(name.size() - suffix.size());
+                add(read(yaml, checked(name)));
+                continue;
+            }
+            require(yaml["files"].IsMap(), "Expected asset file map");
+            for (const auto& item : yaml["files"]) {
+                const auto name = checked(item.first.as<std::string>());
+                require(!name.has_parent_path() && !nativeType(name), "Invalid catalog entry");
+                add(read(item.second, relative.parent_path() / name));
+            }
+        } catch (const std::exception& error) {
+            throw std::runtime_error("Asset metadata '" + entry.path().string() + "': " + error.what());
+        }
     }
     m_records.swap(next);
 }
@@ -96,35 +131,33 @@ AssetId AssetRegistry::import(const fs::path& relative, AssetType type, bool srg
     require(fs::is_regular_file(sourcePath), "Missing asset source: " + sourcePath.string());
     require(static_cast<size_t>(type) < typeNames.size(), "Unsupported asset type");
     require(type == AssetType::Texture || !srgb, "sRGB applies only to textures");
-    const auto meta = metadata(sourcePath);
-    if (fs::exists(meta)) {
-        scan(type == AssetType::Material);
-        const auto existing = read(meta, path);
-        require(existing.type == type && existing.srgb == srgb, "Asset import settings conflict: " + meta.string());
-        return existing.id;
-    }
     scan(type == AssetType::Material);
+    for (const auto& [id, record] : m_records) {
+        if (record.path != path) { continue; }
+        require(record.type == type && record.srgb == srgb, "Asset import settings conflict: " + path.string());
+        return id;
+    }
     auto id = AssetId::generate();
     while (m_records.contains(id)) { id = AssetId::generate(); }
-    YAML::Emitter yaml;
-    yaml << YAML::BeginMap << YAML::Key << "version" << YAML::Value << 1
-         << YAML::Key << "id" << YAML::Value << YAML::DoubleQuoted << id.string()
-         << YAML::Key << "type" << YAML::Value << typeNames[static_cast<size_t>(type)]
-         << YAML::Key << "srgb" << YAML::Value << srgb << YAML::EndMap;
-    auto temporary = meta;
-    temporary += ".tmp-" + id.string();
-    try {
-        std::ofstream output{temporary, std::ios::binary};
-        output << yaml.c_str() << '\n';
-        output.close();
-        require(bool(output), "Cannot write asset metadata: " + temporary.string());
-        // Windows rename fails if the destination already exists.
-        fs::rename(temporary, meta);
-    } catch (...) {
-        std::error_code ignored;
-        fs::remove(temporary, ignored);
-        throw;
+    const auto native = nativeType(path);
+    const auto file = native ? sourcePath : sourcePath.parent_path() / catalog;
+    YAML::Node doc;
+    if (fs::exists(file)) {
+        auto documents = YAML::LoadAllFromFile(file.string());
+        require(documents.size() == 1 && documents.front().IsMap(), "Expected one asset mapping");
+        doc = documents.front();
     }
+    if (native) {
+        require(*native == type, "Asset import settings conflict: " + path.string());
+        doc["id"] = id.string();
+    } else {
+        doc["version"] = 1;
+        auto record = doc["files"][path.filename().string()];
+        record["id"] = id.string();
+        record["type"] = typeNames[static_cast<size_t>(type)];
+        record["srgb"] = srgb;
+    }
+    writeAtomicFile(file, YAML::Dump(doc) + "\n", id.string());
     m_records.emplace(id, AssetRecord{id, path, type, srgb});
     return id;
 }

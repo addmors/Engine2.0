@@ -1,0 +1,6 @@
+version: 1
+files:
+  checker.png:
+    id: "10000000000000000000000000000002"
+    type: texture
+    srgb: true
